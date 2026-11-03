@@ -32,6 +32,7 @@ import type {
 import type { SpinalLoadCallBack } from '../interfaces/SpinalLoadCallBack';
 import { ModelProcessManager } from '../ModelProcessManager';
 import type { Model } from '../Models/Model';
+import { ModelArrays } from '../Models/ModelArrays';
 import { NewAlertMsg } from '../Utils/DomHelper/NewAlertMsg';
 import { getUrlPath } from '../Utils/getUrlPath';
 import { Directory } from './Models/Directory';
@@ -940,7 +941,7 @@ export class FileSystem {
       FileSystem._sig_server = true;
     }
     // before the callbacks : the program holds none of their arrays yet
-    for (let i = 0; i < fresh.length; i++) FileSystem._compact(fresh[i]);
+    for (let i = 0; i < fresh.length; i++) ModelArrays.compact(fresh[i]);
     if (afterEval) FileSystem._safely(afterEval);
     for (const { cb, _obj } of created) FileSystem._safely(() => cb(_obj));
     if (!withCallbacks) return;
@@ -963,22 +964,6 @@ export class FileSystem {
       } else {
         FileSystem._safely(() => callback(FileSystem._models.get(servId), error));
       }
-    }
-  }
-
-  /**
-   * V8 gives an array 17 slots at its first push. A model loaded from the hub
-   * keeps only what its arrays hold : most never change, and a later push
-   * grows them again
-   * @private
-   * @static
-   * @param {Model} model
-   * @memberof FileSystem
-   */
-  private static _compact(model: Model): void {
-    if (model._parents.length > 0) model._parents = model._parents.slice();
-    if (model._attribute_names.length > 0) {
-      model._attribute_names = model._attribute_names.slice();
     }
   }
 

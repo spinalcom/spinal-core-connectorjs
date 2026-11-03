@@ -86,6 +86,7 @@ __exportStar(require("./Models/Bool"), exports);
 __exportStar(require("./Models/Choice"), exports);
 __exportStar(require("./Models/Lst"), exports);
 __exportStar(require("./Models/Model"), exports);
+__exportStar(require("./Models/ModelArrays"), exports);
 __exportStar(require("./Models/Obj"), exports);
 __exportStar(require("./Models/Str"), exports);
 __exportStar(require("./Models/TypedArray"), exports);

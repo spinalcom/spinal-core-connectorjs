@@ -69,6 +69,7 @@ exports.Lst = void 0;
 var FileSystem_1 = require("../FileSystem/FileSystem");
 var ModelProcessManager_1 = require("../ModelProcessManager");
 var Model_1 = require("./Model");
+var ModelArrays_1 = require("./ModelArrays");
 /**
  * Bese representation of an Array
  * @export
@@ -189,7 +190,8 @@ var Lst = /** @class */ (function (_super) {
             value = ModelProcessManager_1.ModelProcessManager.conv(value);
         }
         if (value._parents.indexOf(this) === -1) {
-            value._parents.push(this);
+            // the previous item : the brother sharing its [this]
+            value._parents = ModelArrays_1.ModelArrays.withParent(value._parents, this, this[this.length - 1]);
         }
         this[this.length++] = value;
         this._signal_change();
@@ -231,8 +233,9 @@ var Lst = /** @class */ (function (_super) {
         }
         else
             value = ModelProcessManager_1.ModelProcessManager.conv(value);
-        if (value._parents.indexOf(this) < 0)
-            value._parents.push(this);
+        if (value._parents.indexOf(this) < 0) {
+            value._parents = ModelArrays_1.ModelArrays.withParent(value._parents, this, this[0]);
+        }
         if (this.length) {
             for (var i = this.length - 1; i >= 0; i--) {
                 this[i + 1] = this[i];

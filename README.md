@@ -122,10 +122,10 @@ kept, and logs the models of its memory the hub no longer has.
 ## Models in memory
 
 A program keeps every model it loaded from the hub. Since 2.5.27 it can keep
-more of them, in less memory : the preload of an api-bos-config loading 11.1
-million models froze at 8.4 million with 2.5.26, and now ends with 3.8 GB of
-heap (360 bytes per model). That is close to the 4 GB Node gives by default :
-give it more (`node --max-old-space-size=8192`).
+more of them, and since 2.5.28 in less memory : the preload of an api-bos-config
+loading 11.1 million models froze at 8.4 million with 2.5.26. It ends with 3.8
+GB of heap with 2.5.27 (360 bytes per model), and 2.6 GB with 2.5.28 (249
+bytes per model), under the 4 GB Node gives by default.
 
 - **the models by server id** : `FileSystem._models` spreads them over 64
   Maps. V8 makes an object with more than 2^23 keys unusable (each new key
@@ -133,10 +133,20 @@ give it more (`node --max-old-space-size=8192`).
   works as before, through a proxy, but `Object.keys` and `for...in` on it are
   slow, take a lot of memory and throw past 2^23 models : walk the models with
   `FileSystem.forEachModel((model, serverId) => ...)`.
-- the arrays of the models of an answer of the hub (`_parents`,
-  `_attribute_names`) hold only what they need : V8 gives an array 17 slots at
-  its first push, and most of these models never change. A later change grows
-  them again.
+- **shared arrays** (`ModelArrays`) : the models with the same attribute names
+  share one `_attribute_names` (a graph has a few hundred lists of names), the
+  brothers having only the same parent share one `_parents`, and the models
+  without a process share one empty `_processes`. These arrays are frozen : the
+  connector gives a model that changes another array, it never changes a shared
+  one. An array read before a change is the one of before, and changing one
+  outside the connector throws. A model with more than
+  `ModelArrays.max_shared_names` (32) attribute names, a big map or set, keeps
+  an array of its own, and so do the lists of names past the first
+  `ModelArrays.max_layouts` (16384).
+- the arrays of their own the models of an answer of the hub keep (several
+  parents, more names than `max_shared_names`) hold only what they need : V8
+  gives an array 17 slots at its first push, and most of these models never
+  change. A later change grows them again.
 
 `npm test` runs the models in memory without a hub (`SPINAL_SLOW_TESTS=1` also
 fills the table past 2^23 models), the connection through restarts of a

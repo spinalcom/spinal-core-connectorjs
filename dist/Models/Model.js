@@ -55,6 +55,7 @@ var FileSystem_1 = require("../FileSystem/FileSystem");
 var ModelProcessManager_1 = require("../ModelProcessManager");
 var BindProcess_1 = require("../Processes/BindProcess");
 var Process_1 = require("../Processes/Process");
+var ModelArrays_1 = require("./ModelArrays");
 /**
  * Bese representation of a Object
  * @export
@@ -68,11 +69,12 @@ var Model = /** @class */ (function () {
      */
     function Model(attr) {
         /**
-         * registered attribute names (in declaration order)
+         * registered attribute names (in declaration order). Shared with the models
+         * having the same names : replaced on a change, never changed (ModelArrays)
          * @type {string[]}
          * @memberof Model
          */
-        this._attribute_names = [];
+        this._attribute_names = ModelArrays_1.ModelArrays.NO_NAMES;
         /**
          * id of the model
          * @type {number}
@@ -80,17 +82,18 @@ var Model = /** @class */ (function () {
          */
         this.model_id = ModelProcessManager_1.ModelProcessManager._cur_mid++;
         /**
-         * synchronized processes
+         * synchronized processes. Shared while there are none (ModelArrays)
          * @type {Process[]}
          * @memberof Model
          */
-        this._processes = [];
+        this._processes = ModelArrays_1.ModelArrays.NO_PROCESSES;
         /**
-         * parent models (depending on this)
+         * parent models (depending on this). Shared with the brothers having only the
+         * same parent : replaced on a change, never changed (ModelArrays)
          * @type {Model[]}
          * @memberof Model
          */
-        this._parents = [];
+        this._parents = ModelArrays_1.ModelArrays.NO_PARENTS;
         /**
          * "date" of previous change. We start at + 2 because
          * we consider that an initialisation is a modification.
@@ -141,7 +144,7 @@ var Model = /** @class */ (function () {
      */
     Model.prototype.bind = function (f, onchange_construction) {
         if (f instanceof Process_1.Process) {
-            this._processes.push(f);
+            this._processes = ModelArrays_1.ModelArrays.withProcess(this._processes, f);
             f._models.push(this);
             if (onchange_construction) {
                 ModelProcessManager_1.ModelProcessManager._n_processes.set(f.process_id, f);
@@ -311,9 +314,12 @@ var Model = /** @class */ (function () {
                 Model._check_attribute_name(name);
                 var model = ModelProcessManager_1.ModelProcessManager.conv(instanceOfModel);
                 if (model._parents.indexOf(this) < 0) {
-                    model._parents.push(this);
+                    var names = this._attribute_names;
+                    // the previous attribute : the brother sharing its [this]
+                    var brother = names.length > 0 ? this[names[names.length - 1]] : undefined;
+                    model._parents = ModelArrays_1.ModelArrays.withParent(model._parents, this, brother);
                 }
-                this._attribute_names.push(name);
+                this._attribute_names = ModelArrays_1.ModelArrays.withName(this._attribute_names, name);
                 this[name] = model;
                 if (signal_change) {
                     this._signal_change();
@@ -356,7 +362,7 @@ var Model = /** @class */ (function () {
         if (item instanceof Model) {
             var i = item._parents.indexOf(this);
             if (i >= 0) {
-                item._parents.splice(i, 1);
+                item._parents = ModelArrays_1.ModelArrays.withoutParent(item._parents, i);
                 if (item._parents.length === 0) {
                     item.destructor();
                 }
@@ -364,7 +370,7 @@ var Model = /** @class */ (function () {
             delete this[name];
             i = this._attribute_names.indexOf(name);
             if (i >= 0) {
-                this._attribute_names.splice(i, 1);
+                this._attribute_names = ModelArrays_1.ModelArrays.withoutName(this._attribute_names, i);
             }
             if (signal_change) {
                 this._signal_change();

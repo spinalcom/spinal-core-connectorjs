@@ -12,7 +12,8 @@ import { Process } from '../Processes/Process';
 export declare class Model {
     static _constructorName: string;
     /**
-     * registered attribute names (in declaration order)
+     * registered attribute names (in declaration order). Shared with the models
+     * having the same names : replaced on a change, never changed (ModelArrays)
      * @type {string[]}
      * @memberof Model
      */
@@ -24,13 +25,14 @@ export declare class Model {
      */
     model_id: number;
     /**
-     * synchronized processes
+     * synchronized processes. Shared while there are none (ModelArrays)
      * @type {Process[]}
      * @memberof Model
      */
     _processes: Process[];
     /**
-     * parent models (depending on this)
+     * parent models (depending on this). Shared with the brothers having only the
+     * same parent : replaced on a change, never changed (ModelArrays)
      * @type {Model[]}
      * @memberof Model
      */

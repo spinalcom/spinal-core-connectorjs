@@ -30,6 +30,7 @@ import type { SpinalFilterFunction } from '../interfaces/SpinalFilterFunction';
 import type { SpinalSortFunction } from '../interfaces/SpinalSortFunction';
 import { ModelProcessManager } from '../ModelProcessManager';
 import { Model } from './Model';
+import { ModelArrays } from './ModelArrays';
 
 /**
  * Bese representation of an Array
@@ -158,7 +159,12 @@ export class Lst<T extends Model = any> extends Model {
     }
 
     if (value._parents.indexOf(this) === -1) {
-      value._parents.push(this);
+      // the previous item : the brother sharing its [this]
+      value._parents = ModelArrays.withParent(
+        value._parents,
+        this,
+        this[this.length - 1]
+      );
     }
 
     this[this.length++] = value;
@@ -200,7 +206,9 @@ export class Lst<T extends Model = any> extends Model {
       if (!(value instanceof b)) value = new b(value);
     } else value = ModelProcessManager.conv(value);
 
-    if (value._parents.indexOf(this) < 0) value._parents.push(this);
+    if (value._parents.indexOf(this) < 0) {
+      value._parents = ModelArrays.withParent(value._parents, this, this[0]);
+    }
 
     if (this.length) {
       for (let i = this.length - 1; i >= 0; i--) {

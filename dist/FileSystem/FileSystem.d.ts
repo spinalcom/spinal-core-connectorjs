@@ -497,16 +497,6 @@ export declare class FileSystem {
      * @memberof FileSystem
      */
     private _eval_hub_answer;
-    /**
-     * V8 gives an array 17 slots at its first push. A model loaded from the hub
-     * keeps only what its arrays hold : most never change, and a later push
-     * grows them again
-     * @private
-     * @static
-     * @param {Model} model
-     * @memberof FileSystem
-     */
-    private static _compact;
     private static _is_instance_of;
     /** an error in a callback of the program must not stop the connection */
     private static _safely;

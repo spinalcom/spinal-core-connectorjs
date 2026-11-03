@@ -34,6 +34,7 @@ export * from './Models/Bool';
 export * from './Models/Choice';
 export * from './Models/Lst';
 export * from './Models/Model';
+export * from './Models/ModelArrays';
 export * from './Models/Obj';
 export * from './Models/Str';
 export * from './Models/TypedArray';

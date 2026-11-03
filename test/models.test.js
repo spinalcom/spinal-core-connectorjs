@@ -29,7 +29,7 @@
 
 const { describe, it, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { FileSystem, Model } = require('..');
+const { FileSystem, Model, Lst, ModelArrays } = require('..');
 
 // applies answers of the hub, without one
 const fs = Object.create(FileSystem.prototype);
@@ -129,5 +129,141 @@ describe('the models of the hub in memory', () => {
     model.rem_attr('type');
     assert.deepEqual(name._parents, [model]);
     assert.deepEqual(model._attribute_names, ['name', 'extra']);
+  });
+});
+
+describe('the arrays the models share', () => {
+  it('models with the same attribute names share one frozen array', () => {
+    const [a, idA] = modelWith(['name', 'type']);
+    const [b, idB] = modelWith(['name', 'type']);
+    apply(...a, ...b);
+    const ma = FileSystem._objects[idA];
+    const mb = FileSystem._objects[idB];
+    assert.deepEqual(ma._attribute_names, ['name', 'type']);
+    assert.equal(ma._attribute_names, mb._attribute_names);
+    assert.ok(Object.isFrozen(ma._attribute_names));
+    // made by a program, the same names give the same array
+    const local = new Model({ name: 'n', type: 't' });
+    assert.equal(local._attribute_names, ma._attribute_names);
+    assert.equal(new Model()._attribute_names, ModelArrays.NO_NAMES);
+  });
+
+  it('a model that changes gets another array, the others keep theirs', () => {
+    const [a, idA] = modelWith(['name', 'type']);
+    const [b, idB] = modelWith(['name', 'type']);
+    apply(...a, ...b);
+    const ma = FileSystem._objects[idA];
+    const mb = FileSystem._objects[idB];
+    ma.add_attr('extra', 'x');
+    assert.deepEqual(ma._attribute_names, ['name', 'type', 'extra']);
+    assert.deepEqual(mb._attribute_names, ['name', 'type']);
+    assert.equal(ma.extra.get(), 'x');
+    mb.rem_attr('name');
+    assert.deepEqual(mb._attribute_names, ['type']);
+    assert.deepEqual(ma._attribute_names, ['name', 'type', 'extra']);
+    assert.equal(mb.name, undefined);
+    ma.rem_attr('type');
+    assert.deepEqual(ma._attribute_names, ['name', 'extra']);
+    assert.equal(ma._attribute_names, new Model({ name: 1, extra: 2 })._attribute_names);
+    // set_attr, as the hub does for a model that changed
+    ma.set_attr({ name: ma.name, other: ma.extra });
+    assert.deepEqual(ma._attribute_names, ['name', 'other']);
+  });
+
+  it('a model with many attributes keeps an array of its own, changed in place', () => {
+    const model = new Model();
+    const count = ModelArrays.max_shared_names + 8;
+    for (let i = 0; i < count; i++) model.add_attr(`key${i}`, i);
+    const names = model._attribute_names;
+    assert.equal(names.length, count);
+    assert.ok(!Object.isFrozen(names));
+    model.add_attr('one_more', 1);
+    assert.equal(model._attribute_names, names);
+    model.rem_attr('key3');
+    assert.equal(model._attribute_names, names);
+    assert.equal(names.length, count);
+    assert.ok(!names.includes('key3'));
+  });
+
+  it('past max_layouts, new names are no longer shared', () => {
+    const max = ModelArrays.max_layouts;
+    ModelArrays.max_layouts = 0;
+    try {
+      const a = new Model({ never_seen_before: 1 });
+      const b = new Model({ never_seen_before: 1 });
+      assert.notEqual(a._attribute_names, b._attribute_names);
+      assert.deepEqual(a._attribute_names, ['never_seen_before']);
+      a.add_attr('second', 2);
+      assert.deepEqual(a._attribute_names, ['never_seen_before', 'second']);
+      assert.deepEqual(b._attribute_names, ['never_seen_before']);
+    } finally {
+      ModelArrays.max_layouts = max;
+    }
+  });
+
+  it('the brothers share their [parent], a second parent gives an array of its own', () => {
+    const [lines, id, ids] = modelWith(['name', 'type', 'id']);
+    const list = newId();
+    const items = [newId(), newId(), newId()];
+    apply(
+      ...lines,
+      `_w(${list},"Lst");`,
+      ...items.map((sid) => `_w(${sid},"Str");`),
+      ...items.map((sid, i) => `FSo[${sid}].set(dUriC('item${i}'));`),
+      `var tmp = FSo[${list}];`,
+      ...items.map((sid, i) => `tmp.set_or_push(${i},FSo[${sid}]);`),
+      `tmp.trim(${items.length});`
+    );
+    const model = FileSystem._objects[id];
+    const [name, type, sid] = ids.map((x) => FileSystem._objects[x]);
+    assert.deepEqual(name._parents, [model]);
+    assert.equal(name._parents, type._parents);
+    assert.equal(name._parents, sid._parents);
+    assert.ok(Object.isFrozen(name._parents));
+    const lst = FileSystem._objects[list];
+    const [i0, i1, i2] = items.map((x) => FileSystem._objects[x]);
+    assert.deepEqual(i0._parents, [lst]);
+    assert.equal(i0._parents, i2._parents);
+
+    const other = new Model();
+    other.add_attr('shared', i0);
+    assert.deepEqual(i0._parents, [lst, other]);
+    assert.deepEqual(i1._parents, [lst]);
+    other.rem_attr('shared');
+    assert.deepEqual(i0._parents, [lst]);
+    lst.splice(1, 1);
+    assert.deepEqual(i1._parents, []);
+    assert.deepEqual(i2._parents, [lst]);
+    assert.equal(lst.length, 2);
+    // a program adding items to the list
+    lst.push('pushed');
+    lst.unshift('first');
+    assert.deepEqual(lst[0]._parents, [lst]);
+    assert.deepEqual(lst[lst.length - 1]._parents, [lst]);
+    assert.deepEqual(lst.get(), ['first', 'item0', 'item2', 'pushed']);
+  });
+
+  it('binds models that had no process', () => {
+    const [a, idA] = modelWith(['name']);
+    const [b, idB] = modelWith(['name']);
+    apply(...a, ...b);
+    const ma = FileSystem._objects[idA];
+    const mb = FileSystem._objects[idB];
+    assert.equal(ma._processes, ModelArrays.NO_PROCESSES);
+    let calls = 0;
+    const process = ma.bind(() => calls++, false);
+    assert.equal(ma._processes.length, 1);
+    assert.equal(mb._processes, ModelArrays.NO_PROCESSES);
+    assert.equal(ModelArrays.NO_PROCESSES.length, 0);
+    ma.unbind(process);
+    assert.equal(ma._processes.length, 0);
+    assert.equal(calls, 0);
+  });
+
+  it('no code outside the connector can change a shared array', () => {
+    const model = new Model({ name: 'n' });
+    assert.throws(() => model._attribute_names.push('x'), TypeError);
+    assert.throws(() => ModelArrays.NO_PROCESSES.push(null), TypeError);
+    assert.deepEqual(new Model({ name: 'n' })._attribute_names, ['name']);
   });
 });

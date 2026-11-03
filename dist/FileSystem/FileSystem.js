@@ -99,6 +99,7 @@ var __read = (this && this.__read) || function (o, n) {
 exports.__esModule = true;
 exports.FileSystem = void 0;
 var ModelProcessManager_1 = require("../ModelProcessManager");
+var ModelArrays_1 = require("../Models/ModelArrays");
 var NewAlertMsg_1 = require("../Utils/DomHelper/NewAlertMsg");
 var getUrlPath_1 = require("../Utils/getUrlPath");
 var Directory_1 = require("./Models/Directory");
@@ -613,7 +614,7 @@ var FileSystem = /** @class */ (function () {
         }
         // before the callbacks : the program holds none of their arrays yet
         for (var i = 0; i < fresh.length; i++)
-            FileSystem._compact(fresh[i]);
+            ModelArrays_1.ModelArrays.compact(fresh[i]);
         if (afterEval)
             FileSystem._safely(afterEval);
         var _loop_1 = function (cb, _obj) {
@@ -669,22 +670,6 @@ var FileSystem = /** @class */ (function () {
                 if (_c_1_1 && !_c_1_1.done && (_b = _c_1["return"])) _b.call(_c_1);
             }
             finally { if (e_4) throw e_4.error; }
-        }
-    };
-    /**
-     * V8 gives an array 17 slots at its first push. A model loaded from the hub
-     * keeps only what its arrays hold : most never change, and a later push
-     * grows them again
-     * @private
-     * @static
-     * @param {Model} model
-     * @memberof FileSystem
-     */
-    FileSystem._compact = function (model) {
-        if (model._parents.length > 0)
-            model._parents = model._parents.slice();
-        if (model._attribute_names.length > 0) {
-            model._attribute_names = model._attribute_names.slice();
         }
     };
     FileSystem._is_instance_of = function (model, className) {

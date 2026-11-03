@@ -30,6 +30,7 @@ import type { SpinalOnChangeBindModel } from '../interfaces/SpinalOnChangeBindMo
 import { ModelProcessManager } from '../ModelProcessManager';
 import { BindProcess } from '../Processes/BindProcess';
 import { Process } from '../Processes/Process';
+import { ModelArrays } from './ModelArrays';
 
 /**
  * Bese representation of a Object
@@ -39,11 +40,12 @@ import { Process } from '../Processes/Process';
 export class Model {
   public static _constructorName: string = 'Model';
   /**
-   * registered attribute names (in declaration order)
+   * registered attribute names (in declaration order). Shared with the models
+   * having the same names : replaced on a change, never changed (ModelArrays)
    * @type {string[]}
    * @memberof Model
    */
-  public _attribute_names: string[] = [];
+  public _attribute_names: string[] = ModelArrays.NO_NAMES;
   /**
    * id of the model
    * @type {number}
@@ -51,17 +53,18 @@ export class Model {
    */
   public model_id: number = ModelProcessManager._cur_mid++;
   /**
-   * synchronized processes
+   * synchronized processes. Shared while there are none (ModelArrays)
    * @type {Process[]}
    * @memberof Model
    */
-  public _processes: Process[] = [];
+  public _processes: Process[] = ModelArrays.NO_PROCESSES;
   /**
-   * parent models (depending on this)
+   * parent models (depending on this). Shared with the brothers having only the
+   * same parent : replaced on a change, never changed (ModelArrays)
    * @type {Model[]}
    * @memberof Model
    */
-  public _parents: Model[] = [];
+  public _parents: Model[] = ModelArrays.NO_PARENTS;
   /**
    * "date" of previous change. We start at + 2 because
    * we consider that an initialisation is a modification.
@@ -138,7 +141,7 @@ export class Model {
     onchange_construction?: boolean
   ): Process {
     if (f instanceof Process) {
-      this._processes.push(f);
+      this._processes = ModelArrays.withProcess(this._processes, f);
       f._models.push(this);
       if (onchange_construction) {
         ModelProcessManager._n_processes.set(f.process_id, f);
@@ -309,9 +312,12 @@ export class Model {
         Model._check_attribute_name(name);
         const model: Model = ModelProcessManager.conv(instanceOfModel);
         if (model._parents.indexOf(this) < 0) {
-          model._parents.push(this);
+          const names = this._attribute_names;
+          // the previous attribute : the brother sharing its [this]
+          const brother = names.length > 0 ? this[names[names.length - 1]] : undefined;
+          model._parents = ModelArrays.withParent(model._parents, this, brother);
         }
-        this._attribute_names.push(name);
+        this._attribute_names = ModelArrays.withName(this._attribute_names, name);
         this[name] = model;
         if (signal_change) {
           this._signal_change();
@@ -356,7 +362,7 @@ export class Model {
     if (item instanceof Model) {
       let i = item._parents.indexOf(this);
       if (i >= 0) {
-        item._parents.splice(i, 1);
+        item._parents = ModelArrays.withoutParent(item._parents, i);
         if (item._parents.length === 0) {
           item.destructor();
         }
@@ -364,7 +370,7 @@ export class Model {
       delete this[name];
       i = this._attribute_names.indexOf(name);
       if (i >= 0) {
-        this._attribute_names.splice(i, 1);
+        this._attribute_names = ModelArrays.withoutName(this._attribute_names, i);
       }
       if (signal_change) {
         this._signal_change();
