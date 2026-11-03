@@ -51,6 +51,7 @@ var e_1, _a;
 exports.__esModule = true;
 var Spinalcore_1 = require("./Spinalcore");
 __exportStar(require("./FileSystem/FileSystem"), exports);
+__exportStar(require("./FileSystem/ModelTable"), exports);
 __exportStar(require("./FileSystem/Models/Directory"), exports);
 __exportStar(require("./FileSystem/Models/File"), exports);
 __exportStar(require("./FileSystem/Models/Path"), exports);

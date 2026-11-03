@@ -103,6 +103,7 @@ var NewAlertMsg_1 = require("../Utils/DomHelper/NewAlertMsg");
 var getUrlPath_1 = require("../Utils/getUrlPath");
 var Directory_1 = require("./Models/Directory");
 var HubConnection_1 = require("./HubConnection");
+var ModelTable_1 = require("./ModelTable");
 var axios_1 = require("axios");
 var SpinalEventEmitter_1 = require("../Utils/SpinalEventEmitter");
 var debounce = require("lodash.debounce");
@@ -345,8 +346,9 @@ var FileSystem = /** @class */ (function () {
         if (typeof callback === 'undefined') {
             if (!ptr)
                 return Promise.reject('Error Load ptr');
-            if (typeof FileSystem._objects[ptr] !== 'undefined') {
-                return Promise.resolve(FileSystem._objects[ptr]);
+            var loaded = FileSystem._models.get(ptr);
+            if (typeof loaded !== 'undefined') {
+                return Promise.resolve(loaded);
             }
             return new Promise(function (resolve, reject) {
                 FileSystem._send_chan();
@@ -361,8 +363,8 @@ var FileSystem = /** @class */ (function () {
         }
         if (!ptr)
             setImmediate(function () { return callback(undefined); });
-        else if (typeof FileSystem._objects[ptr] !== 'undefined') {
-            setImmediate(function () { return callback(FileSystem._objects[ptr]); });
+        else if (typeof FileSystem._models.get(ptr) !== 'undefined') {
+            setImmediate(function () { return callback(FileSystem._models.get(ptr)); });
         }
         else {
             FileSystem._send_chan();
@@ -568,16 +570,18 @@ var FileSystem = /** @class */ (function () {
             return;
         var _c = []; // callbacks
         var created = [];
+        var fresh = []; // the models this answer creates
         var _w = function (sid, className) {
             var e_5, _a;
-            var known = FileSystem._objects[sid];
+            var known = FileSystem._models.get(sid);
             if (known !== undefined && FileSystem._is_instance_of(known, className)) {
                 return;
             }
             var _obj = FileSystem._create_model_by_name(className);
             if (sid != null && _obj != null) {
                 _obj._server_id = sid;
-                FileSystem._objects[sid] = _obj;
+                FileSystem._models.set(sid, _obj);
+                fresh.push(_obj);
                 try {
                     for (var _b = __values(FileSystem._type_callbacks), _d = _b.next(); !_d.done; _d = _b.next()) {
                         var _e = __read(_d.value, 2), type = _e[0], cb = _e[1];
@@ -607,6 +611,9 @@ var FileSystem = /** @class */ (function () {
             // otherwise no local change would be sent anymore
             FileSystem._sig_server = true;
         }
+        // before the callbacks : the program holds none of their arrays yet
+        for (var i = 0; i < fresh.length; i++)
+            FileSystem._compact(fresh[i]);
         if (afterEval)
             FileSystem._safely(afterEval);
         var _loop_1 = function (cb, _obj) {
@@ -631,14 +638,14 @@ var FileSystem = /** @class */ (function () {
             var callback = FileSystem._callbacks[nbCb];
             if (typeof callback !== 'function')
                 return "continue";
-            if (servId != 0 && typeof FileSystem._objects[servId] === 'undefined') {
+            if (servId != 0 && typeof FileSystem._models.get(servId) === 'undefined') {
                 // the model comes with a push of the channel not applied yet ; give
                 // up after a while, so that the awaiting load does not hang forever
                 var startedAt_1 = Date.now();
                 var interval_1 = setInterval(function () {
-                    if (typeof FileSystem._objects[servId] !== 'undefined') {
+                    if (typeof FileSystem._models.get(servId) !== 'undefined') {
                         clearInterval(interval_1);
-                        FileSystem._safely(function () { return callback(FileSystem._objects[servId], error); });
+                        FileSystem._safely(function () { return callback(FileSystem._models.get(servId), error); });
                     }
                     else if (Date.now() - startedAt_1 > FileSystem._callback_wait_timeout) {
                         clearInterval(interval_1);
@@ -647,7 +654,7 @@ var FileSystem = /** @class */ (function () {
                 }, 200);
             }
             else {
-                FileSystem._safely(function () { return callback(FileSystem._objects[servId], error); });
+                FileSystem._safely(function () { return callback(FileSystem._models.get(servId), error); });
             }
         };
         try {
@@ -662,6 +669,22 @@ var FileSystem = /** @class */ (function () {
                 if (_c_1_1 && !_c_1_1.done && (_b = _c_1["return"])) _b.call(_c_1);
             }
             finally { if (e_4) throw e_4.error; }
+        }
+    };
+    /**
+     * V8 gives an array 17 slots at its first push. A model loaded from the hub
+     * keeps only what its arrays hold : most never change, and a later push
+     * grows them again
+     * @private
+     * @static
+     * @param {Model} model
+     * @memberof FileSystem
+     */
+    FileSystem._compact = function (model) {
+        if (model._parents.length > 0)
+            model._parents = model._parents.slice();
+        if (model._attribute_names.length > 0) {
+            model._attribute_names = model._attribute_names.slice();
         }
     };
     FileSystem._is_instance_of = function (model, className) {
@@ -850,6 +873,16 @@ var FileSystem = /** @class */ (function () {
         }
     };
     /**
+     * calls callback for every model of the hub in memory, with its server id.
+     * Unlike a walk of FileSystem._objects, works with more than 2^23 models
+     * @static
+     * @param {(model: Model, serverId: number) => void} callback
+     * @memberof FileSystem
+     */
+    FileSystem.forEachModel = function (callback) {
+        FileSystem._models.forEach(callback);
+    };
+    /**
      * @static
      * @param {IFsData} out
      * @param {Model} obj
@@ -921,7 +954,7 @@ var FileSystem = /** @class */ (function () {
                 switch (_a.label) {
                     case 0:
                         tmp = FileSystem._tmp_objects[tmp_id];
-                        FileSystem._objects[res] = tmp;
+                        FileSystem._models.set(res, tmp);
                         tmp._server_id = res;
                         delete FileSystem._tmp_objects[tmp_id];
                         ptr = FileSystem._ptr_to_update[tmp_id];
@@ -929,7 +962,7 @@ var FileSystem = /** @class */ (function () {
                             delete FileSystem._ptr_to_update[tmp_id];
                             ptr.data.value = res;
                         }
-                        FileSystem.signal_change(FileSystem._objects[res]);
+                        FileSystem.signal_change(tmp);
                         if (!(FileSystem._files_to_upload[tmp_id] != null && tmp.file != null)) return [3 /*break*/, 4];
                         p = FileSystem._files_to_upload[tmp_id];
                         delete FileSystem._files_to_upload[tmp_id];
@@ -1292,12 +1325,22 @@ var FileSystem = /** @class */ (function () {
      */
     FileSystem._tmp_objects = {};
     /**
-     * _server_id -> object
+     * _server_id -> model, for the code of the connector. Holds more than 2^23
+     * models, which an object or a Map can't
+     * @static
+     * @type {ModelTable}
+     * @memberof FileSystem
+     */
+    FileSystem._models = new ModelTable_1.ModelTable();
+    /**
+     * _server_id -> object : FileSystem._models seen as an object, for the
+     * programs and the answers of the hub. Object.keys and for...in on it can't
+     * go past 2^23 models, use FileSystem.forEachModel
      * @static
      * @type {{ [key: number]: Model }}
      * @memberof FileSystem
      */
-    FileSystem._objects = {};
+    FileSystem._objects = FileSystem._models.asObject();
     /**
      * @static
      * @type {string}

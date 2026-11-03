@@ -38,6 +38,7 @@ import { Directory } from './Models/Directory';
 import type { Path } from './Models/Path';
 import type { RightsItem } from './Models/RightsItem';
 import { HubConnection } from './HubConnection';
+import { ModelTable } from './ModelTable';
 
 import axios, { AxiosInstance } from 'axios';
 import { SpinalEventEmitter } from '../Utils/SpinalEventEmitter';
@@ -239,12 +240,22 @@ export class FileSystem {
    */
   public static _tmp_objects: { [key: number]: Model } = {};
   /**
-   * _server_id -> object
+   * _server_id -> model, for the code of the connector. Holds more than 2^23
+   * models, which an object or a Map can't
+   * @static
+   * @type {ModelTable}
+   * @memberof FileSystem
+   */
+  public static _models: ModelTable = new ModelTable();
+  /**
+   * _server_id -> object : FileSystem._models seen as an object, for the
+   * programs and the answers of the hub. Object.keys and for...in on it can't
+   * go past 2^23 models, use FileSystem.forEachModel
    * @static
    * @type {{ [key: number]: Model }}
    * @memberof FileSystem
    */
-  public static _objects: { [key: number]: Model } = {};
+  public static _objects: { [key: number]: Model } = FileSystem._models.asObject();
 
   /**
    * @private
@@ -689,8 +700,9 @@ export class FileSystem {
   ): Promise<T> {
     if (typeof callback === 'undefined') {
       if (!ptr) return Promise.reject('Error Load ptr');
-      if (typeof FileSystem._objects[ptr] !== 'undefined') {
-        return Promise.resolve(<T>FileSystem._objects[ptr]);
+      const loaded = FileSystem._models.get(ptr);
+      if (typeof loaded !== 'undefined') {
+        return Promise.resolve(<T>loaded);
       }
       return new Promise((resolve, reject): void => {
         FileSystem._send_chan();
@@ -706,8 +718,8 @@ export class FileSystem {
       });
     }
     if (!ptr) setImmediate((): void => callback(undefined));
-    else if (typeof FileSystem._objects[ptr] !== 'undefined') {
-      setImmediate((): void => callback(<T>FileSystem._objects[ptr]));
+    else if (typeof FileSystem._models.get(ptr) !== 'undefined') {
+      setImmediate((): void => callback(<T>FileSystem._models.get(ptr)));
     } else {
       FileSystem._send_chan();
       this.send(`l ${FileSystem._nb_callbacks} ${ptr} `);
@@ -898,15 +910,17 @@ export class FileSystem {
     if (!responseText) return;
     const _c: [nbCb: number, servId: number, error: boolean][] = []; // callbacks
     const created: { cb: SpinalLoadCallBack<Model>; _obj: Model }[] = [];
+    const fresh: Model[] = []; // the models this answer creates
     const _w = (sid: number, className: string): void => {
-      const known = FileSystem._objects[sid];
+      const known = FileSystem._models.get(sid);
       if (known !== undefined && FileSystem._is_instance_of(known, className)) {
         return;
       }
       const _obj = FileSystem._create_model_by_name(className);
       if (sid != null && _obj != null) {
         _obj._server_id = sid;
-        FileSystem._objects[sid] = _obj;
+        FileSystem._models.set(sid, _obj);
+        fresh.push(_obj);
         for (const [type, cb] of FileSystem._type_callbacks) {
           const mod_R: typeof Model =
             ModelProcessManager.spinal[type] || ModelProcessManager._def[type];
@@ -925,28 +939,46 @@ export class FileSystem {
       // otherwise no local change would be sent anymore
       FileSystem._sig_server = true;
     }
+    // before the callbacks : the program holds none of their arrays yet
+    for (let i = 0; i < fresh.length; i++) FileSystem._compact(fresh[i]);
     if (afterEval) FileSystem._safely(afterEval);
     for (const { cb, _obj } of created) FileSystem._safely(() => cb(_obj));
     if (!withCallbacks) return;
     for (const [nbCb, servId, error] of _c) {
       const callback = FileSystem._callbacks[nbCb];
       if (typeof callback !== 'function') continue;
-      if (servId != 0 && typeof FileSystem._objects[servId] === 'undefined') {
+      if (servId != 0 && typeof FileSystem._models.get(servId) === 'undefined') {
         // the model comes with a push of the channel not applied yet ; give
         // up after a while, so that the awaiting load does not hang forever
         const startedAt = Date.now();
         const interval = setInterval((): void => {
-          if (typeof FileSystem._objects[servId] !== 'undefined') {
+          if (typeof FileSystem._models.get(servId) !== 'undefined') {
             clearInterval(interval);
-            FileSystem._safely(() => callback(FileSystem._objects[servId], error));
+            FileSystem._safely(() => callback(FileSystem._models.get(servId), error));
           } else if (Date.now() - startedAt > FileSystem._callback_wait_timeout) {
             clearInterval(interval);
             FileSystem._safely(() => callback(undefined, true));
           }
         }, 200);
       } else {
-        FileSystem._safely(() => callback(FileSystem._objects[servId], error));
+        FileSystem._safely(() => callback(FileSystem._models.get(servId), error));
       }
+    }
+  }
+
+  /**
+   * V8 gives an array 17 slots at its first push. A model loaded from the hub
+   * keeps only what its arrays hold : most never change, and a later push
+   * grows them again
+   * @private
+   * @static
+   * @param {Model} model
+   * @memberof FileSystem
+   */
+  private static _compact(model: Model): void {
+    if (model._parents.length > 0) model._parents = model._parents.slice();
+    if (model._attribute_names.length > 0) {
+      model._attribute_names = model._attribute_names.slice();
     }
   }
 
@@ -1136,6 +1168,19 @@ export class FileSystem {
   }
 
   /**
+   * calls callback for every model of the hub in memory, with its server id.
+   * Unlike a walk of FileSystem._objects, works with more than 2^23 models
+   * @static
+   * @param {(model: Model, serverId: number) => void} callback
+   * @memberof FileSystem
+   */
+  public static forEachModel(
+    callback: (model: Model, serverId: number) => void
+  ): void {
+    FileSystem._models.forEach(callback);
+  }
+
+  /**
    * @static
    * @param {IFsData} out
    * @param {Model} obj
@@ -1201,7 +1246,7 @@ export class FileSystem {
    */
   static async _tmp_id_to_real(tmp_id: number, res: number): Promise<void> {
     const tmp = FileSystem._tmp_objects[tmp_id];
-    FileSystem._objects[res] = tmp;
+    FileSystem._models.set(res, tmp);
     tmp._server_id = res;
     delete FileSystem._tmp_objects[tmp_id];
 
@@ -1210,7 +1255,7 @@ export class FileSystem {
       delete FileSystem._ptr_to_update[tmp_id];
       ptr.data.value = res;
     }
-    FileSystem.signal_change(FileSystem._objects[res]);
+    FileSystem.signal_change(tmp);
     if (FileSystem._files_to_upload[tmp_id] != null && tmp.file != null) {
       const p = FileSystem._files_to_upload[tmp_id];
       delete FileSystem._files_to_upload[tmp_id];

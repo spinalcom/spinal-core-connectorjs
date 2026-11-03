@@ -7,6 +7,7 @@ import { Directory } from './Models/Directory';
 import type { Path } from './Models/Path';
 import type { RightsItem } from './Models/RightsItem';
 import { HubConnection } from './HubConnection';
+import { ModelTable } from './ModelTable';
 import { AxiosInstance } from 'axios';
 /**
  * intance of the connection to an server
@@ -196,7 +197,17 @@ export declare class FileSystem {
         [key: number]: Model;
     };
     /**
-     * _server_id -> object
+     * _server_id -> model, for the code of the connector. Holds more than 2^23
+     * models, which an object or a Map can't
+     * @static
+     * @type {ModelTable}
+     * @memberof FileSystem
+     */
+    static _models: ModelTable;
+    /**
+     * _server_id -> object : FileSystem._models seen as an object, for the
+     * programs and the answers of the hub. Object.keys and for...in on it can't
+     * go past 2^23 models, use FileSystem.forEachModel
      * @static
      * @type {{ [key: number]: Model }}
      * @memberof FileSystem
@@ -486,6 +497,16 @@ export declare class FileSystem {
      * @memberof FileSystem
      */
     private _eval_hub_answer;
+    /**
+     * V8 gives an array 17 slots at its first push. A model loaded from the hub
+     * keeps only what its arrays hold : most never change, and a later push
+     * grows them again
+     * @private
+     * @static
+     * @param {Model} model
+     * @memberof FileSystem
+     */
+    private static _compact;
     private static _is_instance_of;
     /** an error in a callback of the program must not stop the connection */
     private static _safely;
@@ -542,6 +563,14 @@ export declare class FileSystem {
      * @memberof FileSystem
      */
     static get_inst(): FileSystem;
+    /**
+     * calls callback for every model of the hub in memory, with its server id.
+     * Unlike a walk of FileSystem._objects, works with more than 2^23 models
+     * @static
+     * @param {(model: Model, serverId: number) => void} callback
+     * @memberof FileSystem
+     */
+    static forEachModel(callback: (model: Model, serverId: number) => void): void;
     /**
      * @static
      * @param {IFsData} out

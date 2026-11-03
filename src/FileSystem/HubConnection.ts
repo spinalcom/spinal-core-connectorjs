@@ -812,22 +812,23 @@ function restoreState(model: any, state: LocalState): void {
  * pointer or by a path. Loading them back sends everything they hold.
  */
 function collectRoots(): number[] {
-  const objects = FileSystem._objects;
   const roots: number[] = [];
-  for (const key in objects) {
-    const model = objects[key];
-    if (model == null) continue;
+  FileSystem.forEachModel((model) => {
+    if (model == null) return;
     const sid = model._server_id;
-    if (typeof sid !== 'number' || objects[sid] !== model) continue;
+    if (typeof sid !== 'number' || FileSystem._models.get(sid) !== model) return;
     if (!hasParentOnHub(model)) roots.push(sid);
-  }
+  });
   return roots;
 }
 
 function hasParentOnHub(model: Model): boolean {
-  const objects = FileSystem._objects;
   for (const parent of model._parents || []) {
-    if (parent && typeof parent._server_id === 'number' && objects[parent._server_id] === parent) {
+    if (
+      parent &&
+      typeof parent._server_id === 'number' &&
+      FileSystem._models.get(parent._server_id) === parent
+    ) {
       return true;
     }
   }

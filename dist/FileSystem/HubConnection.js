@@ -995,27 +995,26 @@ function restoreState(model, state) {
  * pointer or by a path. Loading them back sends everything they hold.
  */
 function collectRoots() {
-    var objects = FileSystem_1.FileSystem._objects;
     var roots = [];
-    for (var key in objects) {
-        var model = objects[key];
+    FileSystem_1.FileSystem.forEachModel(function (model) {
         if (model == null)
-            continue;
+            return;
         var sid = model._server_id;
-        if (typeof sid !== 'number' || objects[sid] !== model)
-            continue;
+        if (typeof sid !== 'number' || FileSystem_1.FileSystem._models.get(sid) !== model)
+            return;
         if (!hasParentOnHub(model))
             roots.push(sid);
-    }
+    });
     return roots;
 }
 function hasParentOnHub(model) {
     var e_8, _a;
-    var objects = FileSystem_1.FileSystem._objects;
     try {
         for (var _b = __values(model._parents || []), _c = _b.next(); !_c.done; _c = _b.next()) {
             var parent_1 = _c.value;
-            if (parent_1 && typeof parent_1._server_id === 'number' && objects[parent_1._server_id] === parent_1) {
+            if (parent_1 &&
+                typeof parent_1._server_id === 'number' &&
+                FileSystem_1.FileSystem._models.get(parent_1._server_id) === parent_1) {
                 return true;
             }
         }

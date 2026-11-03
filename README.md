@@ -119,10 +119,30 @@ drops some of the models created during its last 5 to 15 seconds, and a crashed
 hub loses everything since its last dump. The program then mirrors what the hub
 kept, and logs the models of its memory the hub no longer has.
 
-`npm test` runs the connection through restarts of a throwaway hub, and the
-batches of changes sent to it through a proxy that delays or refuses them. The
-hub is started on free ports with an empty database : set `SPINALHUB_BIN` to a
-spinalhub binary.
+## Models in memory
+
+A program keeps every model it loaded from the hub. Since 2.5.27 it can keep
+more of them, in less memory : the preload of an api-bos-config loading 11.1
+million models froze at 8.4 million with 2.5.26, and now ends with 3.8 GB of
+heap (360 bytes per model). That is close to the 4 GB Node gives by default :
+give it more (`node --max-old-space-size=8192`).
+
+- **the models by server id** : `FileSystem._models` spreads them over 64
+  Maps. V8 makes an object with more than 2^23 keys unusable (each new key
+  takes seconds), and a Map refuses its 2^23th entry. `FileSystem._objects[id]`
+  works as before, through a proxy, but `Object.keys` and `for...in` on it are
+  slow, take a lot of memory and throw past 2^23 models : walk the models with
+  `FileSystem.forEachModel((model, serverId) => ...)`.
+- the arrays of the models of an answer of the hub (`_parents`,
+  `_attribute_names`) hold only what they need : V8 gives an array 17 slots at
+  its first push, and most of these models never change. A later change grows
+  them again.
+
+`npm test` runs the models in memory without a hub (`SPINAL_SLOW_TESTS=1` also
+fills the table past 2^23 models), the connection through restarts of a
+throwaway hub, and the batches of changes sent to it through a proxy that
+delays or refuses them. The hub is started on free ports with an empty
+database : set `SPINALHUB_BIN` to a spinalhub binary.
 
 ## API Documentation
 
