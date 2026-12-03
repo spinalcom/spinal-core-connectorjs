@@ -209,6 +209,10 @@ var FileSystem = /** @class */ (function () {
             };
             var http = require('http');
             var https = require('https');
+            // empty in a bundle for the browser (the "browser" field of package.json),
+            // where a page may define window.global
+            if (typeof http.Agent !== 'function')
+                return {};
             FileSystem._httpAgent = new http.Agent(agentOpts);
             FileSystem._httpsAgent = new https.Agent(agentOpts);
         }

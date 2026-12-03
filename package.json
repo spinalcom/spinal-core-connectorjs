@@ -1,11 +1,15 @@
 {
   "name": "spinal-core-connectorjs",
-  "version": "2.5.28",
+  "version": "2.5.29",
   "description": "Fog middleware that enables data virtualization and interoperability for the Internet of Things",
   "source": "src/index.ts",
   "types": "dist/index.d.ts",
   "main": "dist/index.js",
   "module": "dist/index.js",
+  "browser": {
+    "http": false,
+    "https": false
+  },
   "scripts": {
     "watch": "parcel watch --no-optimize",
     "clean": "rm -rf dist declarations .parcel-cache .env",
