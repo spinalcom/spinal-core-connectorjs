@@ -50,6 +50,8 @@ export declare class HubConnection {
     private readonly recentChanges;
     private readonly localChanges;
     private tick;
+    /** while resyncing: the changes up to this tick were taken by the hub (a request that left after them answered) */
+    private ackedTick;
     private commandsRefused;
     private pendingLoads;
     private deferring;
@@ -105,10 +107,15 @@ export declare class HubConnection {
      * @return {*}  {Promise<string>}
      * @memberof HubConnection
      */
-    pollChannel(): Promise<HubAnswer>;
+    pollChannel(): Promise<{
+        data: HubAnswer;
+        afterEval: () => (() => void) | undefined;
+    }>;
     /** called by FileSystem.signal_change for every local change */
     onLocalChange(model: Model): void;
     private applyResponse;
+    /** applied with a push: the models changed locally after tick get their local state back (undefined: none) */
+    private protectLocal;
     private changedSince;
     private onSendFailed;
     /** the batch waits in front of what is queued */

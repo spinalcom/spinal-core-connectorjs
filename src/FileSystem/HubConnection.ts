@@ -122,6 +122,8 @@ export class HubConnection {
   // the models changed locally while resyncing, with the tick of their change
   private readonly localChanges = new Map<Model, number>();
   private tick = 0;
+  /** while resyncing: the changes up to this tick were taken by the hub (a request that left after them answered) */
+  private ackedTick = 0;
   // the hub refused a binary or JSON request (a hub before 4.4.0 after a restart...) : text until a new session
   private commandsRefused = false;
   // the loads of the resync : they end the next batch, after every change made
@@ -336,15 +338,18 @@ export class HubConnection {
    * @return {*}  {Promise<string>}
    * @memberof HubConnection
    */
-  async pollChannel(): Promise<HubAnswer> {
+  async pollChannel(): Promise<{ data: HubAnswer; afterEval: () => (() => void) | undefined }> {
     let httpErrors = 0;
     while (true) {
       await this.sessionOpen();
       const session = this.fs._session_num;
+      // while resyncing, a push may bring loaded models: the hub writes it after this poll left, so with the changes of
+      // every request answered before; a local change made since may be newer than what it brings, kept
+      const protectFrom = this.resyncing ? this.ackedTick : undefined;
       try {
         const data = await this.request('get', session, undefined, FileSystem.poll_timeout);
         this.onHubAnswered();
-        return data;
+        return { data, afterEval: () => this.protectLocal(protectFrom) };
       } catch (error) {
         // the session was replaced while waiting, poll with the new one
         if (session !== this.fs._session_num) continue;
@@ -389,10 +394,20 @@ export class HubConnection {
     });
     // the hub had the changes made before the batch left when it answered
     if (protectFrom !== undefined) {
+      this.ackedTick = Math.max(this.ackedTick, protectFrom);
       for (const [model, tick] of this.localChanges) {
         if (tick <= protectFrom) this.localChanges.delete(model);
       }
     }
+  }
+
+  /** applied with a push: the models changed locally after tick get their local state back (undefined: none) */
+  private protectLocal(tick: number | undefined): (() => void) | undefined {
+    if (tick === undefined || !this.resyncing) return undefined;
+    const changed = this.changedSince(tick);
+    if (!changed.length) return undefined;
+    const states = changed.map(snapshot);
+    return (): void => changed.forEach((model, i) => safely(() => restoreState(model, states[i]), 'restoring a local change'));
   }
 
   private changedSince(tick: number): Model[] {
@@ -635,6 +650,7 @@ export class HubConnection {
   private async resync(generation: number): Promise<void> {
     const startedAt = Date.now();
     this.resyncing = true;
+    this.ackedTick = 0;
     this.setState('resyncing');
     const roots = collectRoots();
     console.log(`[hub] loading back ${roots.length} models to follow their changes again...`);
@@ -823,6 +839,9 @@ export class HubConnection {
       const params: string[] = [];
       if (inUrl && method === 'post') params.push(`connector=${encodeURIComponent(FileSystem.CONNECTOR)}`);
       if (inUrl && asks) params.push(`answer=${format}`);
+      // the data of the loads through the long poll (SpinalHub 4.4.0)
+      const loadsInChannel = method === 'post' && fs._hub_loads_in_channel();
+      if (inUrl && loadsInChannel) params.push('loads=channel');
       const url = getUrlPath(
         fs._protocol,
         fs._url,
@@ -844,6 +863,7 @@ export class HubConnection {
                 'Content-Type': contentType,
                 authorization: fs._accessToken,
                 ...(inUrl ? {} : { 'X-Spinal-Connector': FileSystem.CONNECTOR }),
+                ...(loadsInChannel && !inUrl ? { 'X-Spinal-Loads': 'channel' } : {}),
                 ...askHeaders,
               },
             })

@@ -153,6 +153,15 @@ export class FileSystem {
    */
   public static request_format: RequestFormat = 'binary';
   /**
+   * the data of the loads comes through the long poll, in chunks, each callback after its whole subtree (SpinalHub
+   * 4.4.0 and later): a request is answered at once whatever it loads, the next ones do not wait behind a big load.
+   * false: in the answer of the request, as with the older hubs
+   * @static
+   * @type {boolean}
+   * @memberof FileSystem
+   */
+  public static load_channel: boolean = true;
+  /**
    * ms a request sending data may stay unanswered, 0 to wait forever
    * @static
    * @type {number}
@@ -437,6 +446,11 @@ export class FileSystem {
   _hub_reads_commands(): boolean {
     const v = this._hub_version;
     return v !== null && (v[0] > 4 || (v[0] === 4 && v[1] >= 4));
+  }
+
+  /** the hub sends the data of the loads through the long poll when asked (SpinalHub 4.4.0) */
+  _hub_loads_in_channel(): boolean {
+    return FileSystem.load_channel && this._hub_reads_commands();
   }
 
   _hub_reads_session_header(): boolean {
@@ -999,9 +1013,10 @@ export class FileSystem {
     this._eval_hub_answer(responseText, true, afterEval);
   }
 
-  private make_channel_eval(responseText: HubAnswer): void {
+  /** a push of the hub; it may carry the data and the callbacks of loads (load_channel) */
+  private make_channel_eval(responseText: HubAnswer, afterEval?: () => void): void {
     if (FileSystem._disp) console.log('chan ->', FileSystem._describe_answer(responseText));
-    this._eval_hub_answer(responseText, false);
+    this._eval_hub_answer(responseText, true, afterEval);
   }
 
   private static _describe_answer(answer: HubAnswer): any {
@@ -1125,7 +1140,7 @@ export class FileSystem {
       );
     }
     while (true) {
-      const data = await this._send_make_channel();
+      const { data, afterEval } = await this._send_make_channel();
       // a timed-out channel poll yields no data ; skip the eval and re-open the
       // channel instead of eval(undefined)-ing on every reconnect cycle.
       if (!data) continue;
@@ -1135,7 +1150,7 @@ export class FileSystem {
           EventConnectorJS.SEND_RESPONSE_END
         );
       }
-      this.make_channel_eval(data);
+      this.make_channel_eval(data, afterEval());
       FileSystem._in_mk_chan_eval = false;
       SpinalEventEmitter.getInstance().emit(
         EventConnectorJS.SUBCRIBE_RESPONSE_END
@@ -1143,7 +1158,7 @@ export class FileSystem {
     }
   }
 
-  private _send_make_channel(): Promise<HubAnswer> {
+  private _send_make_channel(): Promise<{ data: HubAnswer; afterEval: () => (() => void) | undefined }> {
     return this._hub.pollChannel();
   }
 

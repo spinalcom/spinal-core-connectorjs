@@ -171,6 +171,8 @@ var HubConnection = /** @class */ (function () {
         // the models changed locally while resyncing, with the tick of their change
         this.localChanges = new Map();
         this.tick = 0;
+        /** while resyncing: the changes up to this tick were taken by the hub (a request that left after them answered) */
+        this.ackedTick = 0;
         // the hub refused a binary or JSON request (a hub before 4.4.0 after a restart...) : text until a new session
         this.commandsRefused = false;
         // the loads of the resync : they end the next batch, after every change made
@@ -378,44 +380,60 @@ var HubConnection = /** @class */ (function () {
      */
     HubConnection.prototype.pollChannel = function () {
         return __awaiter(this, void 0, void 0, function () {
-            var httpErrors, session, data, error_2, kind;
+            var httpErrors, _loop_1, this_1, state_1;
+            var _this = this;
             return __generator(this, function (_a) {
                 switch (_a.label) {
                     case 0:
                         httpErrors = 0;
+                        _loop_1 = function () {
+                            var session, protectFrom, data, error_2, kind;
+                            return __generator(this, function (_b) {
+                                switch (_b.label) {
+                                    case 0: return [4 /*yield*/, this_1.sessionOpen()];
+                                    case 1:
+                                        _b.sent();
+                                        session = this_1.fs._session_num;
+                                        protectFrom = this_1.resyncing ? this_1.ackedTick : undefined;
+                                        _b.label = 2;
+                                    case 2:
+                                        _b.trys.push([2, 4, , 6]);
+                                        return [4 /*yield*/, this_1.request('get', session, undefined, FileSystem_1.FileSystem.poll_timeout)];
+                                    case 3:
+                                        data = _b.sent();
+                                        this_1.onHubAnswered();
+                                        return [2 /*return*/, { value: { data: data, afterEval: function () { return _this.protectLocal(protectFrom); } } }];
+                                    case 4:
+                                        error_2 = _b.sent();
+                                        // the session was replaced while waiting, poll with the new one
+                                        if (session !== this_1.fs._session_num)
+                                            return [2 /*return*/, "continue"];
+                                        kind = classify(error_2);
+                                        if (kind === 'rejected' || (kind !== 'unreachable' && ++httpErrors >= MAX_HTTP_ERRORS)) {
+                                            httpErrors = 0;
+                                            this_1.onSessionRejected(session, error_2);
+                                            return [2 /*return*/, "continue"];
+                                        }
+                                        this_1.onUnreachable(error_2);
+                                        return [4 /*yield*/, (0, waitTimeout_1.waitTimeout)(this_1.backOff())];
+                                    case 5:
+                                        _b.sent();
+                                        return [3 /*break*/, 6];
+                                    case 6: return [2 /*return*/];
+                                }
+                            });
+                        };
+                        this_1 = this;
                         _a.label = 1;
                     case 1:
-                        if (!true) return [3 /*break*/, 8];
-                        return [4 /*yield*/, this.sessionOpen()];
+                        if (!true) return [3 /*break*/, 3];
+                        return [5 /*yield**/, _loop_1()];
                     case 2:
-                        _a.sent();
-                        session = this.fs._session_num;
-                        _a.label = 3;
-                    case 3:
-                        _a.trys.push([3, 5, , 7]);
-                        return [4 /*yield*/, this.request('get', session, undefined, FileSystem_1.FileSystem.poll_timeout)];
-                    case 4:
-                        data = _a.sent();
-                        this.onHubAnswered();
-                        return [2 /*return*/, data];
-                    case 5:
-                        error_2 = _a.sent();
-                        // the session was replaced while waiting, poll with the new one
-                        if (session !== this.fs._session_num)
-                            return [3 /*break*/, 1];
-                        kind = classify(error_2);
-                        if (kind === 'rejected' || (kind !== 'unreachable' && ++httpErrors >= MAX_HTTP_ERRORS)) {
-                            httpErrors = 0;
-                            this.onSessionRejected(session, error_2);
-                            return [3 /*break*/, 1];
-                        }
-                        this.onUnreachable(error_2);
-                        return [4 /*yield*/, (0, waitTimeout_1.waitTimeout)(this.backOff())];
-                    case 6:
-                        _a.sent();
-                        return [3 /*break*/, 7];
-                    case 7: return [3 /*break*/, 1];
-                    case 8: return [2 /*return*/];
+                        state_1 = _a.sent();
+                        if (typeof state_1 === "object")
+                            return [2 /*return*/, state_1.value];
+                        return [3 /*break*/, 1];
+                    case 3: return [2 /*return*/];
                 }
             });
         });
@@ -462,6 +480,7 @@ var HubConnection = /** @class */ (function () {
         });
         // the hub had the changes made before the batch left when it answered
         if (protectFrom !== undefined) {
+            this.ackedTick = Math.max(this.ackedTick, protectFrom);
             try {
                 for (var _b = __values(this.localChanges), _c = _b.next(); !_c.done; _c = _b.next()) {
                     var _d = __read(_c.value, 2), model = _d[0], tick = _d[1];
@@ -477,6 +496,16 @@ var HubConnection = /** @class */ (function () {
                 finally { if (e_2) throw e_2.error; }
             }
         }
+    };
+    /** applied with a push: the models changed locally after tick get their local state back (undefined: none) */
+    HubConnection.prototype.protectLocal = function (tick) {
+        if (tick === undefined || !this.resyncing)
+            return undefined;
+        var changed = this.changedSince(tick);
+        if (!changed.length)
+            return undefined;
+        var states = changed.map(snapshot);
+        return function () { return changed.forEach(function (model, i) { return safely(function () { return restoreState(model, states[i]); }, 'restoring a local change'); }); };
     };
     HubConnection.prototype.changedSince = function (tick) {
         var e_3, _a;
@@ -758,28 +787,29 @@ var HubConnection = /** @class */ (function () {
      */
     HubConnection.prototype.resync = function (generation) {
         return __awaiter(this, void 0, void 0, function () {
-            var startedAt, roots, missing, loggedAt, _loop_1, this_1, i, state_1, types, _a, _b, _c, type, type, gone;
+            var startedAt, roots, missing, loggedAt, _loop_2, this_2, i, state_2, types, _a, _b, _c, type, type, gone;
             var e_6, _d;
             return __generator(this, function (_e) {
                 switch (_e.label) {
                     case 0:
                         startedAt = Date.now();
                         this.resyncing = true;
+                        this.ackedTick = 0;
                         this.setState('resyncing');
                         roots = collectRoots();
                         console.log("[hub] loading back ".concat(roots.length, " models to follow their changes again..."));
                         missing = [];
                         loggedAt = startedAt;
-                        _loop_1 = function (i) {
+                        _loop_2 = function (i) {
                             var batch, found;
                             return __generator(this, function (_f) {
                                 switch (_f.label) {
                                     case 0:
                                         // a newer session replaced this one, it runs its own resync
-                                        if (generation !== this_1.generation || this_1.closed)
+                                        if (generation !== this_2.generation || this_2.closed)
                                             return [2 /*return*/, { value: void 0 }];
                                         batch = roots.slice(i, i + FileSystem_1.FileSystem.resync_batch_size);
-                                        return [4 /*yield*/, this_1.loadBack(batch)];
+                                        return [4 /*yield*/, this_2.loadBack(batch)];
                                     case 1:
                                         found = _f.sent();
                                         found.forEach(function (ok, k) { return ok || missing.push(batch[k]); });
@@ -791,16 +821,16 @@ var HubConnection = /** @class */ (function () {
                                 }
                             });
                         };
-                        this_1 = this;
+                        this_2 = this;
                         i = 0;
                         _e.label = 1;
                     case 1:
                         if (!(i < roots.length)) return [3 /*break*/, 4];
-                        return [5 /*yield**/, _loop_1(i)];
+                        return [5 /*yield**/, _loop_2(i)];
                     case 2:
-                        state_1 = _e.sent();
-                        if (typeof state_1 === "object")
-                            return [2 /*return*/, state_1.value];
+                        state_2 = _e.sent();
+                        if (typeof state_2 === "object")
+                            return [2 /*return*/, state_2.value];
                         _e.label = 3;
                     case 3:
                         i += FileSystem_1.FileSystem.resync_batch_size;
@@ -968,7 +998,7 @@ var HubConnection = /** @class */ (function () {
         var _a, _b;
         if (contentType === void 0) { contentType = 'text/plain'; }
         return __awaiter(this, void 0, void 0, function () {
-            var fs, controller, poll, query, inUrl, format, asks, params, url, askHeaders, config, response, _c;
+            var fs, controller, poll, query, inUrl, format, asks, params, loadsInChannel, url, askHeaders, config, response, _c;
             return __generator(this, function (_d) {
                 switch (_d.label) {
                     case 0:
@@ -989,6 +1019,9 @@ var HubConnection = /** @class */ (function () {
                             params.push("connector=".concat(encodeURIComponent(FileSystem_1.FileSystem.CONNECTOR)));
                         if (inUrl && asks)
                             params.push("answer=".concat(format));
+                        loadsInChannel = method === 'post' && fs._hub_loads_in_channel();
+                        if (inUrl && loadsInChannel)
+                            params.push('loads=channel');
                         url = (0, getUrlPath_1.getUrlPath)(fs._protocol, fs._url, fs._port, params.length ? "".concat(query).concat(query ? '&' : '?').concat(params.join('&')) : query);
                         askHeaders = asks && !inUrl ? { 'X-Spinal-Answer': format } : {};
                         config = {
@@ -998,7 +1031,7 @@ var HubConnection = /** @class */ (function () {
                             responseType: asks ? 'arraybuffer' : 'text'
                         };
                         if (!(method === 'post')) return [3 /*break*/, 3];
-                        return [4 /*yield*/, fs._axiosInst.post(url, typeof body === 'string' ? body : exactBuffer(body), __assign(__assign({}, config), { headers: __assign(__assign({ 'Content-Type': contentType, authorization: fs._accessToken }, (inUrl ? {} : { 'X-Spinal-Connector': FileSystem_1.FileSystem.CONNECTOR })), askHeaders) }))];
+                        return [4 /*yield*/, fs._axiosInst.post(url, typeof body === 'string' ? body : exactBuffer(body), __assign(__assign({}, config), { headers: __assign(__assign(__assign({ 'Content-Type': contentType, authorization: fs._accessToken }, (inUrl ? {} : { 'X-Spinal-Connector': FileSystem_1.FileSystem.CONNECTOR })), (loadsInChannel && !inUrl ? { 'X-Spinal-Loads': 'channel' } : {})), askHeaders) }))];
                     case 2:
                         _c = _d.sent();
                         return [3 /*break*/, 5];
@@ -1174,7 +1207,7 @@ var ARGUMENTS = {
 /** the loads of a batch the hub refused fail */
 function failLoads(batch) {
     var e_9, _a;
-    var _loop_2 = function (nb) {
+    var _loop_3 = function (nb) {
         var callback = FileSystem_1.FileSystem._callbacks[nb];
         if (typeof callback === 'function')
             safely(function () { return callback(undefined, true); }, 'a load callback');
@@ -1182,7 +1215,7 @@ function failLoads(batch) {
     try {
         for (var _b = __values(loadCallbacks(batch)), _c = _b.next(); !_c.done; _c = _b.next()) {
             var nb = _c.value;
-            _loop_2(nb);
+            _loop_3(nb);
         }
     }
     catch (e_9_1) { e_9 = { error: e_9_1 }; }

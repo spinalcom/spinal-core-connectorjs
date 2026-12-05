@@ -519,3 +519,121 @@ describe('answers of a hub in the three formats', { skip }, () => {
     forgetAll();
   });
 });
+
+// ---------------------------------------------------------------- loads through the long poll (X-Spinal-Loads)
+
+describe('loads through the long poll, in chunks', { skip }, () => {
+  let proc;
+  let port;
+  let older = false;
+  const pass = 'channel-test-admin';
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'channel-test-'));
+  const user = `U 168 ${pass} `;
+  const binary = { 'X-Spinal-Answer': 'binary', 'X-Spinal-Connector': 'spinal-core-connectorjs/2.7.0' };
+  const post = async (body, headers = binary) => {
+    const res = await request(port, 'POST', '/sceen/_', body, headers);
+    assert.equal(res.status, 200, res.body.toString());
+    return res;
+  };
+  const session = async () => /_session_num = '(\w+)'/.exec((await post(`${user}S 0 E `, {})).body.toString())[1];
+  const poll = (sid) => request(port, 'GET', '/sceen/_', undefined, { ...binary, 'X-Spinal-Session': sid });
+  const ops = (res) => {
+    const r = recorder();
+    applyBinary(new Uint8Array(res.body), r.target);
+    return r.log;
+  };
+  const apply = (res) => Object.create(FileSystem.prototype).send_data_eval(readAnswer(res.type, res.body));
+  /** the long polls until the callback cb came: the answers, in order */
+  const pollUntil = async (sid, cb) => {
+    const answers = [];
+    for (let i = 0; i < 500; i++) {
+      const res = await poll(sid);
+      answers.push(res);
+      if (ops(res).some((o) => o[0] === 'callback' && o[1] === cb)) return answers;
+    }
+    throw new Error(`no callback ${cb} in 500 polls`);
+  };
+
+  before(async () => {
+    if (!FileSystem._insts[0]) FileSystem._insts[0] = Object.create(FileSystem.prototype);
+    port = await freePort();
+    proc = spawn(hubBinary, ['-p', String(port), '-q', String(await freePort()), '-t', '2', '-x', pass, '--channel-chunk', '1',
+      '-g', '0 0 0 1 1 *', '-d', '0 0 0 1 1 *'], { cwd: dir, stdio: 'ignore' });
+    for (let i = 0; i < 200; i++) {
+      try {
+        await request(port, 'GET', '/', '');
+        const v = /(\d+)\.(\d+)\.(\d+)/.exec((await request(port, 'POST', '/sceen/_', 'E ')).powerBy || '');
+        older = !v || Number(v[1]) < 4 || (Number(v[1]) === 4 && Number(v[2]) < 4);
+        return;
+      } catch (error) {
+        await new Promise((r) => setTimeout(r, 100));
+      }
+    }
+    throw new Error('the hub did not start');
+  });
+  after(() => {
+    if (proc) proc.kill('SIGKILL');
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  for (const [seed, size] of [[11, 1500], [12, 300], [13, 2]]) {
+    it(`gives the models of a load in the POST answer and in chunks alike (graph ${seed}, size ${size})`, async (t) => {
+      if (older) return t.skip('hub before 4.4.0');
+      const g = graph(seed, size);
+      const owner = await session();
+      const built = (await post(`s ${owner} ${g.cmds.join('')}E `, {})).body.toString();
+      const root = Number(new RegExp(`_tmp_id_to_real\\(${g.root},(\\d+)\\)`).exec(built)[1]);
+
+      const inPost = await session();
+      forgetAll();
+      apply(await post(`s ${inPost} l 7 ${root} E `));
+      const expected = snapshot();
+
+      const inChannel = await session();
+      const answer = await post(`s ${inChannel} l 9 ${root} E `, { ...binary, 'X-Spinal-Loads': 'channel' });
+      // answered at once: no model, no callback
+      assert.deepEqual(ops(answer).filter((o) => o[0] !== 'poll' && o[0] !== 'session'), []);
+      forgetAll();
+      const answers = await pollUntil(inChannel, 9);
+      for (const res of answers) apply(res);
+      assert.deepEqual(snapshot(), expected);
+      if (size > 1000) assert.ok(answers.length > 3, `${answers.length} long polls for ${size} models with 1 KB chunks`);
+      // the callback comes after the last model of the load
+      const last = ops(answers[answers.length - 1]);
+      assert.deepEqual(last.filter((o) => o[0] === 'callback'), [['callback', 9, root, false]]);
+      forgetAll();
+    });
+  }
+
+  it('keeps the order of loads: a sub model loaded after its tree gets its callback after the whole tree', async (t) => {
+    if (older) return t.skip('hub before 4.4.0');
+    const g = graph(21, 1200);
+    const owner = await session();
+    const built = (await post(`s ${owner} ${g.cmds.join('')}E `, {})).body.toString();
+    const ids = new Map([...built.matchAll(/_tmp_id_to_real\((\d+),(\d+)\)/g)].map((m) => [Number(m[1]), Number(m[2])]));
+    const root = ids.get(g.root);
+    const sub = [...ids.values()].find((id) => id !== root);
+    const sid = await session();
+    const answer = await post(`s ${sid} l 3 ${root} l 4 ${sub} l 5 999999999 E `, { ...binary, 'X-Spinal-Loads': 'channel' });
+    // a model that does not exist: its error at once, in the POST answer
+    assert.deepEqual(ops(answer).filter((o) => o[0] === 'callback'), [['callback', 5, 0, true]]);
+    const seen = [];
+    let polls = 0;
+    while (seen.length < 2 && polls++ < 500) for (const o of ops(await poll(sid))) if (o[0] === 'callback') seen.push(o.slice(1));
+    // the sub model was announced by the load of the tree: its callback after the whole tree
+    assert.deepEqual(seen, [[3, root, false], [4, sub, false]]);
+    assert.ok(polls > 2, `${polls} polls`);
+  });
+
+  it('a new connector without X-Spinal-Loads still gets its loads in the POST answer', async (t) => {
+    if (older) return t.skip('hub before 4.4.0');
+    const g = graph(31, 50);
+    const owner = await session();
+    const built = (await post(`s ${owner} ${g.cmds.join('')}E `, {})).body.toString();
+    const root = Number(new RegExp(`_tmp_id_to_real\\(${g.root},(\\d+)\\)`).exec(built)[1]);
+    const sid = await session();
+    const log = ops(await post(`s ${sid} l 2 ${root} E `));
+    assert.ok(log.some((o) => o[0] === 'create'));
+    assert.deepEqual(log.filter((o) => o[0] === 'callback'), [['callback', 2, root, false]]);
+  });
+});

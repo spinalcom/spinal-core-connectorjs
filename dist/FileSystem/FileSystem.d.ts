@@ -108,6 +108,15 @@ export declare class FileSystem {
      */
     static request_format: RequestFormat;
     /**
+     * the data of the loads comes through the long poll, in chunks, each callback after its whole subtree (SpinalHub
+     * 4.4.0 and later): a request is answered at once whatever it loads, the next ones do not wait behind a big load.
+     * false: in the answer of the request, as with the older hubs
+     * @static
+     * @type {boolean}
+     * @memberof FileSystem
+     */
+    static load_channel: boolean;
+    /**
      * ms a request sending data may stay unanswered, 0 to wait forever
      * @static
      * @type {number}
@@ -375,6 +384,8 @@ export declare class FileSystem {
      */
     /** the hub runs binary and JSON requests (SpinalHub 4.4.0, from PowerBy) */
     _hub_reads_commands(): boolean;
+    /** the hub sends the data of the loads through the long poll when asked (SpinalHub 4.4.0) */
+    _hub_loads_in_channel(): boolean;
     _hub_reads_session_header(): boolean;
     /**
      * How a request of /sceen/_ gives its session : the X-Spinal-Session header, and the s= parameter for the hubs
@@ -567,6 +578,7 @@ export declare class FileSystem {
      * @memberof FileSystem
      */
     send_data_eval(responseText: HubAnswer, afterEval?: () => void): void;
+    /** a push of the hub; it may carry the data and the callbacks of loads (load_channel) */
     private make_channel_eval;
     private static _describe_answer;
     /**

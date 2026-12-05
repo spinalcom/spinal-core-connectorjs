@@ -196,6 +196,10 @@ var FileSystem = /** @class */ (function () {
         var v = this._hub_version;
         return v !== null && (v[0] > 4 || (v[0] === 4 && v[1] >= 4));
     };
+    /** the hub sends the data of the loads through the long poll when asked (SpinalHub 4.4.0) */
+    FileSystem.prototype._hub_loads_in_channel = function () {
+        return FileSystem.load_channel && this._hub_reads_commands();
+    };
     FileSystem.prototype._hub_reads_session_header = function () {
         var v = this._hub_version;
         return v !== null && (v[0] > 4 || (v[0] === 4 && v[1] >= 3));
@@ -610,10 +614,11 @@ var FileSystem = /** @class */ (function () {
             console.log('resp ->', FileSystem._describe_answer(responseText));
         this._eval_hub_answer(responseText, true, afterEval);
     };
-    FileSystem.prototype.make_channel_eval = function (responseText) {
+    /** a push of the hub; it may carry the data and the callbacks of loads (load_channel) */
+    FileSystem.prototype.make_channel_eval = function (responseText, afterEval) {
         if (FileSystem._disp)
             console.log('chan ->', FileSystem._describe_answer(responseText));
-        this._eval_hub_answer(responseText, false);
+        this._eval_hub_answer(responseText, true, afterEval);
     };
     FileSystem._describe_answer = function (answer) {
         if (answer === null || typeof answer === 'string')
@@ -774,22 +779,22 @@ var FileSystem = /** @class */ (function () {
     };
     FileSystem.prototype.make_channel_loop = function () {
         return __awaiter(this, void 0, void 0, function () {
-            var data;
-            return __generator(this, function (_a) {
-                switch (_a.label) {
+            var _a, data, afterEval;
+            return __generator(this, function (_b) {
+                switch (_b.label) {
                     case 0:
                         if (!(this._session_num <= 0)) return [3 /*break*/, 2];
                         // wait for the end of the 1st response from the server
                         return [4 /*yield*/, SpinalEventEmitter_1.SpinalEventEmitter.getInstance().waitEvt(EventConnectorJS.SEND_RESPONSE_END)];
                     case 1:
                         // wait for the end of the 1st response from the server
-                        _a.sent();
-                        _a.label = 2;
+                        _b.sent();
+                        _b.label = 2;
                     case 2:
                         if (!true) return [3 /*break*/, 6];
                         return [4 /*yield*/, this._send_make_channel()];
                     case 3:
-                        data = _a.sent();
+                        _a = _b.sent(), data = _a.data, afterEval = _a.afterEval;
                         // a timed-out channel poll yields no data ; skip the eval and re-open the
                         // channel instead of eval(undefined)-ing on every reconnect cycle.
                         if (!data)
@@ -798,10 +803,10 @@ var FileSystem = /** @class */ (function () {
                         if (!(FileSystem._sending_data === true)) return [3 /*break*/, 5];
                         return [4 /*yield*/, SpinalEventEmitter_1.SpinalEventEmitter.getInstance().waitEvt(EventConnectorJS.SEND_RESPONSE_END)];
                     case 4:
-                        _a.sent();
-                        _a.label = 5;
+                        _b.sent();
+                        _b.label = 5;
                     case 5:
-                        this.make_channel_eval(data);
+                        this.make_channel_eval(data, afterEval());
                         FileSystem._in_mk_chan_eval = false;
                         SpinalEventEmitter_1.SpinalEventEmitter.getInstance().emit(EventConnectorJS.SUBCRIBE_RESPONSE_END);
                         return [3 /*break*/, 2];
@@ -1311,6 +1316,15 @@ var FileSystem = /** @class */ (function () {
      * @memberof FileSystem
      */
     FileSystem.request_format = 'binary';
+    /**
+     * the data of the loads comes through the long poll, in chunks, each callback after its whole subtree (SpinalHub
+     * 4.4.0 and later): a request is answered at once whatever it loads, the next ones do not wait behind a big load.
+     * false: in the answer of the request, as with the older hubs
+     * @static
+     * @type {boolean}
+     * @memberof FileSystem
+     */
+    FileSystem.load_channel = true;
     /**
      * ms a request sending data may stay unanswered, 0 to wait forever
      * @static

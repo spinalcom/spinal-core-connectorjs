@@ -209,6 +209,16 @@ and `-Infinity` are kept (older hubs stored 1e20 as 7766279631452241920 and Infi
 as the decimal literal it was written with (older hubs gave `man*(10**exp)`, which turns 856.9 into
 856.9000000000001).
 
+A load (`FileSystem.load`, `load_ptr`) from a hub 4.4.0 or later comes through the long poll, in chunks of 4 MB: the
+request answers at once, so the other changes of the program are not held behind a large load, and the hub no longer
+builds the whole load in memory. The callback comes when every model of the load is applied, in the order the loads
+were asked; a model that does not exist gets its error callback at once, as before.
+
+```js
+FileSystem.load_channel = true;  // the default
+FileSystem.load_channel = false; // loads in the answer of the request, as with the hubs before 4.4.0
+```
+
 ## Models in memory
 
 A program keeps every model it loaded from the hub. Since 2.5.27 it can keep
