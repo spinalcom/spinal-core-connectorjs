@@ -52,5 +52,22 @@ export declare function downloadPathBlob(path: Path | number, options?: PathDown
  * in memory : the session then goes in the URL of the link.
  */
 export declare function savePathAs(path: Path | number, filename?: string, options?: PathSaveOptions, fs?: FileSystem): Promise<void>;
+/**
+ * The URL of the file of a Path, for what cannot send a header : an img src, an iframe, a link, a library reading an
+ * image by its URL. Holds the session (s=) once it is open, for the hubs that read it there (4.3.0 and later) ;
+ * computed when called : call it again after a reconnection (the session changes). Code that fetches the file itself
+ * should rather use pathFileRequest (the session in a header stays out of the logs of the proxies) or downloadPath.
+ */
+export declare function pathFileUrl(path: Path | number, fs?: FileSystem): string;
+/**
+ * The URL and headers to fetch the file of a Path with (axios, fetch, http.get) : the session in the X-Spinal-Session
+ * header once it is open, for the hubs that read it (4.3.0 and later). downloadPath also resumes and retries.
+ */
+export declare function pathFileRequest(path: Path | number, fs?: FileSystem): {
+    url: string;
+    headers: {
+        [name: string]: string;
+    };
+};
 /** the size of a file given to a Path : Blob / File (browser), Buffer or ArrayBuffer */
 export { sizeOf as _fileSize };

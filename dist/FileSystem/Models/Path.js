@@ -107,6 +107,23 @@ var Path = /** @class */ (function (_super) {
         return (0, PathTransfer_1.savePathAs)(this, filename, options);
     };
     /**
+     * The URL of the file, with the session for the hubs that need it (4.3.0 and later) : for an img src, an iframe, a
+     * link. Call it again after a reconnection
+     * @return {*}  {string}
+     * @memberof Path
+     */
+    Path.prototype.fileUrl = function () {
+        return (0, PathTransfer_1.pathFileUrl)(this);
+    };
+    /**
+     * The URL and headers to fetch the file with (axios, fetch, http.get) : the session in the X-Spinal-Session header
+     * @return {*}  {{ url: string; headers: { [name: string]: string } }}
+     * @memberof Path
+     */
+    Path.prototype.fileRequest = function () {
+        return (0, PathTransfer_1.pathFileRequest)(this);
+    };
+    /**
      * @param {{ remaining: Val; to_upload: Val }} info
      * @memberof Path
      */

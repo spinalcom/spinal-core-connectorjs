@@ -39,7 +39,7 @@ const http = require('http');
 const net = require('net');
 const os = require('os');
 const path = require('path');
-const { spinalCore, FileSystem, Path, PathTransferError } = require('..');
+const { spinalCore, FileSystem, Path, PathTransferError, pathFileUrl } = require('..');
 
 const hubBinary = process.env.SPINALHUB_BIN;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -446,6 +446,30 @@ describe('files of the Path models', { skip, timeout: 240000 }, () => {
     }
   });
 
+  it('gives the URL of a file with the session for 4.3.0 hubs only, and a request with the header', async () => {
+    const data = bytes(5000);
+    const p = await stored(data, 'url.bin');
+    const url = p.fileUrl();
+    const req = p.fileRequest();
+    assert.equal(url, pathFileUrl(p._server_id));
+    assert.match(req.url, new RegExp(`\\?u=${p._server_id}$`));
+    if (newHub) {
+      assert.match(url, new RegExp(`\\?u=${p._server_id}&s=${encodeURIComponent(String(conn._session_num))}$`));
+      assert.deepEqual(req.headers, { 'X-Spinal-Session': String(conn._session_num) });
+    } else {
+      // a hub before 4.3.0 would take a GET with s= for a long poll
+      assert.doesNotMatch(url, /[?&]s=/);
+      assert.deepEqual(req.headers, {});
+    }
+    const target = (u) => u.replace(/^https?:\/\/[^/]+/, '');
+    const byUrl = await hub.request('GET', target(url));
+    assert.equal(byUrl.status, 200);
+    assert.ok(byUrl.body.equals(data));
+    const byHeader = await hub.request('GET', target(req.url), undefined, req.headers);
+    assert.equal(byHeader.status, 200);
+    assert.ok(byHeader.body.equals(data));
+  });
+
   it('downloads after a restart of the hub, with a new session (--files-need-session)', async () => {
     if (!newHub) return;
     const data = bytes(400000);
@@ -461,6 +485,11 @@ describe('files of the Path models', { skip, timeout: 240000 }, () => {
     const got = await p.download();
     assert.ok(got.equals(data));
     assert.ok(conn.getConnectionStatus().sessionsOpened > opened);
+    // the URL and the request carry the new session
+    const target = (u) => u.replace(/^https?:\/\/[^/]+/, '');
+    assert.equal((await hub.request('GET', target(p.fileUrl()))).status, 200, 'URL with s=');
+    const req = p.fileRequest();
+    assert.equal((await hub.request('GET', target(req.url), undefined, req.headers)).status, 200, 'X-Spinal-Session');
   });
 });
 

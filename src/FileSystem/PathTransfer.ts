@@ -611,6 +611,43 @@ export async function savePathAs(
   }
 }
 
+/**
+ * The session to give with the file of a Path, null : none (not open yet, or a hub before 4.3.0, which takes any GET
+ * with s= for a long poll and needs no session for a file)
+ */
+function fileSession(fs: FileSystem): string | null {
+  if (!fs._hub_reads_session_header()) return null;
+  const s = fs._session_num as number | string;
+  if (typeof s === 'number' ? !(s > 0) : !s) return null;
+  return String(s);
+}
+
+/**
+ * The URL of the file of a Path, for what cannot send a header : an img src, an iframe, a link, a library reading an
+ * image by its URL. Holds the session (s=) once it is open, for the hubs that read it there (4.3.0 and later) ;
+ * computed when called : call it again after a reconnection (the session changes). Code that fetches the file itself
+ * should rather use pathFileRequest (the session in a header stays out of the logs of the proxies) or downloadPath.
+ */
+export function pathFileUrl(path: Path | number, fs: FileSystem = FileSystem.get_inst()): string {
+  const s = fileSession(fs);
+  return getUrlPath(fs._protocol, fs._url, fs._port, `?u=${serverIdOf(path)}${s ? `&s=${encodeURIComponent(s)}` : ''}`);
+}
+
+/**
+ * The URL and headers to fetch the file of a Path with (axios, fetch, http.get) : the session in the X-Spinal-Session
+ * header once it is open, for the hubs that read it (4.3.0 and later). downloadPath also resumes and retries.
+ */
+export function pathFileRequest(
+  path: Path | number,
+  fs: FileSystem = FileSystem.get_inst()
+): { url: string; headers: { [name: string]: string } } {
+  const s = fileSession(fs);
+  return {
+    url: getUrlPath(fs._protocol, fs._url, fs._port, `?u=${serverIdOf(path)}`),
+    headers: s ? { 'X-Spinal-Session': s } : {},
+  };
+}
+
 function click(href: string, filename: string): void {
   const a = document.createElement('a');
   a.href = href;

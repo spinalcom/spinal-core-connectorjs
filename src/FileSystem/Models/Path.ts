@@ -29,6 +29,8 @@ import { FileSystem } from '../FileSystem';
 import {
   downloadPath,
   downloadPathBlob,
+  pathFileRequest,
+  pathFileUrl,
   savePathAs,
   uploadPath,
   _fileSize,
@@ -138,6 +140,25 @@ export class Path extends Model {
    */
   public saveAs(filename?: string, options?: PathSaveOptions): Promise<void> {
     return savePathAs(this, filename, options);
+  }
+
+  /**
+   * The URL of the file, with the session for the hubs that need it (4.3.0 and later) : for an img src, an iframe, a
+   * link. Call it again after a reconnection
+   * @return {*}  {string}
+   * @memberof Path
+   */
+  public fileUrl(): string {
+    return pathFileUrl(this);
+  }
+
+  /**
+   * The URL and headers to fetch the file with (axios, fetch, http.get) : the session in the X-Spinal-Session header
+   * @return {*}  {{ url: string; headers: { [name: string]: string } }}
+   * @memberof Path
+   */
+  public fileRequest(): { url: string; headers: { [name: string]: string } } {
+    return pathFileRequest(this);
   }
 
   /**

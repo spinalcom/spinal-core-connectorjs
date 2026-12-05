@@ -96,6 +96,19 @@ await path.download({ onProgress: (loaded, total) => console.log(loaded, total),
 `downloadPath(path | serverId, options)`, `downloadPathBlob` and
 `savePathAs` do the same from a server id.
 
+For what cannot send a header, or fetches the file itself :
+
+```ts
+img.src = path.fileUrl();               // or pathFileUrl(serverId) : ?u=<id>&s=<session> for the hubs from 4.3.0
+const { url, headers } = path.fileRequest(); // or pathFileRequest(serverId) : the session in X-Spinal-Session
+await axios.get(url, { headers, responseType: 'arraybuffer' });
+```
+
+A hub started with `--files-need-session` (4.3.0 and later) refuses a file read
+without the session. The hubs before 4.3.0 get no session with a file : they
+take any `GET` with `s=` for a long poll. The URL holds the session of the moment
+: compute it again after a reconnection.
+
 Through network interruptions :
 
 - an upload cut or stalled is sent again from the start (the hub keeps the file
