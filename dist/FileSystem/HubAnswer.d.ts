@@ -40,6 +40,11 @@ export declare class AnswerError extends Error {
  */
 export declare function readAnswer(contentType: unknown, body: ArrayBuffer | Uint8Array | string | null | undefined): HubAnswer;
 /**
+ * The number written <man>e<exp>, rounded once as JavaScript reads that literal (the hub stores a Val as the decimal
+ * digits JavaScript wrote it with). manText: the digits of a mantissa past 2^53, which a number does not hold exactly.
+ */
+export declare function decimalValue(man: number, exp: number, manText?: string): number;
+/**
  * Applies a binary answer (version 1). The integers are read exactly and rounded once, as the numbers of the
  * JavaScript are. Returns the number of operations on a model not in memory (skipped; the JavaScript stopped there).
  * Throws AnswerError on a malformed answer, after applying the operations before it.

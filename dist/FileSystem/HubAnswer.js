@@ -49,7 +49,7 @@ var __values = (this && this.__values) || function(o) {
     throw new TypeError(s ? "Object is not iterable." : "Symbol.iterator is not defined.");
 };
 exports.__esModule = true;
-exports.applyJson = exports.applyBinary = exports.readAnswer = exports.AnswerError = exports.JSON_CONTENT_TYPE = exports.BINARY_CONTENT_TYPE = void 0;
+exports.applyJson = exports.applyBinary = exports.decimalValue = exports.readAnswer = exports.AnswerError = exports.JSON_CONTENT_TYPE = exports.BINARY_CONTENT_TYPE = void 0;
 exports.BINARY_CONTENT_TYPE = 'application/x-spinal-answer';
 exports.JSON_CONTENT_TYPE = 'application/json';
 /** a malformed answer: the operations before the fault are applied */
@@ -102,6 +102,46 @@ function readAnswer(contentType, body) {
 }
 exports.readAnswer = readAnswer;
 var TWO_32 = 4294967296;
+var TWO_53 = 9007199254740992;
+// exact doubles
+var POW10 = [1, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18,
+    1e19, 1e20, 1e21, 1e22];
+/**
+ * The number written <man>e<exp>, rounded once as JavaScript reads that literal (the hub stores a Val as the decimal
+ * digits JavaScript wrote it with). manText: the digits of a mantissa past 2^53, which a number does not hold exactly.
+ */
+function decimalValue(man, exp, manText) {
+    if (manText === undefined && man <= TWO_53 && man >= -TWO_53) {
+        if (exp === 0)
+            return man;
+        // one IEEE operation on two exact doubles: rounded once (Clinger's fast path)
+        if (exp > 0 && exp <= 22)
+            return man * POW10[exp];
+        if (exp < 0 && exp >= -22)
+            return man / POW10[-exp];
+    }
+    return Number((manText === undefined ? String(man) : manText) + 'e' + exp);
+}
+exports.decimalValue = decimalValue;
+/** the decimal digits of hi * 2^32 + lo (unsigned), exact: 16-bit limbs divided by 10000 */
+function u64Decimal(hi, lo) {
+    var limbs = [hi >>> 16, hi & 0xffff, lo >>> 16, lo & 0xffff];
+    var out = '';
+    for (;;) {
+        var rem = 0;
+        var zero = true;
+        for (var i = 0; i < 4; i++) {
+            var cur = rem * 65536 + limbs[i];
+            limbs[i] = Math.floor(cur / 10000);
+            rem = cur % 10000;
+            if (limbs[i])
+                zero = false;
+        }
+        if (zero)
+            return String(rem) + out;
+        out = String(rem + 10000).substring(1) + out;
+    }
+}
 /**
  * Applies a binary answer (version 1). The integers are read exactly and rounded once, as the numbers of the
  * JavaScript are. Returns the number of operations on a model not in memory (skipped; the JavaScript stopped there).
@@ -116,6 +156,8 @@ function applyBinary(data, target) {
     var pos = 1;
     var lo = 0;
     var hi = 0;
+    // the digits of the last signed integer read when past 2^53
+    var bigText;
     var missing = 0;
     var names = [];
     var fail = function (what) {
@@ -159,12 +201,13 @@ function applyBinary(data, target) {
         var negative = lo & 1;
         var l = ((lo >>> 1) | ((hi & 1) << 31)) >>> 0;
         var h = hi >>> 1;
-        if (!negative)
-            return h * TWO_32 + l;
-        l = (l + 1) >>> 0;
-        if (l === 0)
-            h = h + 1;
-        return -(h * TWO_32 + l);
+        if (negative) {
+            l = (l + 1) >>> 0;
+            if (l === 0)
+                h = h + 1;
+        }
+        bigText = h >= 0x200000 ? (negative ? '-' : '') + u64Decimal(h, l) : undefined;
+        return negative ? -(h * TWO_32 + l) : h * TWO_32 + l;
     };
     var u8 = function () {
         if (pos >= end)
@@ -212,11 +255,11 @@ function applyBinary(data, target) {
             case 2: {
                 var id = uv();
                 var man = sv();
+                var manText = bigText;
                 var exp = sv();
                 var m = model(id);
-                // as the JavaScript computes it: man*(10**exp)
                 if (m)
-                    m.set(exp ? man * Math.pow(10, exp) : man);
+                    m.set(decimalValue(man, exp, manText));
                 break;
             }
             case 3: {
@@ -383,7 +426,8 @@ function applyJson(doc, target) {
             }
             switch (e[2]) {
                 case 'V':
-                    m.set(e[4] ? e[3] * Math.pow(10, e[4]) : e[3]);
+                    // a mantissa past 2^53 comes as a string
+                    m.set(typeof e[3] === 'string' ? decimalValue(0, e[4], e[3]) : decimalValue(e[3], e[4]));
                     break;
                 case 'N':
                     m.set(NaN);

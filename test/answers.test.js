@@ -37,7 +37,7 @@ const net = require('net');
 const os = require('os');
 const path = require('path');
 const { FileSystem, ModelProcessManager } = require('..');
-const { applyBinary, applyJson, readAnswer, AnswerError } = require('../dist/FileSystem/HubAnswer');
+const { applyBinary, applyJson, readAnswer, AnswerError, decimalValue } = require('../dist/FileSystem/HubAnswer');
 
 after(() => FileSystem._objects_to_send.clear());
 
@@ -135,7 +135,7 @@ describe('binary answers', () => {
       ['poll', 2],
     ]);
     assert.deepEqual(models.get(32).calls, [
-      ['set', -12 * 10 ** -3],
+      ['set', -12e-3],
       ['set', 'é\u0000"\''],
       ['set', 1],
       ['set', 0x7f3a00000010],
@@ -167,19 +167,34 @@ describe('binary answers', () => {
     }
   });
 
-  it('computes man * 10 ** exp exactly as the JavaScript of the hub', () => {
-    for (let exp = -330; exp <= 330; exp++) {
-      for (const man of [1, -1, 7, 123456789, -98765, 2 ** 53 - 1]) {
+  it('reads man and exp as the literal <man>e<exp> (the JavaScript of the hub), rounded once', () => {
+    const mans = [1n, -1n, 7n, 8569n, 123456789n, -98765n, 2n ** 53n - 1n, 2n ** 53n + 1n, 30000000000000004n,
+      1234567890123456789n, -(2n ** 63n), 2n ** 63n - 1n];
+    let x = 0x2545f4914f6cdd1dn;
+    for (let i = 0; i < 300; i++) {
+      x = (x * 6364136223846793005n + 1442695040888963407n) & (2n ** 64n - 1n);
+      mans.push(BigInt.asIntN(64, x >> BigInt(i % 60)));
+    }
+    for (let exp = -345; exp <= 330; exp += 1) {
+      for (const man of exp % 7 === 0 ? mans : mans.slice(0, 12)) {
         const w = writer();
         w.op(1).uv(16).uv(0).str('Val');
         w.op(2).uv(16).sv(man).sv(exp);
         const { models, target } = recorder();
         applyBinary(w.done(), target);
-        // eslint-disable-next-line no-eval
-        const js = (0, eval)(exp ? `${man}*(10**${exp})` : `${man}`);
-        assert.ok(Object.is(models.get(16).calls[0][1], js), `${man}e${exp}`);
+        const want = Number(`${man}e${exp}`);
+        assert.ok(Object.is(models.get(16).calls[0][1], want), `${man}e${exp}`);
+        const json = { v: 1, m: [[16, 'Val', 'V', man >= -(2n ** 53n) && man <= 2n ** 53n ? Number(man) : String(man), exp]] };
+        const j = recorder();
+        applyJson(json, j.target);
+        assert.ok(Object.is(j.models.get(16).calls[0][1], want), `json ${man}e${exp}`);
       }
     }
+    // 4.3.0 computed man*(10**exp): 856.9 came back as 856.9000000000001
+    assert.equal(decimalValue(8569, -1), 856.9);
+    assert.equal(decimalValue(1, 1000), Infinity);
+    assert.equal(decimalValue(-1, 1000), -Infinity);
+    assert.equal(decimalValue(5, -324), 5e-324);
   });
 
   it('refuses a malformed answer after applying what comes before', () => {
@@ -442,6 +457,29 @@ describe('answers of a hub in the three formats', { skip }, () => {
       forgetAll();
     });
   }
+
+  it('gives back each value written as JavaScript writes it, in each format', async (t) => {
+    if (older) return t.skip('hub before 4.4.0');
+    // 4.3.0 stored 1e20 as 7766279631452241920 and Infinity as 0, and its man*(10**exp) gave 856.9000000000001
+    const values = [1e20, 12345678901234567890, -98765432109876543210, 999999999999999999999, Infinity, -Infinity,
+      856.9, 0.1, 0.1 + 0.2, 5e-324, Number.MAX_VALUE, 1e21, -1.5e-7, 2 ** 53 + 2, 123456.789, NaN, 0.07, 1 / 3];
+    for (let i = 0; i < 200; i++) values.push((Math.random() - 0.5) * 10 ** Math.floor(Math.random() * 40 - 20));
+    const owner = await session();
+    const cmds = values.map((v, i) => `N ${1 + 4 * (i + 1)} Val C ${1 + 4 * (i + 1)} ${String(v)} `).join('');
+    const built = (await post(`s ${owner} ${cmds}E `)).body.toString();
+    const real = new Map([...built.matchAll(/_tmp_id_to_real\((\d+),(\d+)\)/g)].map((m) => [Number(m[1]), Number(m[2])]));
+    const loads = values.map((v, i) => `l ${i} ${real.get(1 + 4 * (i + 1))} `).join('');
+    for (const format of ['javascript', 'binary', 'json']) {
+      const sid = await session();
+      forgetAll();
+      applyAnswer(await post(`s ${sid} ${loads}E `, format));
+      values.forEach((v, i) => {
+        const m = FileSystem._models.get(real.get(1 + 4 * (i + 1)));
+        assert.ok(m && Object.is(m.get(), v), `${format}: ${v} came back as ${m && m.get()}`);
+      });
+    }
+    forgetAll();
+  });
 
   it('applies the long poll in each format: the same models after the same changes', async (t) => {
     if (older) return t.skip('hub before 4.4.0');

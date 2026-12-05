@@ -98,6 +98,42 @@ export function readAnswer(contentType: unknown, body: ArrayBuffer | Uint8Array 
 }
 
 const TWO_32 = 4294967296;
+const TWO_53 = 9007199254740992;
+// exact doubles
+const POW10 = [1, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18,
+  1e19, 1e20, 1e21, 1e22];
+
+/**
+ * The number written <man>e<exp>, rounded once as JavaScript reads that literal (the hub stores a Val as the decimal
+ * digits JavaScript wrote it with). manText: the digits of a mantissa past 2^53, which a number does not hold exactly.
+ */
+export function decimalValue(man: number, exp: number, manText?: string): number {
+  if (manText === undefined && man <= TWO_53 && man >= -TWO_53) {
+    if (exp === 0) return man;
+    // one IEEE operation on two exact doubles: rounded once (Clinger's fast path)
+    if (exp > 0 && exp <= 22) return man * POW10[exp];
+    if (exp < 0 && exp >= -22) return man / POW10[-exp];
+  }
+  return Number((manText === undefined ? String(man) : manText) + 'e' + exp);
+}
+
+/** the decimal digits of hi * 2^32 + lo (unsigned), exact: 16-bit limbs divided by 10000 */
+function u64Decimal(hi: number, lo: number): string {
+  const limbs = [hi >>> 16, hi & 0xffff, lo >>> 16, lo & 0xffff];
+  let out = '';
+  for (;;) {
+    let rem = 0;
+    let zero = true;
+    for (let i = 0; i < 4; i++) {
+      const cur = rem * 65536 + limbs[i];
+      limbs[i] = Math.floor(cur / 10000);
+      rem = cur % 10000;
+      if (limbs[i]) zero = false;
+    }
+    if (zero) return String(rem) + out;
+    out = String(rem + 10000).substring(1) + out;
+  }
+}
 
 /**
  * Applies a binary answer (version 1). The integers are read exactly and rounded once, as the numbers of the
@@ -111,6 +147,8 @@ export function applyBinary(data: Uint8Array, target: AnswerTarget): number {
   let pos = 1;
   let lo = 0;
   let hi = 0;
+  // the digits of the last signed integer read when past 2^53
+  let bigText: string | undefined;
   let missing = 0;
   const names: string[] = [];
 
@@ -148,10 +186,12 @@ export function applyBinary(data: Uint8Array, target: AnswerTarget): number {
     const negative = lo & 1;
     let l = ((lo >>> 1) | ((hi & 1) << 31)) >>> 0;
     let h = hi >>> 1;
-    if (!negative) return h * TWO_32 + l;
-    l = (l + 1) >>> 0;
-    if (l === 0) h = h + 1;
-    return -(h * TWO_32 + l);
+    if (negative) {
+      l = (l + 1) >>> 0;
+      if (l === 0) h = h + 1;
+    }
+    bigText = h >= 0x200000 ? (negative ? '-' : '') + u64Decimal(h, l) : undefined;
+    return negative ? -(h * TWO_32 + l) : h * TWO_32 + l;
   };
   const u8 = (): number => {
     if (pos >= end) fail('cut');
@@ -194,10 +234,10 @@ export function applyBinary(data: Uint8Array, target: AnswerTarget): number {
       case 2: {
         const id = uv();
         const man = sv();
+        const manText = bigText;
         const exp = sv();
         const m = model(id);
-        // as the JavaScript computes it: man*(10**exp)
-        if (m) m.set(exp ? man * Math.pow(10, exp) : man);
+        if (m) m.set(decimalValue(man, exp, manText));
         break;
       }
       case 3: {
@@ -326,7 +366,8 @@ export function applyJson(doc: any, target: AnswerTarget): number {
     }
     switch (e[2]) {
       case 'V':
-        m.set(e[4] ? e[3] * Math.pow(10, e[4]) : e[3]);
+        // a mantissa past 2^53 comes as a string
+        m.set(typeof e[3] === 'string' ? decimalValue(0, e[4], e[3]) : decimalValue(e[3], e[4]));
         break;
       case 'N':
         m.set(NaN);
