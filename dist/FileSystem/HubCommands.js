@@ -1,0 +1,507 @@
+"use strict";
+/*
+ * Copyright 2026 SpinalCom - www.spinalcom.com
+ *
+ * This file is part of SpinalCore.
+ *
+ * Please read all of the following terms and conditions
+ * of the Software license Agreement ("Agreement")
+ * carefully.
+ *
+ * This Agreement is a legally binding contract between
+ * the Licensee (as defined below) and SpinalCom that
+ * sets forth the terms and conditions that govern your
+ * use of the Program. By installing and/or using the
+ * Program, you agree to abide by all the terms and
+ * conditions stated or referenced herein.
+ *
+ * If you do not agree to abide by these terms and
+ * conditions, do not demonstrate your acceptance and do
+ * not install or use the Program.
+ * You should have received a copy of the license along
+ * with this file. If not, see
+ * <http://resources.spinalcom.com/licenses.pdf>.
+ */
+var __values = (this && this.__values) || function(o) {
+    var s = typeof Symbol === "function" && Symbol.iterator, m = s && o[s], i = 0;
+    if (m) return m.call(o);
+    if (o && typeof o.length === "number") return {
+        next: function () {
+            if (o && i >= o.length) o = void 0;
+            return { value: o && o[i++], done: !o };
+        }
+    };
+    throw new TypeError(s ? "Object is not iterable." : "Symbol.iterator is not defined.");
+};
+var __read = (this && this.__read) || function (o, n) {
+    var m = typeof Symbol === "function" && o[Symbol.iterator];
+    if (!m) return o;
+    var i = m.call(o), r, ar = [], e;
+    try {
+        while ((n === void 0 || n-- > 0) && !(r = i.next()).done) ar.push(r.value);
+    }
+    catch (error) { e = { error: error }; }
+    finally {
+        try {
+            if (r && !r.done && (m = i["return"])) m.call(i);
+        }
+        finally { if (e) throw e.error; }
+    }
+    return ar;
+};
+exports.__esModule = true;
+exports.binaryToText = exports.CommandWriter = exports.encodeValue = void 0;
+var CODE = { s: 1, S: 2, U: 3, E: 4, l: 5, L: 6, r: 7, R: 8, T: 9, h: 10, N: 11 };
+// arguments of the text commands, in order : n a number, s a word (as for the hub)
+var ARGS = { C: 'ns', N: 'ns', L: 'ns', U: 'ns', R: 'ns', T: 'ns', l: 'nn', r: 'nn', h: 'nnss', s: 's', S: 'n', E: '' };
+/**
+ * encodeURI, which throws on half of a surrogate pair (an emoji cut in two) : the half is sent as U+FFFD.
+ * A throw here stopped every change after it, for good. The text of a Str in a request.
+ */
+function encodeValue(str) {
+    try {
+        return encodeURI(str);
+    }
+    catch (error) {
+        return encodeURI(wellFormed(str));
+    }
+}
+exports.encodeValue = encodeValue;
+/** str with every half of a surrogate pair replaced by U+FFFD, as TextEncoder does */
+function wellFormed(str) {
+    var chars = [];
+    for (var i = 0; i < str.length; i++) {
+        var c = str.charCodeAt(i);
+        if (c >= 0xd800 && c <= 0xdbff && i + 1 < str.length) {
+            var next = str.charCodeAt(i + 1);
+            if (next >= 0xdc00 && next <= 0xdfff) {
+                chars.push(str.charAt(i), str.charAt(i + 1));
+                i++;
+                continue;
+            }
+        }
+        chars.push(c >= 0xd800 && c <= 0xdfff ? '�' : str.charAt(i));
+    }
+    return chars.join('');
+}
+var encoder = null;
+var decoder = null;
+/** a growing byte buffer */
+var Bytes = /** @class */ (function () {
+    function Bytes() {
+        this.buf = new Uint8Array(256);
+        this.length = 0;
+        this.scratch = new DataView(new ArrayBuffer(8));
+    }
+    Bytes.prototype.room = function (n) {
+        if (this.length + n <= this.buf.length)
+            return;
+        var size = this.buf.length * 2;
+        while (size < this.length + n)
+            size *= 2;
+        var next = new Uint8Array(size);
+        next.set(this.buf.subarray(0, this.length));
+        this.buf = next;
+    };
+    Bytes.prototype.u8 = function (v) {
+        this.room(1);
+        this.buf[this.length++] = v;
+    };
+    // unsigned LEB128, up to 2^53
+    Bytes.prototype.uv = function (v) {
+        this.room(8);
+        while (v >= 128) {
+            this.buf[this.length++] = (v % 128) | 128;
+            v = Math.floor(v / 128);
+        }
+        this.buf[this.length++] = v;
+    };
+    Bytes.prototype.bytes = function (b) {
+        this.uv(b.length);
+        this.room(b.length);
+        this.buf.set(b, this.length);
+        this.length += b.length;
+    };
+    Bytes.prototype.str = function (s) {
+        // ASCII, the usual case : no encoder
+        var ascii = true;
+        for (var i = 0; i < s.length && ascii; i++)
+            ascii = s.charCodeAt(i) < 0x80;
+        if (ascii) {
+            this.uv(s.length);
+            this.room(s.length);
+            for (var i = 0; i < s.length; i++)
+                this.buf[this.length++] = s.charCodeAt(i);
+            return;
+        }
+        if (encoder === null)
+            encoder = new TextEncoder();
+        this.bytes(encoder.encode(s));
+    };
+    Bytes.prototype.f64 = function (v) {
+        this.room(8);
+        this.scratch.setFloat64(0, v, true);
+        for (var i = 0; i < 8; i++)
+            this.buf[this.length++] = this.scratch.getUint8(i);
+    };
+    Bytes.prototype.append = function (other) {
+        this.room(other.length);
+        this.buf.set(other.buf.subarray(0, other.length), this.length);
+        this.length += other.length;
+    };
+    Bytes.prototype.view = function () {
+        return this.buf.subarray(0, this.length);
+    };
+    return Bytes;
+}());
+/**
+ * The changes of a batch, written by the models (IFsData.w) : the creations, then the changes, as cre and mod
+ * in the text. Written once, sent to each hub taking the batch with its session (body).
+ */
+var CommandWriter = /** @class */ (function () {
+    function CommandWriter(format) {
+        this.format = format;
+        this.cre = new Bytes();
+        this.mod = new Bytes();
+        this.creJ = [];
+        this.modJ = [];
+        // the type names of the creations : a table in binary (they repeat), written in full elsewhere
+        this.names = {};
+        this.named = 0;
+        this.jsonSize = 0;
+    }
+    /** bytes written so far (an estimate in JSON) : the budget of the batch */
+    CommandWriter.prototype.size = function () {
+        return this.format === 'binary' ? this.cre.length + this.mod.length : this.jsonSize;
+    };
+    CommandWriter.prototype.json = function (list, cmd, size) {
+        list.push(cmd);
+        this.jsonSize += size;
+    };
+    /** N tmp type */
+    CommandWriter.prototype.create = function (tmp, type) {
+        if (this.format === 'json')
+            return this.json(this.creJ, ['N', tmp, type], 12 + type.length);
+        this.cre.u8(CODE.N);
+        this.cre.uv(tmp);
+        var known = this.names[type];
+        if (known !== undefined)
+            return this.cre.uv(known + 2);
+        this.names[type] = this.named;
+        this.cre.uv(1);
+        this.cre.uv(this.named++);
+        this.cre.str(type);
+    };
+    /** T id type (a model created with another type on the hub) */
+    CommandWriter.prototype.setType = function (id, type) {
+        if (this.format === 'json')
+            return this.json(this.modJ, ['T', id, type], 12 + type.length);
+        this.mod.u8(CODE.T);
+        this.mod.uv(id);
+        this.mod.uv(0);
+        this.mod.str(type);
+    };
+    CommandWriter.prototype.val = function (id, value) {
+        if (this.format === 'json') {
+            return this.json(this.modJ, ['C', id, 'V', isFinite(value) ? value : String(value)], 30);
+        }
+        this.mod.u8(12);
+        this.mod.uv(id);
+        this.mod.f64(value);
+    };
+    CommandWriter.prototype.str = function (id, value) {
+        if (this.format === 'json')
+            return this.json(this.modJ, ['C', id, 'S', wellFormed(value)], 16 + value.length);
+        this.mod.u8(13);
+        this.mod.uv(id);
+        this.mod.str(value);
+    };
+    CommandWriter.prototype.bool = function (id, value) {
+        if (this.format === 'json')
+            return this.json(this.modJ, ['C', id, 'B', value], 24);
+        this.mod.u8(14);
+        this.mod.uv(id);
+        this.mod.u8(value ? 1 : 0);
+    };
+    CommandWriter.prototype.ptr = function (id, target) {
+        if (this.format === 'json')
+            return this.json(this.modJ, ['C', id, 'P', target], 36);
+        this.mod.u8(15);
+        this.mod.uv(id);
+        this.mod.uv(target);
+    };
+    CommandWriter.prototype.list = function (id, items) {
+        var e_1, _a;
+        if (this.format === 'json')
+            return this.json(this.modJ, ['C', id, 'L', items], 24 + 16 * items.length);
+        this.mod.u8(16);
+        this.mod.uv(id);
+        this.mod.uv(items.length);
+        try {
+            for (var items_1 = __values(items), items_1_1 = items_1.next(); !items_1_1.done; items_1_1 = items_1.next()) {
+                var item = items_1_1.value;
+                this.mod.uv(item);
+            }
+        }
+        catch (e_1_1) { e_1 = { error: e_1_1 }; }
+        finally {
+            try {
+                if (items_1_1 && !items_1_1.done && (_a = items_1["return"])) _a.call(items_1);
+            }
+            finally { if (e_1) throw e_1.error; }
+        }
+    };
+    CommandWriter.prototype.attrs = function (id, keys, children) {
+        if (this.format === 'json') {
+            var obj = {};
+            var size = 24;
+            var repeated = false;
+            for (var i = 0; i < keys.length; i++) {
+                repeated = repeated || Object.prototype.hasOwnProperty.call(obj, keys[i]);
+                obj[keys[i]] = children[i];
+                size += keys[i].length + 18;
+            }
+            // an attribute added twice (add_attr of a name it has) : the text, which a JSON object cannot say
+            if (repeated)
+                return this.raw(id, keys.map(function (key, i) { return "".concat(key, ":").concat(children[i]); }).join(','));
+            return this.json(this.modJ, ['C', id, 'A', obj], size);
+        }
+        this.mod.u8(17);
+        this.mod.uv(id);
+        this.mod.uv(keys.length);
+        for (var i = 0; i < keys.length; i++) {
+            this.mod.str(keys[i]);
+            this.mod.uv(children[i]);
+        }
+    };
+    /** C id text, the data as in the text (typed arrays, other models) */
+    CommandWriter.prototype.raw = function (id, text) {
+        if (this.format === 'json')
+            return this.json(this.modJ, ['C', id, 'X', text], 16 + text.length);
+        this.mod.u8(18);
+        this.mod.uv(id);
+        this.mod.str(text);
+    };
+    /**
+     * The body of a request : the session, the creations, the changes, then the text commands of the program (send(),
+     * the loads of a resync), and the end. Undefined when a command of the program is not well formed (a load of
+     * "12abc"...) : the request goes in text, and the hub refuses it as before.
+     */
+    CommandWriter.prototype.body = function (session, commands) {
+        var e_2, _a, e_3, _b;
+        try {
+            if (this.format === 'json') {
+                var doc_1 = [1, ['s', session]];
+                try {
+                    for (var _c = __values(this.creJ), _d = _c.next(); !_d.done; _d = _c.next()) {
+                        var c = _d.value;
+                        doc_1.push(c);
+                    }
+                }
+                catch (e_2_1) { e_2 = { error: e_2_1 }; }
+                finally {
+                    try {
+                        if (_d && !_d.done && (_a = _c["return"])) _a.call(_c);
+                    }
+                    finally { if (e_2) throw e_2.error; }
+                }
+                try {
+                    for (var _e = __values(this.modJ), _f = _e.next(); !_f.done; _f = _e.next()) {
+                        var c = _f.value;
+                        doc_1.push(c);
+                    }
+                }
+                catch (e_3_1) { e_3 = { error: e_3_1 }; }
+                finally {
+                    try {
+                        if (_f && !_f.done && (_b = _e["return"])) _b.call(_e);
+                    }
+                    finally { if (e_3) throw e_3.error; }
+                }
+                textCommands(commands, function (cmd) { return doc_1.push(cmd); });
+                doc_1.push(['E']);
+                return JSON.stringify(doc_1);
+            }
+            var out_1 = new Bytes();
+            out_1.u8(1);
+            out_1.u8(CODE.s);
+            out_1.str(session);
+            out_1.append(this.cre);
+            out_1.append(this.mod);
+            textCommands(commands, function (cmd) { return binaryCommand(out_1, cmd); });
+            out_1.u8(CODE.E);
+            return out_1.view();
+        }
+        catch (error) {
+            return undefined;
+        }
+    };
+    /** the creations and changes in the text (cre + mod) : a batch to send again is text */
+    CommandWriter.prototype.toText = function () {
+        if (this.format === 'json')
+            return this.creJ.concat(this.modJ).map(jsonToText).join('');
+        return binaryToText(this.cre.view()) + binaryToText(this.mod.view());
+    };
+    return CommandWriter;
+}());
+exports.CommandWriter = CommandWriter;
+/** calls write with each text command, as an array [letter, arguments...] (numbers as numbers) */
+function textCommands(text, write) {
+    if (!text)
+        return;
+    var words = text.split(' ');
+    var i = 0;
+    while (i < words.length) {
+        var letter = words[i++];
+        if (letter === '')
+            continue;
+        var args = ARGS[letter];
+        if (args === undefined)
+            throw new Error("unknown command ".concat(letter, " in a request"));
+        var cmd = [letter];
+        for (var a = 0; a < args.length; a++) {
+            var word = words[i++];
+            if (word === undefined)
+                throw new Error("command ".concat(letter, " without its arguments in a request"));
+            if (args.charAt(a) === 'n' && !/^\d{1,15}$/.test(word))
+                throw new Error("not a number in command ".concat(letter));
+            cmd.push(args.charAt(a) === 'n' ? Number(word) : word);
+        }
+        // a change of the program : its data as in the text
+        if (letter === 'C')
+            cmd.splice(2, 0, 'X');
+        if (letter !== 'E')
+            write(cmd);
+    }
+}
+/** a command of textCommands in binary */
+function binaryCommand(out, cmd) {
+    var letter = cmd[0];
+    if (letter === 'C') {
+        out.u8(18);
+        out.uv(cmd[1]);
+        out.str(cmd[3]);
+        return;
+    }
+    out.u8(CODE[letter]);
+    var args = ARGS[letter];
+    for (var a = 0; a < args.length; a++) {
+        var v = cmd[a + 1];
+        if (args.charAt(a) === 'n')
+            out.uv(v);
+        else {
+            // a type name (R, T, N) : in full
+            if (letter === 'R' || letter === 'T' || letter === 'N')
+                out.uv(0);
+            out.str(v);
+        }
+    }
+}
+function jsonToText(cmd) {
+    var _a = __read(cmd, 4), letter = _a[0], id = _a[1], kind = _a[2], value = _a[3];
+    if (letter !== 'C')
+        return "".concat(letter, " ").concat(id, " ").concat(kind, " ");
+    switch (kind) {
+        case 'V':
+            return "C ".concat(id, " ").concat(typeof value === 'number' ? String(value) : value, " ");
+        case 'S':
+            return "C ".concat(id, " ").concat(encodeValue(value), " ");
+        case 'B':
+            return "C ".concat(id, " ").concat(value ? 1 : 0, " ");
+        case 'L':
+            return "C ".concat(id, " ").concat(value.join(','), " ");
+        case 'A': {
+            var parts = [];
+            for (var key in value)
+                parts.push("".concat(key, ":").concat(value[key]));
+            return "C ".concat(id, " ").concat(parts.join(','), " ");
+        }
+        default:
+            return "C ".concat(id, " ").concat(value, " ");
+    }
+}
+/** the commands a CommandWriter wrote, in the text */
+function binaryToText(data) {
+    var pos = 0;
+    var names = [];
+    var view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+    var uv = function () {
+        var v = 0;
+        var mul = 1;
+        for (;;) {
+            var b = data[pos++];
+            v += (b & 0x7f) * mul;
+            if (!(b & 0x80))
+                return v;
+            mul *= 128;
+        }
+    };
+    var str = function () {
+        var n = uv();
+        var b = data.subarray(pos, pos + n);
+        pos += n;
+        if (decoder === null)
+            decoder = new TextDecoder('utf-8');
+        return decoder.decode(b);
+    };
+    var name = function () {
+        var k = uv();
+        if (k === 0)
+            return str();
+        if (k === 1) {
+            var i = uv();
+            return (names[i] = str());
+        }
+        return names[k - 2];
+    };
+    var out = [];
+    while (pos < data.length) {
+        var code = data[pos++];
+        var id = uv();
+        switch (code) {
+            case CODE.N:
+                out.push("N ".concat(id, " ").concat(name(), " "));
+                break;
+            case CODE.T:
+                out.push("T ".concat(id, " ").concat(name(), " "));
+                break;
+            case 12:
+                out.push("C ".concat(id, " ").concat(String(view.getFloat64(pos, true)), " "));
+                pos += 8;
+                break;
+            case 13:
+                out.push("C ".concat(id, " ").concat(encodeValue(str()), " "));
+                break;
+            case 14:
+                out.push("C ".concat(id, " ").concat(data[pos++] ? 1 : 0, " "));
+                break;
+            case 15:
+                out.push("C ".concat(id, " ").concat(uv(), " "));
+                break;
+            case 16: {
+                var items = [];
+                for (var n = uv(); n > 0; n--)
+                    items.push(uv());
+                out.push("C ".concat(id, " ").concat(items.join(','), " "));
+                break;
+            }
+            case 17: {
+                var parts = [];
+                for (var n = uv(); n > 0; n--) {
+                    var key = str();
+                    parts.push("".concat(key, ":").concat(uv()));
+                }
+                out.push("C ".concat(id, " ").concat(parts.join(','), " "));
+                break;
+            }
+            case 18:
+                out.push("C ".concat(id, " ").concat(str(), " "));
+                break;
+            default:
+                throw new Error("binaryToText: command ".concat(code, " not written by a CommandWriter"));
+        }
+    }
+    return out.join('');
+}
+exports.binaryToText = binaryToText;
+//# sourceMappingURL=HubCommands.js.map

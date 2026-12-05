@@ -102,14 +102,22 @@ var Ptr = /** @class */ (function (_super) {
                 out.later.push(this);
                 return;
             }
-            out.mod += "C ".concat(this._server_id, " ").concat(this.data.model._server_id, " ");
+            if (out.w)
+                out.w.ptr(this._server_id, this.data.model._server_id);
+            else
+                out.mod += "C ".concat(this._server_id, " ").concat(this.data.model._server_id, " ");
             this.data.value = this.data.model._server_id;
             if (this.data.model._server_id & 3) {
                 FileSystem_1.FileSystem._ptr_to_update[this.data.model._server_id] = this;
             }
         }
         else {
-            out.mod += "C ".concat(this._server_id, " ").concat(this.data.value, " ");
+            if (out.w && typeof this.data.value === 'number')
+                out.w.ptr(this._server_id, this.data.value);
+            else if (out.w)
+                out.w.raw(this._server_id, String(this.data.value));
+            else
+                out.mod += "C ".concat(this._server_id, " ").concat(this.data.value, " ");
         }
     };
     /**

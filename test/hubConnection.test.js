@@ -36,6 +36,8 @@ const net = require('net');
 const os = require('os');
 const path = require('path');
 const { spinalCore, FileSystem } = require('..');
+// the format of the requests to a 4.4.0 hub (binary by default): SPINAL_REQUEST_FORMAT=json|text
+if (process.env.SPINAL_REQUEST_FORMAT) FileSystem.request_format = process.env.SPINAL_REQUEST_FORMAT;
 
 const hubBinary = process.env.SPINALHUB_BIN;
 const seedScript = path.join(__dirname, 'seedHub.js');

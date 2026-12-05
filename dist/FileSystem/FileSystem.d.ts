@@ -9,6 +9,7 @@ import type { RightsItem } from './Models/RightsItem';
 import { HubConnection } from './HubConnection';
 import { ModelTable } from './ModelTable';
 import { type AnswerFormat, type HubAnswer } from './HubAnswer';
+import { type RequestFormat } from './HubCommands';
 import { AxiosInstance } from 'axios';
 /**
  * intance of the connection to an server
@@ -97,6 +98,15 @@ export declare class FileSystem {
      * @memberof FileSystem
      */
     static answer_format: AnswerFormat;
+    /**
+     * the format of the requests to the hubs that read it (SpinalHub 4.4.0 and later; text to the others) : binary
+     * (the default, the smallest and fastest to write), json (readable in the network tab while debugging), text
+     * @static
+     * @type {RequestFormat}
+     * @default 'binary'
+     * @memberof FileSystem
+     */
+    static request_format: RequestFormat;
     /**
      * ms a request sending data may stay unanswered, 0 to wait forever
      * @static
@@ -363,6 +373,8 @@ export declare class FileSystem {
      * @return {*}  {boolean}
      * @memberof FileSystem
      */
+    /** the hub runs binary and JSON requests (SpinalHub 4.4.0, from PowerBy) */
+    _hub_reads_commands(): boolean;
     _hub_reads_session_header(): boolean;
     /**
      * How a request of /sceen/_ gives its session : the X-Spinal-Session header, and the s= parameter for the hubs
@@ -636,6 +648,8 @@ export declare class FileSystem {
      * @memberof FileSystem
      */
     static set_server_id_if_necessary(out: IFsData, obj: Model): void;
+    /** the length of the changes written in a batch (bytes of the binary or JSON commands, or text) */
+    static _written_size(out: IFsData): number;
     /**
      * set_server_id_if_necessary, when the batch has room left for a new model (out.budget) : false otherwise,
      * nothing is written and the container of obj waits for a next batch (out.later)

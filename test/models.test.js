@@ -286,3 +286,69 @@ describe('typed arrays', () => {
     assert.equal(typeof f.toString(), 'string');
   });
 });
+
+describe('requests in binary and JSON (HubCommands)', () => {
+  const { Lst: L, Model: M, Val, Str, Bool, Ptr, TypedArray_Float64, TypedArray_Int32 } = require('..');
+  const { CommandWriter } = require('../dist/FileSystem/HubCommands');
+  // a random tree of every model, the same for a seed
+  function tree(seed) {
+    let s = seed;
+    const rnd = () => ((s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+    const pick = (a) => a[Math.floor(rnd() * a.length)];
+    const leaves = [];
+    const leaf = () => {
+      const k = pick(['val', 'val', 'str', 'str', 'bool', 'f64', 'i32', 'ptr']);
+      let m;
+      if (k === 'val') m = new Val(pick([0, -0.5, 856.9, 0.1 + 0.2, 1e21, 1e20, 5e-324, NaN, Infinity, -Infinity, 12345678901234567890, Math.floor(rnd() * 1e6) - 5e5, rnd() * 1e4]));
+      else if (k === 'str') m = new Str(pick(['', 'a b', 'é,:%+', '\ud83d\ude00', 'half \ud83d', '[,]"\\{', String(rnd())]));
+      else if (k === 'bool') m = new Bool(rnd() < 0.5);
+      else if (k === 'f64') { m = new TypedArray_Float64(); m.resize([3]); for (let i = 0; i < 3; i++) m.set_val(i, rnd() * 1e6); }
+      else if (k === 'i32') { m = new TypedArray_Int32(); m.resize([2, 2]); for (let i = 0; i < 4; i++) m.set_val(i, Math.floor(rnd() * 2000) - 1000); }
+      else m = new Ptr(leaves.length ? pick(leaves) : undefined);
+      leaves.push(m);
+      return m;
+    };
+    const node = (depth) => {
+      if (depth > 3 || rnd() < 0.25) return leaf();
+      if (rnd() < 0.4) {
+        const l = new L();
+        for (let n = Math.floor(rnd() * 6); n > 0; n--) l.push(node(depth + 1));
+        return l;
+      }
+      const m = new M();
+      for (let n = 1 + Math.floor(rnd() * 5); n > 0; n--) {
+        const key = pick(['name', 'value', 'children', 'é_x', 'a-b', '$k']);
+        if (!m.has_attribute || !m[key]) m.add_attr(key, node(depth + 1));
+      }
+      return m;
+    };
+    return node(0);
+  }
+  const write = (root, writer) => {
+    // the same temporary ids for each write
+    FileSystem._cur_tmp_server_id = 1000;
+    const out = { cre: '', mod: '', later: [], taken: [], registered: [], w: writer };
+    FileSystem.set_server_id_if_necessary(out, root);
+    return writer ? writer.toText() : out.cre + out.mod;
+  };
+
+  it('writes what the text writes (turned back into text), for random trees of every model', () => {
+    for (let seed = 1; seed <= 60; seed++) {
+      const text = write(tree(seed));
+      assert.ok(text.length > 0);
+      assert.equal(write(tree(seed), new CommandWriter('binary')), text, `binary, tree ${seed}`);
+      assert.equal(write(tree(seed), new CommandWriter('json')), text, `json, tree ${seed}`);
+    }
+  });
+
+  it('gives the program commands in its body, or nothing when one is not well formed', () => {
+    const w = new CommandWriter('binary');
+    w.val(17, 1.5);
+    const body = w.body('S1', 'l 3 123456789012 L 4 /a%20b R 0 SpinalNode ');
+    assert.ok(body instanceof Uint8Array);
+    assert.equal(body[0], 1);
+    assert.equal(w.body('S1', 'l 3 12abc '), undefined);
+    const json = JSON.parse(new CommandWriter('json').body('S1', 'C 9 1,2,3 E '));
+    assert.deepEqual(json, [1, ['s', 'S1'], ['C', 9, 'X', '1,2,3'], ['E']]);
+  });
+});

@@ -1,0 +1,425 @@
+/*
+ * Copyright 2026 SpinalCom - www.spinalcom.com
+ *
+ * This file is part of SpinalCore.
+ *
+ * Please read all of the following terms and conditions
+ * of the Software license Agreement ("Agreement")
+ * carefully.
+ *
+ * This Agreement is a legally binding contract between
+ * the Licensee (as defined below) and SpinalCom that
+ * sets forth the terms and conditions that govern your
+ * use of the Program. By installing and/or using the
+ * Program, you agree to abide by all the terms and
+ * conditions stated or referenced herein.
+ *
+ * If you do not agree to abide by these terms and
+ * conditions, do not demonstrate your acceptance and do
+ * not install or use the Program.
+ * You should have received a copy of the license along
+ * with this file. If not, see
+ * <http://resources.spinalcom.com/licenses.pdf>.
+ */
+
+
+/**
+ * The commands of a request in binary (application/x-spinal-commands) or JSON (application/json, for debugging):
+ * SpinalHub 4.4.0 runs them as the text commands they stand for (SpinalHub docs/feature-answer-protocol.md,
+ * "Requests"). The models write their changes with a CommandWriter (IFsData.w) when every hub taking the batch reads
+ * them; the commands of the program (send(), text) are transcoded when the request leaves. A batch the hub did not
+ * take is turned back into text (toText) : the retries are text, as before.
+ */
+
+/** what the connector writes its requests in, when the hub reads it */
+export type RequestFormat = 'binary' | 'json' | 'text';
+
+const CODE = { s: 1, S: 2, U: 3, E: 4, l: 5, L: 6, r: 7, R: 8, T: 9, h: 10, N: 11 } as const;
+// arguments of the text commands, in order : n a number, s a word (as for the hub)
+const ARGS: { [letter: string]: string } = { C: 'ns', N: 'ns', L: 'ns', U: 'ns', R: 'ns', T: 'ns', l: 'nn', r: 'nn', h: 'nnss', s: 's', S: 'n', E: '' };
+
+/**
+ * encodeURI, which throws on half of a surrogate pair (an emoji cut in two) : the half is sent as U+FFFD.
+ * A throw here stopped every change after it, for good. The text of a Str in a request.
+ */
+export function encodeValue(str: string): string {
+  try {
+    return encodeURI(str);
+  } catch (error) {
+    return encodeURI(wellFormed(str));
+  }
+}
+
+/** str with every half of a surrogate pair replaced by U+FFFD, as TextEncoder does */
+function wellFormed(str: string): string {
+  const chars: string[] = [];
+  for (let i = 0; i < str.length; i++) {
+    const c = str.charCodeAt(i);
+    if (c >= 0xd800 && c <= 0xdbff && i + 1 < str.length) {
+      const next = str.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        chars.push(str.charAt(i), str.charAt(i + 1));
+        i++;
+        continue;
+      }
+    }
+    chars.push(c >= 0xd800 && c <= 0xdfff ? '�' : str.charAt(i));
+  }
+  return chars.join('');
+}
+
+let encoder: TextEncoder | null = null;
+let decoder: TextDecoder | null = null;
+
+/** a growing byte buffer */
+class Bytes {
+  buf = new Uint8Array(256);
+  length = 0;
+  private scratch = new DataView(new ArrayBuffer(8));
+
+  private room(n: number): void {
+    if (this.length + n <= this.buf.length) return;
+    let size = this.buf.length * 2;
+    while (size < this.length + n) size *= 2;
+    const next = new Uint8Array(size);
+    next.set(this.buf.subarray(0, this.length));
+    this.buf = next;
+  }
+  u8(v: number): void {
+    this.room(1);
+    this.buf[this.length++] = v;
+  }
+  // unsigned LEB128, up to 2^53
+  uv(v: number): void {
+    this.room(8);
+    while (v >= 128) {
+      this.buf[this.length++] = (v % 128) | 128;
+      v = Math.floor(v / 128);
+    }
+    this.buf[this.length++] = v;
+  }
+  bytes(b: Uint8Array): void {
+    this.uv(b.length);
+    this.room(b.length);
+    this.buf.set(b, this.length);
+    this.length += b.length;
+  }
+  str(s: string): void {
+    // ASCII, the usual case : no encoder
+    let ascii = true;
+    for (let i = 0; i < s.length && ascii; i++) ascii = s.charCodeAt(i) < 0x80;
+    if (ascii) {
+      this.uv(s.length);
+      this.room(s.length);
+      for (let i = 0; i < s.length; i++) this.buf[this.length++] = s.charCodeAt(i);
+      return;
+    }
+    if (encoder === null) encoder = new TextEncoder();
+    this.bytes(encoder.encode(s));
+  }
+  f64(v: number): void {
+    this.room(8);
+    this.scratch.setFloat64(0, v, true);
+    for (let i = 0; i < 8; i++) this.buf[this.length++] = this.scratch.getUint8(i);
+  }
+  append(other: Bytes): void {
+    this.room(other.length);
+    this.buf.set(other.buf.subarray(0, other.length), this.length);
+    this.length += other.length;
+  }
+  view(): Uint8Array {
+    return this.buf.subarray(0, this.length);
+  }
+}
+
+/**
+ * The changes of a batch, written by the models (IFsData.w) : the creations, then the changes, as cre and mod
+ * in the text. Written once, sent to each hub taking the batch with its session (body).
+ */
+export class CommandWriter {
+  private cre = new Bytes();
+  private mod = new Bytes();
+  private creJ: any[] = [];
+  private modJ: any[] = [];
+  // the type names of the creations : a table in binary (they repeat), written in full elsewhere
+  private names: { [name: string]: number } = {};
+  private named = 0;
+  private jsonSize = 0;
+
+  constructor(readonly format: 'binary' | 'json') {}
+
+  /** bytes written so far (an estimate in JSON) : the budget of the batch */
+  size(): number {
+    return this.format === 'binary' ? this.cre.length + this.mod.length : this.jsonSize;
+  }
+
+  private json(list: any[], cmd: any[], size: number): void {
+    list.push(cmd);
+    this.jsonSize += size;
+  }
+
+  /** N tmp type */
+  create(tmp: number, type: string): void {
+    if (this.format === 'json') return this.json(this.creJ, ['N', tmp, type], 12 + type.length);
+    this.cre.u8(CODE.N);
+    this.cre.uv(tmp);
+    const known = this.names[type];
+    if (known !== undefined) return this.cre.uv(known + 2);
+    this.names[type] = this.named;
+    this.cre.uv(1);
+    this.cre.uv(this.named++);
+    this.cre.str(type);
+  }
+  /** T id type (a model created with another type on the hub) */
+  setType(id: number, type: string): void {
+    if (this.format === 'json') return this.json(this.modJ, ['T', id, type], 12 + type.length);
+    this.mod.u8(CODE.T);
+    this.mod.uv(id);
+    this.mod.uv(0);
+    this.mod.str(type);
+  }
+  val(id: number, value: number): void {
+    if (this.format === 'json') {
+      return this.json(this.modJ, ['C', id, 'V', isFinite(value) ? value : String(value)], 30);
+    }
+    this.mod.u8(12);
+    this.mod.uv(id);
+    this.mod.f64(value);
+  }
+  str(id: number, value: string): void {
+    if (this.format === 'json') return this.json(this.modJ, ['C', id, 'S', wellFormed(value)], 16 + value.length);
+    this.mod.u8(13);
+    this.mod.uv(id);
+    this.mod.str(value);
+  }
+  bool(id: number, value: boolean): void {
+    if (this.format === 'json') return this.json(this.modJ, ['C', id, 'B', value], 24);
+    this.mod.u8(14);
+    this.mod.uv(id);
+    this.mod.u8(value ? 1 : 0);
+  }
+  ptr(id: number, target: number): void {
+    if (this.format === 'json') return this.json(this.modJ, ['C', id, 'P', target], 36);
+    this.mod.u8(15);
+    this.mod.uv(id);
+    this.mod.uv(target);
+  }
+  list(id: number, items: number[]): void {
+    if (this.format === 'json') return this.json(this.modJ, ['C', id, 'L', items], 24 + 16 * items.length);
+    this.mod.u8(16);
+    this.mod.uv(id);
+    this.mod.uv(items.length);
+    for (const item of items) this.mod.uv(item);
+  }
+  attrs(id: number, keys: string[], children: number[]): void {
+    if (this.format === 'json') {
+      const obj: { [key: string]: number } = {};
+      let size = 24;
+      let repeated = false;
+      for (let i = 0; i < keys.length; i++) {
+        repeated = repeated || Object.prototype.hasOwnProperty.call(obj, keys[i]);
+        obj[keys[i]] = children[i];
+        size += keys[i].length + 18;
+      }
+      // an attribute added twice (add_attr of a name it has) : the text, which a JSON object cannot say
+      if (repeated) return this.raw(id, keys.map((key, i) => `${key}:${children[i]}`).join(','));
+      return this.json(this.modJ, ['C', id, 'A', obj], size);
+    }
+    this.mod.u8(17);
+    this.mod.uv(id);
+    this.mod.uv(keys.length);
+    for (let i = 0; i < keys.length; i++) {
+      this.mod.str(keys[i]);
+      this.mod.uv(children[i]);
+    }
+  }
+  /** C id text, the data as in the text (typed arrays, other models) */
+  raw(id: number, text: string): void {
+    if (this.format === 'json') return this.json(this.modJ, ['C', id, 'X', text], 16 + text.length);
+    this.mod.u8(18);
+    this.mod.uv(id);
+    this.mod.str(text);
+  }
+
+  /**
+   * The body of a request : the session, the creations, the changes, then the text commands of the program (send(),
+   * the loads of a resync), and the end. Undefined when a command of the program is not well formed (a load of
+   * "12abc"...) : the request goes in text, and the hub refuses it as before.
+   */
+  body(session: string, commands: string): Uint8Array | string | undefined {
+    try {
+      if (this.format === 'json') {
+        const doc: any[] = [1, ['s', session]];
+        for (const c of this.creJ) doc.push(c);
+        for (const c of this.modJ) doc.push(c);
+        textCommands(commands, (cmd) => doc.push(cmd));
+        doc.push(['E']);
+        return JSON.stringify(doc);
+      }
+      const out = new Bytes();
+      out.u8(1);
+      out.u8(CODE.s);
+      out.str(session);
+      out.append(this.cre);
+      out.append(this.mod);
+      textCommands(commands, (cmd) => binaryCommand(out, cmd));
+      out.u8(CODE.E);
+      return out.view();
+    } catch (error) {
+      return undefined;
+    }
+  }
+
+  /** the creations and changes in the text (cre + mod) : a batch to send again is text */
+  toText(): string {
+    if (this.format === 'json') return this.creJ.concat(this.modJ).map(jsonToText).join('');
+    return binaryToText(this.cre.view()) + binaryToText(this.mod.view());
+  }
+}
+
+/** calls write with each text command, as an array [letter, arguments...] (numbers as numbers) */
+function textCommands(text: string, write: (cmd: any[]) => void): void {
+  if (!text) return;
+  const words = text.split(' ');
+  let i = 0;
+  while (i < words.length) {
+    const letter = words[i++];
+    if (letter === '') continue;
+    const args = ARGS[letter];
+    if (args === undefined) throw new Error(`unknown command ${letter} in a request`);
+    const cmd: any[] = [letter];
+    for (let a = 0; a < args.length; a++) {
+      const word = words[i++];
+      if (word === undefined) throw new Error(`command ${letter} without its arguments in a request`);
+      if (args.charAt(a) === 'n' && !/^\d{1,15}$/.test(word)) throw new Error(`not a number in command ${letter}`);
+      cmd.push(args.charAt(a) === 'n' ? Number(word) : word);
+    }
+    // a change of the program : its data as in the text
+    if (letter === 'C') cmd.splice(2, 0, 'X');
+    if (letter !== 'E') write(cmd);
+  }
+}
+
+/** a command of textCommands in binary */
+function binaryCommand(out: Bytes, cmd: any[]): void {
+  const letter = cmd[0];
+  if (letter === 'C') {
+    out.u8(18);
+    out.uv(cmd[1]);
+    out.str(cmd[3]);
+    return;
+  }
+  out.u8(CODE[letter as keyof typeof CODE]);
+  const args = ARGS[letter];
+  for (let a = 0; a < args.length; a++) {
+    const v = cmd[a + 1];
+    if (args.charAt(a) === 'n') out.uv(v);
+    else {
+      // a type name (R, T, N) : in full
+      if (letter === 'R' || letter === 'T' || letter === 'N') out.uv(0);
+      out.str(v);
+    }
+  }
+}
+
+function jsonToText(cmd: any[]): string {
+  const [letter, id, kind, value] = cmd;
+  if (letter !== 'C') return `${letter} ${id} ${kind} `;
+  switch (kind) {
+    case 'V':
+      return `C ${id} ${typeof value === 'number' ? String(value) : value} `;
+    case 'S':
+      return `C ${id} ${encodeValue(value)} `;
+    case 'B':
+      return `C ${id} ${value ? 1 : 0} `;
+    case 'L':
+      return `C ${id} ${value.join(',')} `;
+    case 'A': {
+      const parts: string[] = [];
+      for (const key in value) parts.push(`${key}:${value[key]}`);
+      return `C ${id} ${parts.join(',')} `;
+    }
+    default:
+      return `C ${id} ${value} `;
+  }
+}
+
+/** the commands a CommandWriter wrote, in the text */
+export function binaryToText(data: Uint8Array): string {
+  let pos = 0;
+  const names: string[] = [];
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const uv = (): number => {
+    let v = 0;
+    let mul = 1;
+    for (;;) {
+      const b = data[pos++];
+      v += (b & 0x7f) * mul;
+      if (!(b & 0x80)) return v;
+      mul *= 128;
+    }
+  };
+  const str = (): string => {
+    const n = uv();
+    const b = data.subarray(pos, pos + n);
+    pos += n;
+    if (decoder === null) decoder = new TextDecoder('utf-8');
+    return decoder.decode(b);
+  };
+  const name = (): string => {
+    const k = uv();
+    if (k === 0) return str();
+    if (k === 1) {
+      const i = uv();
+      return (names[i] = str());
+    }
+    return names[k - 2];
+  };
+  const out: string[] = [];
+  while (pos < data.length) {
+    const code = data[pos++];
+    const id = uv();
+    switch (code) {
+      case CODE.N:
+        out.push(`N ${id} ${name()} `);
+        break;
+      case CODE.T:
+        out.push(`T ${id} ${name()} `);
+        break;
+      case 12:
+        out.push(`C ${id} ${String(view.getFloat64(pos, true))} `);
+        pos += 8;
+        break;
+      case 13:
+        out.push(`C ${id} ${encodeValue(str())} `);
+        break;
+      case 14:
+        out.push(`C ${id} ${data[pos++] ? 1 : 0} `);
+        break;
+      case 15:
+        out.push(`C ${id} ${uv()} `);
+        break;
+      case 16: {
+        const items: number[] = [];
+        for (let n = uv(); n > 0; n--) items.push(uv());
+        out.push(`C ${id} ${items.join(',')} `);
+        break;
+      }
+      case 17: {
+        const parts: string[] = [];
+        for (let n = uv(); n > 0; n--) {
+          const key = str();
+          parts.push(`${key}:${uv()}`);
+        }
+        out.push(`C ${id} ${parts.join(',')} `);
+        break;
+      }
+      case 18:
+        out.push(`C ${id} ${str()} `);
+        break;
+      default:
+        throw new Error(`binaryToText: command ${code} not written by a CommandWriter`);
+    }
+  }
+  return out.join('');
+}

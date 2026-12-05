@@ -90,7 +90,15 @@ var Obj = /** @class */ (function (_super) {
      */
     Obj.prototype._get_fs_data = function (out) {
         FileSystem_1.FileSystem.set_server_id_if_necessary(out, this);
-        out.mod += "C ".concat(this._server_id, " ").concat(this.toString(), " ");
+        if (out.w) {
+            // Val : the number ; others : their text
+            if (typeof this._data === 'number')
+                out.w.val(this._server_id, this._data);
+            else
+                out.w.raw(this._server_id, this.toString());
+        }
+        else
+            out.mod += "C ".concat(this._server_id, " ").concat(this.toString(), " ");
     };
     /**
      * @protected

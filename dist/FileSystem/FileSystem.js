@@ -106,6 +106,7 @@ var HubConnection_1 = require("./HubConnection");
 var ModelTable_1 = require("./ModelTable");
 var PathTransfer_1 = require("./PathTransfer");
 var HubAnswer_1 = require("./HubAnswer");
+var HubCommands_1 = require("./HubCommands");
 var axios_1 = require("axios");
 var SpinalEventEmitter_1 = require("../Utils/SpinalEventEmitter");
 var debounce = require("lodash.debounce");
@@ -190,6 +191,11 @@ var FileSystem = /** @class */ (function () {
      * @return {*}  {boolean}
      * @memberof FileSystem
      */
+    /** the hub runs binary and JSON requests (SpinalHub 4.4.0, from PowerBy) */
+    FileSystem.prototype._hub_reads_commands = function () {
+        var v = this._hub_version;
+        return v !== null && (v[0] > 4 || (v[0] === 4 && v[1] >= 4));
+    };
     FileSystem.prototype._hub_reads_session_header = function () {
         var v = this._hub_version;
         return v !== null && (v[0] > 4 || (v[0] === 4 && v[1] >= 3));
@@ -512,7 +518,7 @@ var FileSystem = /** @class */ (function () {
      */
     FileSystem._send_data_to_hub_func = function () {
         return __awaiter(this, void 0, void 0, function () {
-            var takers, resyncing, k, hub, changes, takers_1, takers_1_1, inst, map_prom, k, inst, error_3;
+            var takers, resyncing, k, hub, format, writer, changes, takers_1, takers_1_1, inst, map_prom, k, inst, error_3;
             var e_2, _a;
             return __generator(this, function (_b) {
                 switch (_b.label) {
@@ -530,8 +536,12 @@ var FileSystem = /** @class */ (function () {
                                 resyncing = resyncing || hub.isResyncing();
                             }
                         }
+                        format = FileSystem.request_format;
+                        writer = format !== 'text' && takers.length > 0 && takers.every(function (inst) { return inst._hub.writesCommands(); })
+                            ? new HubCommands_1.CommandWriter(format)
+                            : undefined;
                         changes = takers.length > 0 && FileSystem._objects_to_send.size > 0
-                            ? FileSystem._get_chan_data(resyncing ? Infinity : FileSystem.max_batch_size)
+                            ? FileSystem._get_chan_data(resyncing ? Infinity : FileSystem.max_batch_size, writer)
                             : undefined;
                         try {
                             for (takers_1 = __values(takers), takers_1_1 = takers_1.next(); !takers_1_1.done; takers_1_1 = takers_1.next()) {
@@ -958,13 +968,23 @@ var FileSystem = /** @class */ (function () {
             // new object
             var ncl = ModelProcessManager_1.ModelProcessManager.get_object_class(obj);
             if (obj._underlying_fs_type != null) {
-                out.mod += "T ".concat(obj._server_id, " ").concat(ncl, " ");
+                if (out.w)
+                    out.w.setType(obj._server_id, ncl);
+                else
+                    out.mod += "T ".concat(obj._server_id, " ").concat(ncl, " ");
                 ncl = obj._underlying_fs_type();
             }
-            out.cre += "N ".concat(obj._server_id, " ").concat(ncl, " ");
+            if (out.w)
+                out.w.create(obj._server_id, ncl);
+            else
+                out.cre += "N ".concat(obj._server_id, " ").concat(ncl, " ");
             // data
             obj._get_fs_data(out);
         }
+    };
+    /** the length of the changes written in a batch (bytes of the binary or JSON commands, or text) */
+    FileSystem._written_size = function (out) {
+        return out.w ? out.w.size() : out.cre.length + out.mod.length;
     };
     /**
      * set_server_id_if_necessary, when the batch has room left for a new model (out.budget) : false otherwise,
@@ -978,7 +998,7 @@ var FileSystem = /** @class */ (function () {
     FileSystem._register = function (out, obj) {
         if (obj._server_id != null)
             return true;
-        if (out.budget !== undefined && out.cre.length + out.mod.length >= out.budget)
+        if (out.budget !== undefined && FileSystem._written_size(out) >= out.budget)
             return false;
         FileSystem.set_server_id_if_necessary(out, obj);
         return true;
@@ -1122,14 +1142,14 @@ var FileSystem = /** @class */ (function () {
      * @return {*}  {IFsData}
      * @memberof FileSystem
      */
-    FileSystem._get_chan_data = function (budget) {
+    FileSystem._get_chan_data = function (budget, writer) {
         var e_6, _a, e_7, _b;
-        var out = { cre: '', mod: '', budget: budget, later: [], taken: [], registered: [] };
+        var out = { cre: '', mod: '', budget: budget, later: [], taken: [], registered: [], w: writer };
         var nb_model = 0;
         try {
             for (var _d = __values(FileSystem._objects_to_send), _e = _d.next(); !_e.done; _e = _d.next()) {
                 var _f = __read(_e.value, 2), id = _f[0], model = _f[1];
-                if (nb_model >= FileSystem.send_model_limit || out.cre.length + out.mod.length >= budget)
+                if (nb_model >= FileSystem.send_model_limit || FileSystem._written_size(out) >= budget)
                     break;
                 nb_model++;
                 FileSystem._objects_to_send["delete"](id);
@@ -1282,6 +1302,15 @@ var FileSystem = /** @class */ (function () {
      * @memberof FileSystem
      */
     FileSystem.answer_format = 'binary';
+    /**
+     * the format of the requests to the hubs that read it (SpinalHub 4.4.0 and later; text to the others) : binary
+     * (the default, the smallest and fastest to write), json (readable in the network tab while debugging), text
+     * @static
+     * @type {RequestFormat}
+     * @default 'binary'
+     * @memberof FileSystem
+     */
+    FileSystem.request_format = 'binary';
     /**
      * ms a request sending data may stay unanswered, 0 to wait forever
      * @static

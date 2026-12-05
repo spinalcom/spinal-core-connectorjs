@@ -582,7 +582,8 @@ export class Lst<T extends Model = any> extends Model {
       }
       res.push(obj._server_id);
     }
-    out.mod += `C ${this._server_id} ${res.join(',')} `;
+    if (out.w) out.w.list(this._server_id, res);
+    else out.mod += `C ${this._server_id} ${res.join(',')} `;
   }
 
   /**

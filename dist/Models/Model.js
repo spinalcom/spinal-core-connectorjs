@@ -577,6 +577,7 @@ var Model = /** @class */ (function () {
         var e_8, _a;
         FileSystem_1.FileSystem.set_server_id_if_necessary(out, this);
         var data = [];
+        var children = [];
         try {
             for (var _b = __values(this._attribute_names), _c = _b.next(); !_c.done; _c = _b.next()) {
                 var attrName = _c.value;
@@ -586,7 +587,10 @@ var Model = /** @class */ (function () {
                     out.later.push(this);
                     return;
                 }
-                data.push(attrName + ':' + obj._server_id);
+                if (out.w)
+                    children.push(obj._server_id);
+                else
+                    data.push(attrName + ':' + obj._server_id);
             }
         }
         catch (e_8_1) { e_8 = { error: e_8_1 }; }
@@ -596,7 +600,10 @@ var Model = /** @class */ (function () {
             }
             finally { if (e_8) throw e_8.error; }
         }
-        out.mod += "C ".concat(this._server_id, " ").concat(data.join(','), " ");
+        if (out.w)
+            out.w.attrs(this._server_id, this._attribute_names, children);
+        else
+            out.mod += "C ".concat(this._server_id, " ").concat(data.join(','), " ");
     };
     /**
      * may be redefined.

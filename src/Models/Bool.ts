@@ -100,6 +100,7 @@ export class Bool extends Obj<boolean> {
    */
   public _get_fs_data(out: IFsData): void {
     FileSystem.set_server_id_if_necessary(out, this);
-    out.mod += `C ${this._server_id} ${this._data ? 1 : 0} `;
+    if (out.w) out.w.bool(this._server_id, !!this._data);
+    else out.mod += `C ${this._server_id} ${this._data ? 1 : 0} `;
   }
 }

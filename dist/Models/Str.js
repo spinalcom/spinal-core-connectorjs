@@ -42,6 +42,7 @@ exports.Str = void 0;
 var FileSystem_1 = require("../FileSystem/FileSystem");
 var Model_1 = require("./Model");
 var Obj_1 = require("./Obj");
+var HubCommands_1 = require("../FileSystem/HubCommands");
 /**
  * representation of a string
  * @export
@@ -138,7 +139,10 @@ var Str = /** @class */ (function (_super) {
      */
     Str.prototype._get_fs_data = function (out) {
         FileSystem_1.FileSystem.set_server_id_if_necessary(out, this);
-        out.mod += "C ".concat(this._server_id, " ").concat(encodeValue(this._data), " ");
+        if (out.w)
+            out.w.str(this._server_id, this._data);
+        else
+            out.mod += "C ".concat(this._server_id, " ").concat((0, HubCommands_1.encodeValue)(this._data), " ");
     };
     /**
      * @protected
@@ -171,29 +175,4 @@ var Str = /** @class */ (function (_super) {
     return Str;
 }(Obj_1.Obj));
 exports.Str = Str;
-/**
- * encodeURI, which throws on half of a surrogate pair (an emoji cut in two) : the half is sent as U+FFFD.
- * A throw here stopped every change after it, for good
- */
-function encodeValue(str) {
-    try {
-        return encodeURI(str);
-    }
-    catch (error) {
-        var chars = [];
-        for (var i = 0; i < str.length; i++) {
-            var c = str.charCodeAt(i);
-            if (c >= 0xd800 && c <= 0xdbff && i + 1 < str.length) {
-                var next = str.charCodeAt(i + 1);
-                if (next >= 0xdc00 && next <= 0xdfff) {
-                    chars.push(str.charAt(i), str.charAt(i + 1));
-                    i++;
-                    continue;
-                }
-            }
-            chars.push(c >= 0xd800 && c <= 0xdfff ? '\ufffd' : str.charAt(i));
-        }
-        return encodeURI(chars.join(''));
-    }
-}
 //# sourceMappingURL=Str.js.map

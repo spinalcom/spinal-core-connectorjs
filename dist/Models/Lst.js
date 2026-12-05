@@ -593,7 +593,10 @@ var Lst = /** @class */ (function (_super) {
             }
             res.push(obj._server_id);
         }
-        out.mod += "C ".concat(this._server_id, " ").concat(res.join(','), " ");
+        if (out.w)
+            out.w.list(this._server_id, res);
+        else
+            out.mod += "C ".concat(this._server_id, " ").concat(res.join(','), " ");
     };
     /**
      * @protected

@@ -31,6 +31,7 @@ import type { IFsData } from '../interfaces/IFsData';
 import { getUrlPath } from '../Utils/getUrlPath';
 import { waitTimeout } from '../Utils/waitTimeout';
 import { FileSystem } from './FileSystem';
+import type { CommandWriter } from './HubCommands';
 import { readAnswer, type HubAnswer } from './HubAnswer';
 
 // values of FileSystem._session_num before the hub gave a session
@@ -61,6 +62,8 @@ interface Unanswered {
   timeout: number;
   // a proxy refused it as too large : sent alone
   tooLarge: boolean;
+  // its changes in binary or JSON (before batch), until it is turned back into text to be sent again
+  writer?: CommandWriter;
 }
 
 /**
@@ -119,6 +122,8 @@ export class HubConnection {
   // the models changed locally while resyncing, with the tick of their change
   private readonly localChanges = new Map<Model, number>();
   private tick = 0;
+  // the hub refused a binary or JSON request (a hub before 4.4.0 after a restart...) : text until a new session
+  private commandsRefused = false;
   // the loads of the resync : they end the next batch, after every change made
   // before it leaves, so that the state the hub answers with includes them
   private pendingLoads = '';
@@ -156,6 +161,11 @@ export class HubConnection {
       lastError: this.lastError,
       lastResync: this.lastResync,
     };
+  }
+
+  /** the changes for this hub can be written in binary or JSON (FileSystem.request_format) */
+  writesCommands(): boolean {
+    return !this.commandsRefused && this.fs._hub_reads_commands() && isOpenSession(this.fs._session_num);
   }
 
   /** true while the hub does not answer : see defer */
@@ -236,8 +246,10 @@ export class HubConnection {
   async sendQueuedData(changes?: IFsData): Promise<void> {
     const fs = this.fs;
     if (this.closed) return;
-    const written = changes ? changes.cre + changes.mod : '';
-    if (!this.unanswered && written.length === 0 && fs._data_to_send.length === 0 && this.pendingLoads.length === 0) {
+    let writer = changes ? changes.w : undefined;
+    let written = changes && !writer ? changes.cre + changes.mod : '';
+    const wrote = writer ? writer.size() > 0 : written.length > 0;
+    if (!this.unanswered && !wrote && fs._data_to_send.length === 0 && this.pendingLoads.length === 0) {
       return;
     }
     // a session is being opened, the data leaves with it
@@ -261,15 +273,32 @@ export class HubConnection {
     const alone = resent !== null && resent.tooLarge;
     const queued = alone ? resent.batch : fs._data_to_send;
     fs._data_to_send = fs._data_to_send.slice(queued.length);
-    const batch = written + queued;
+    // a session is opened in text (the version of the hub is not known yet)
+    if (writer && opening) {
+      written = writer.toText();
+      writer = undefined;
+    }
     const loads = opening || alone ? '' : this.pendingLoads;
     if (!opening && !alone) this.pendingLoads = '';
-    const body = opening ? `${batch}E ` : `s ${session} ${batch}${loads}E `;
+    let body = writer ? writer.body(String(session), queued + loads) : undefined;
+    if (writer && body === undefined) {
+      // a command of the program that is not well formed : the request goes in text
+      written = writer.toText();
+      writer = undefined;
+    }
+    const batch = written + queued;
+    if (body === undefined) body = opening ? `${batch}E ` : `s ${session} ${batch}${loads}E `;
+    const contentType = !writer
+      ? 'text/plain'
+      : writer.format === 'binary'
+        ? 'application/x-spinal-commands'
+        : 'application/json';
     if (opening) fs._session_num = OPENING_SESSION;
-    if (FileSystem._disp) console.log('sent ->', body);
+    if (FileSystem._disp) console.log('sent ->', typeof body === 'string' ? body : `${body.length} bytes of binary commands`);
     const attempt: Unanswered = {
       batch,
       written: resent ? resent.written : written.length,
+      writer,
       registered: (resent ? resent.registered : []).concat(changes ? changes.registered : []),
       timeout: resent ? resent.timeout : FileSystem.send_timeout > 0 ? Math.max(FileSystem.send_timeout, this.sendTimeout) : 0,
       tooLarge: alone,
@@ -277,7 +306,7 @@ export class HubConnection {
 
     let responseText: HubAnswer;
     try {
-      responseText = await this.request('post', '', body, attempt.timeout);
+      responseText = await this.request('post', '', body, attempt.timeout, contentType);
     } catch (error) {
       this.pendingLoads = loads + this.pendingLoads;
       if (opening) fs._session_num = NO_SESSION;
@@ -375,6 +404,23 @@ export class HubConnection {
   private onSendFailed(error: any, opening: boolean, session: unknown, attempt: Unanswered): void {
     const fs = this.fs;
     const kind = classify(error);
+    if (attempt.writer) {
+      // sent again in text, as every batch the hub did not take
+      this.noteHubVersion(error?.response?.headers?.powerby);
+      const text = attempt.writer.toText();
+      attempt.batch = text + attempt.batch;
+      attempt.written = text.length;
+      attempt.writer = undefined;
+      if (kind === 'malformed') {
+        // a hub that does not read binary or JSON (an older one after a restart), or a fault of the connector : the
+        // batch goes again in text, and the next ones until a new session
+        this.commandsRefused = true;
+        console.log(`[hub] the hub refused a ${FileSystem.request_format} request (${describe(error)}) : sent again in text`);
+        this.keepUnanswered(attempt);
+        FileSystem._send_data_to_hub_debounced();
+        return;
+      }
+    }
     if (opening) {
       fs._data_to_send = attempt.batch + fs._data_to_send;
       // typically the hub is not up yet
@@ -660,6 +706,8 @@ export class HubConnection {
 
   private sessionOpened(changedMeanwhile?: number): void {
     this.sessionsOpened++;
+    // the hub may have been replaced (its version is read again from its answers)
+    this.commandsRefused = false;
     const waiters = this.sessionWaiters;
     this.sessionWaiters = [];
     waiters.forEach((resolve) => resolve());
@@ -755,8 +803,9 @@ export class HubConnection {
   private async request(
     method: 'get' | 'post',
     sessionOrQuery: string | number,
-    body: string | undefined,
-    timeout: number
+    body: string | Uint8Array | undefined,
+    timeout: number,
+    contentType = 'text/plain'
   ): Promise<HubAnswer> {
     const fs = this.fs;
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : undefined;
@@ -789,10 +838,10 @@ export class HubConnection {
       };
       const response =
         method === 'post'
-          ? await fs._axiosInst.post<ArrayBuffer | string>(url, body, {
+          ? await fs._axiosInst.post<ArrayBuffer | string>(url, typeof body === 'string' ? body : exactBuffer(body), {
               ...config,
               headers: {
-                'Content-Type': 'text/plain',
+                'Content-Type': contentType,
                 authorization: fs._accessToken,
                 ...(inUrl ? {} : { 'X-Spinal-Connector': FileSystem.CONNECTOR }),
                 ...askHeaders,
@@ -889,6 +938,11 @@ function isOpenSession(session: unknown): boolean {
  * - hub_error   : a command of the request failed on the hub (500), the ones before it ran
  * - http        : any other error status (a proxy that can't reach the hub...)
  */
+/** the bytes of a view in their own ArrayBuffer : axios sends the whole buffer of a view */
+function exactBuffer(view: Uint8Array): ArrayBuffer {
+  return view.buffer.slice(view.byteOffset, view.byteOffset + view.byteLength) as ArrayBuffer;
+}
+
 function classify(error: any): 'unreachable' | 'rejected' | 'malformed' | 'too_large' | 'hub_error' | 'http' {
   const status = error?.response?.status;
   if (!status) return 'unreachable';

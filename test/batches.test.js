@@ -29,6 +29,7 @@
 
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
+const { requestText } = require('./requestText');
 const { spawn } = require('child_process');
 const fs = require('fs');
 const http = require('http');
@@ -36,6 +37,8 @@ const net = require('net');
 const os = require('os');
 const path = require('path');
 const { spinalCore, FileSystem, Model, Lst, Ptr, Str, TypedArray_Float64 } = require('..');
+// the format of the requests to a 4.4.0 hub (binary by default): SPINAL_REQUEST_FORMAT=json|text
+if (process.env.SPINAL_REQUEST_FORMAT) FileSystem.request_format = process.env.SPINAL_REQUEST_FORMAT;
 
 const hubBinary = process.env.SPINALHUB_BIN;
 const skip = hubBinary && fs.existsSync(hubBinary) ? false : 'set SPINALHUB_BIN to a spinalhub binary to run these tests';
@@ -70,7 +73,7 @@ function startProxy(hubPort) {
     req.on('data', (c) => chunks.push(c));
     req.on('end', () => {
       const body = Buffer.concat(chunks);
-      const post = req.method === 'POST' ? { body: body.toString(), status: null } : null;
+      const post = req.method === 'POST' ? { body: requestText(body, req.headers['content-type']), bytes: body.length, type: req.headers['content-type'], status: null } : null;
       if (post) proxy.posts.push(post);
       if (post) proxy.connectors.add(`${req.headers['x-spinal-connector']} ${req.url}`);
       if (post && body.length > proxy.maxBody) {
@@ -238,6 +241,18 @@ describe('batches of changes', { skip, timeout: 180000 }, () => {
     assert.equal(await reader.str(x.tag._server_id), 'changed while its creation was in flight');
   });
 
+  it('writes its requests in the format asked to a hub that reads it (4.4.0), the session opened in text', async () => {
+    proxy.posts.length = 0;
+    root.label.set(`format ${Date.now()}`);
+    assert.ok(await settled(), 'not sent');
+    const expected = { binary: 'application/x-spinal-commands', json: 'application/json', text: 'text/plain' };
+    const reads = conn._hub_reads_commands();
+    assert.ok(proxy.posts.length > 0);
+    for (const post of proxy.posts) {
+      assert.equal(post.type, reads ? expected[FileSystem.request_format] : 'text/plain', post.body.slice(0, 80));
+    }
+  });
+
   it('splits a big batch, the items before their list', async () => {
     const previous = FileSystem.max_batch_size;
     FileSystem.max_batch_size = 100000;
@@ -247,10 +262,11 @@ describe('batches of changes', { skip, timeout: 180000 }, () => {
     for (let i = 0; i < 20000; i++) lst.push(new Model({ n: i }));
     assert.ok(await settled(), 'not sent');
     FileSystem.max_batch_size = previous;
-    assert.ok(proxy.posts.length > 5, `${proxy.posts.length} requests`);
+    // binary is about 3 times smaller than the text : fewer requests
+    assert.ok(proxy.posts.length > (FileSystem.request_format === 'text' ? 5 : 2), `${proxy.posts.length} requests`);
     // the budget is reached before the next new model : a little more, and the list itself is whole
-    const items = proxy.posts.slice(0, -1).map((p) => p.body.length);
-    assert.ok(Math.max(...items) < 101000, `a request of ${Math.max(...items)} characters`);
+    const items = proxy.posts.slice(0, -1).map((p) => p.bytes);
+    assert.ok(Math.max(...items) < 101000, `a request of ${Math.max(...items)} bytes`);
     assert.equal((await reader.items(lst._server_id)).length, 20000);
   });
 

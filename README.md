@@ -193,6 +193,17 @@ On a load of 180,000 models (Node 20), the binary answer is 5.4 MB and applied i
 without it (logged); the JavaScript stopped at that model. A malformed answer is applied up to the fault and
 logged, like an error of the JavaScript.
 
+The requests go the same way: to a hub that says 4.4.0 or later the changes are written in binary
+(`Content-Type: application/x-spinal-commands`), about half the size of the text and written 3 times faster; the
+session is opened in text, and a request the hub refuses in binary is sent again in text (an older hub after a
+restart).
+
+```js
+FileSystem.request_format = 'binary'; // the default
+FileSystem.request_format = 'json';   // readable requests while debugging
+FileSystem.request_format = 'text';   // the requests of before, to every hub
+```
+
 A value comes back as the number the program wrote: with SpinalHub 4.4.0, an integer of 20 or 21 digits, `Infinity`
 and `-Infinity` are kept (older hubs stored 1e20 as 7766279631452241920 and Infinity as 0), and every value is read
 as the decimal literal it was written with (older hubs gave `man*(10**exp)`, which turns 856.9 into

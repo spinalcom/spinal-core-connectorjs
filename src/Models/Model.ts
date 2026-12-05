@@ -552,6 +552,7 @@ export class Model {
   public _get_fs_data(out: IFsData): void {
     FileSystem.set_server_id_if_necessary(out, this);
     const data: string[] = [];
+    const children: number[] = [];
     for (const attrName of this._attribute_names) {
       const obj: Model = this[attrName];
       if (!FileSystem._register(out, obj)) {
@@ -559,9 +560,11 @@ export class Model {
         out.later.push(this);
         return;
       }
-      data.push(attrName + ':' + obj._server_id);
+      if (out.w) children.push(obj._server_id);
+      else data.push(attrName + ':' + obj._server_id);
     }
-    out.mod += `C ${this._server_id} ${data.join(',')} `;
+    if (out.w) out.w.attrs(this._server_id, this._attribute_names, children);
+    else out.mod += `C ${this._server_id} ${data.join(',')} `;
   }
 
   /**

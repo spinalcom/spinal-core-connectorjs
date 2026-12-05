@@ -50,6 +50,7 @@ export declare class HubConnection {
     private readonly recentChanges;
     private readonly localChanges;
     private tick;
+    private commandsRefused;
     private pendingLoads;
     private deferring;
     private deferred;
@@ -60,6 +61,8 @@ export declare class HubConnection {
      */
     constructor(fs: FileSystem, userid?: string | number, password?: string);
     getStatus(): IConnectionStatus;
+    /** the changes for this hub can be written in binary or JSON (FileSystem.request_format) */
+    writesCommands(): boolean;
     /** true while the hub does not answer : see defer */
     isDeferring(): boolean;
     /** the models loaded back after a new session are answered with their state on the hub */

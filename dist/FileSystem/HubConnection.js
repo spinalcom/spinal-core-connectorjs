@@ -171,6 +171,8 @@ var HubConnection = /** @class */ (function () {
         // the models changed locally while resyncing, with the tick of their change
         this.localChanges = new Map();
         this.tick = 0;
+        // the hub refused a binary or JSON request (a hub before 4.4.0 after a restart...) : text until a new session
+        this.commandsRefused = false;
         // the loads of the resync : they end the next batch, after every change made
         // before it leaves, so that the state the hub answers with includes them
         this.pendingLoads = '';
@@ -196,6 +198,10 @@ var HubConnection = /** @class */ (function () {
             lastError: this.lastError,
             lastResync: this.lastResync
         };
+    };
+    /** the changes for this hub can be written in binary or JSON (FileSystem.request_format) */
+    HubConnection.prototype.writesCommands = function () {
+        return !this.commandsRefused && this.fs._hub_reads_commands() && isOpenSession(this.fs._session_num);
     };
     /** true while the hub does not answer : see defer */
     HubConnection.prototype.isDeferring = function () {
@@ -267,15 +273,17 @@ var HubConnection = /** @class */ (function () {
      */
     HubConnection.prototype.sendQueuedData = function (changes) {
         return __awaiter(this, void 0, void 0, function () {
-            var fs, written, protectFrom, session, opening, resent, alone, queued, batch, loads, body, attempt, responseText, error_1;
+            var fs, writer, written, wrote, protectFrom, session, opening, resent, alone, queued, loads, body, batch, contentType, attempt, responseText, error_1;
             return __generator(this, function (_a) {
                 switch (_a.label) {
                     case 0:
                         fs = this.fs;
                         if (this.closed)
                             return [2 /*return*/];
-                        written = changes ? changes.cre + changes.mod : '';
-                        if (!this.unanswered && written.length === 0 && fs._data_to_send.length === 0 && this.pendingLoads.length === 0) {
+                        writer = changes ? changes.w : undefined;
+                        written = changes && !writer ? changes.cre + changes.mod : '';
+                        wrote = writer ? writer.size() > 0 : written.length > 0;
+                        if (!this.unanswered && !wrote && fs._data_to_send.length === 0 && this.pendingLoads.length === 0) {
                             return [2 /*return*/];
                         }
                         // a session is being opened, the data leaves with it
@@ -293,18 +301,36 @@ var HubConnection = /** @class */ (function () {
                         alone = resent !== null && resent.tooLarge;
                         queued = alone ? resent.batch : fs._data_to_send;
                         fs._data_to_send = fs._data_to_send.slice(queued.length);
-                        batch = written + queued;
+                        // a session is opened in text (the version of the hub is not known yet)
+                        if (writer && opening) {
+                            written = writer.toText();
+                            writer = undefined;
+                        }
                         loads = opening || alone ? '' : this.pendingLoads;
                         if (!opening && !alone)
                             this.pendingLoads = '';
-                        body = opening ? "".concat(batch, "E ") : "s ".concat(session, " ").concat(batch).concat(loads, "E ");
+                        body = writer ? writer.body(String(session), queued + loads) : undefined;
+                        if (writer && body === undefined) {
+                            // a command of the program that is not well formed : the request goes in text
+                            written = writer.toText();
+                            writer = undefined;
+                        }
+                        batch = written + queued;
+                        if (body === undefined)
+                            body = opening ? "".concat(batch, "E ") : "s ".concat(session, " ").concat(batch).concat(loads, "E ");
+                        contentType = !writer
+                            ? 'text/plain'
+                            : writer.format === 'binary'
+                                ? 'application/x-spinal-commands'
+                                : 'application/json';
                         if (opening)
                             fs._session_num = OPENING_SESSION;
                         if (FileSystem_1.FileSystem._disp)
-                            console.log('sent ->', body);
+                            console.log('sent ->', typeof body === 'string' ? body : "".concat(body.length, " bytes of binary commands"));
                         attempt = {
                             batch: batch,
                             written: resent ? resent.written : written.length,
+                            writer: writer,
                             registered: (resent ? resent.registered : []).concat(changes ? changes.registered : []),
                             timeout: resent ? resent.timeout : FileSystem_1.FileSystem.send_timeout > 0 ? Math.max(FileSystem_1.FileSystem.send_timeout, this.sendTimeout) : 0,
                             tooLarge: alone
@@ -312,7 +338,7 @@ var HubConnection = /** @class */ (function () {
                         _a.label = 1;
                     case 1:
                         _a.trys.push([1, 3, , 4]);
-                        return [4 /*yield*/, this.request('post', '', body, attempt.timeout)];
+                        return [4 /*yield*/, this.request('post', '', body, attempt.timeout, contentType)];
                     case 2:
                         responseText = _a.sent();
                         return [3 /*break*/, 4];
@@ -472,8 +498,26 @@ var HubConnection = /** @class */ (function () {
         return changed;
     };
     HubConnection.prototype.onSendFailed = function (error, opening, session, attempt) {
+        var _a, _b;
         var fs = this.fs;
         var kind = classify(error);
+        if (attempt.writer) {
+            // sent again in text, as every batch the hub did not take
+            this.noteHubVersion((_b = (_a = error === null || error === void 0 ? void 0 : error.response) === null || _a === void 0 ? void 0 : _a.headers) === null || _b === void 0 ? void 0 : _b.powerby);
+            var text = attempt.writer.toText();
+            attempt.batch = text + attempt.batch;
+            attempt.written = text.length;
+            attempt.writer = undefined;
+            if (kind === 'malformed') {
+                // a hub that does not read binary or JSON (an older one after a restart), or a fault of the connector : the
+                // batch goes again in text, and the next ones until a new session
+                this.commandsRefused = true;
+                console.log("[hub] the hub refused a ".concat(FileSystem_1.FileSystem.request_format, " request (").concat(describe(error), ") : sent again in text"));
+                this.keepUnanswered(attempt);
+                FileSystem_1.FileSystem._send_data_to_hub_debounced();
+                return;
+            }
+        }
         if (opening) {
             fs._data_to_send = attempt.batch + fs._data_to_send;
             // typically the hub is not up yet
@@ -830,6 +874,8 @@ var HubConnection = /** @class */ (function () {
     };
     HubConnection.prototype.sessionOpened = function (changedMeanwhile) {
         this.sessionsOpened++;
+        // the hub may have been replaced (its version is read again from its answers)
+        this.commandsRefused = false;
         var waiters = this.sessionWaiters;
         this.sessionWaiters = [];
         waiters.forEach(function (resolve) { return resolve(); });
@@ -918,8 +964,9 @@ var HubConnection = /** @class */ (function () {
     /**
      * A POST of commands, or the long poll of a session (method get, the session in place of a body)
      */
-    HubConnection.prototype.request = function (method, sessionOrQuery, body, timeout) {
+    HubConnection.prototype.request = function (method, sessionOrQuery, body, timeout, contentType) {
         var _a, _b;
+        if (contentType === void 0) { contentType = 'text/plain'; }
         return __awaiter(this, void 0, void 0, function () {
             var fs, controller, poll, query, inUrl, format, asks, params, url, askHeaders, config, response, _c;
             return __generator(this, function (_d) {
@@ -951,7 +998,7 @@ var HubConnection = /** @class */ (function () {
                             responseType: asks ? 'arraybuffer' : 'text'
                         };
                         if (!(method === 'post')) return [3 /*break*/, 3];
-                        return [4 /*yield*/, fs._axiosInst.post(url, body, __assign(__assign({}, config), { headers: __assign(__assign({ 'Content-Type': 'text/plain', authorization: fs._accessToken }, (inUrl ? {} : { 'X-Spinal-Connector': FileSystem_1.FileSystem.CONNECTOR })), askHeaders) }))];
+                        return [4 /*yield*/, fs._axiosInst.post(url, typeof body === 'string' ? body : exactBuffer(body), __assign(__assign({}, config), { headers: __assign(__assign({ 'Content-Type': contentType, authorization: fs._accessToken }, (inUrl ? {} : { 'X-Spinal-Connector': FileSystem_1.FileSystem.CONNECTOR })), askHeaders) }))];
                     case 2:
                         _c = _d.sent();
                         return [3 /*break*/, 5];
@@ -1078,6 +1125,10 @@ function isOpenSession(session) {
  * - hub_error   : a command of the request failed on the hub (500), the ones before it ran
  * - http        : any other error status (a proxy that can't reach the hub...)
  */
+/** the bytes of a view in their own ArrayBuffer : axios sends the whole buffer of a view */
+function exactBuffer(view) {
+    return view.buffer.slice(view.byteOffset, view.byteOffset + view.byteLength);
+}
 function classify(error) {
     var _a;
     var status = (_a = error === null || error === void 0 ? void 0 : error.response) === null || _a === void 0 ? void 0 : _a.status;

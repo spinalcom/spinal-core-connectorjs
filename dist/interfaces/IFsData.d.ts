@@ -4,9 +4,15 @@ import type { Model } from '../Models/Model';
  * @export
  * @interface IFsData
  */
+import type { CommandWriter } from '../FileSystem/HubCommands';
 export interface IFsData {
     cre: string;
     mod: string;
+    /**
+     * the writer of binary or JSON commands, when every hub taking the batch reads them (SpinalHub 4.4.0) : the models
+     * write in it instead of cre and mod
+     */
+    w?: CommandWriter;
     /**
      * length the batch may reach: a container with a new model that doesn't fit anymore is written in a
      * next batch (later), its new models that fit are created in this one (see FileSystem._register)

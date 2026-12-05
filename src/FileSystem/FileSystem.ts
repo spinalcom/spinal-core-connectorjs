@@ -42,6 +42,7 @@ import { HubConnection } from './HubConnection';
 import { ModelTable } from './ModelTable';
 import { uploadPath } from './PathTransfer';
 import { applyBinary, applyJson, type AnswerFormat, type AnswerTarget, type HubAnswer } from './HubAnswer';
+import { CommandWriter, type RequestFormat } from './HubCommands';
 
 import axios, { AxiosInstance } from 'axios';
 import { SpinalEventEmitter } from '../Utils/SpinalEventEmitter';
@@ -142,6 +143,15 @@ export class FileSystem {
    * @memberof FileSystem
    */
   public static answer_format: AnswerFormat = 'binary';
+  /**
+   * the format of the requests to the hubs that read it (SpinalHub 4.4.0 and later; text to the others) : binary
+   * (the default, the smallest and fastest to write), json (readable in the network tab while debugging), text
+   * @static
+   * @type {RequestFormat}
+   * @default 'binary'
+   * @memberof FileSystem
+   */
+  public static request_format: RequestFormat = 'binary';
   /**
    * ms a request sending data may stay unanswered, 0 to wait forever
    * @static
@@ -423,6 +433,12 @@ export class FileSystem {
    * @return {*}  {boolean}
    * @memberof FileSystem
    */
+  /** the hub runs binary and JSON requests (SpinalHub 4.4.0, from PowerBy) */
+  _hub_reads_commands(): boolean {
+    const v = this._hub_version;
+    return v !== null && (v[0] > 4 || (v[0] === 4 && v[1] >= 4));
+  }
+
   _hub_reads_session_header(): boolean {
     const v = this._hub_version;
     return v !== null && (v[0] > 4 || (v[0] === 4 && v[1] >= 3));
@@ -927,9 +943,15 @@ export class FileSystem {
     }
     // while resyncing, the loads are answered with the state of the models : every change made before goes
     // in the batch
+    // binary or JSON when every hub taking the batch reads it : the batch is written once for all of them
+    const format = FileSystem.request_format;
+    const writer =
+      format !== 'text' && takers.length > 0 && takers.every((inst) => inst._hub.writesCommands())
+        ? new CommandWriter(format)
+        : undefined;
     let changes =
       takers.length > 0 && FileSystem._objects_to_send.size > 0
-        ? FileSystem._get_chan_data(resyncing ? Infinity : FileSystem.max_batch_size)
+        ? FileSystem._get_chan_data(resyncing ? Infinity : FileSystem.max_batch_size, writer)
         : undefined;
     for (const inst of takers) changes = inst._write_waiting_shares(changes);
     const map_prom = [];
@@ -1292,13 +1314,20 @@ export class FileSystem {
       // new object
       let ncl = ModelProcessManager.get_object_class(obj);
       if (obj._underlying_fs_type != null) {
-        out.mod += `T ${obj._server_id} ${ncl} `;
+        if (out.w) out.w.setType(obj._server_id, ncl);
+        else out.mod += `T ${obj._server_id} ${ncl} `;
         ncl = obj._underlying_fs_type();
       }
-      out.cre += `N ${obj._server_id} ${ncl} `;
+      if (out.w) out.w.create(obj._server_id, ncl);
+      else out.cre += `N ${obj._server_id} ${ncl} `;
       // data
       obj._get_fs_data(out);
     }
+  }
+
+  /** the length of the changes written in a batch (bytes of the binary or JSON commands, or text) */
+  static _written_size(out: IFsData): number {
+    return out.w ? out.w.size() : out.cre.length + out.mod.length;
   }
 
   /**
@@ -1312,7 +1341,7 @@ export class FileSystem {
    */
   static _register(out: IFsData, obj: Model): boolean {
     if (obj._server_id != null) return true;
-    if (out.budget !== undefined && out.cre.length + out.mod.length >= out.budget) return false;
+    if (out.budget !== undefined && FileSystem._written_size(out) >= out.budget) return false;
     FileSystem.set_server_id_if_necessary(out, obj);
     return true;
   }
@@ -1458,11 +1487,11 @@ export class FileSystem {
    * @return {*}  {IFsData}
    * @memberof FileSystem
    */
-  private static _get_chan_data(budget: number): IFsData {
-    const out: IFsData = { cre: '', mod: '', budget, later: [], taken: [], registered: [] };
+  private static _get_chan_data(budget: number, writer?: CommandWriter): IFsData {
+    const out: IFsData = { cre: '', mod: '', budget, later: [], taken: [], registered: [], w: writer };
     let nb_model = 0;
     for (const [id, model] of FileSystem._objects_to_send) {
-      if (nb_model >= FileSystem.send_model_limit || out.cre.length + out.mod.length >= budget) break;
+      if (nb_model >= FileSystem.send_model_limit || FileSystem._written_size(out) >= budget) break;
       nb_model++;
       FileSystem._objects_to_send.delete(id);
       out.taken.push(model);
