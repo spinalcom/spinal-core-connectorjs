@@ -190,6 +190,31 @@ export class HubConnection {
     this.deferred += data;
   }
 
+  /** close() was called */
+  isClosed(): boolean {
+    return this.closed;
+  }
+
+  /** resolves once a session is open (never for a closed connection) : the uploads and downloads of files wait for it */
+  whenSessionOpen(): Promise<void> {
+    return this.sessionOpen();
+  }
+
+  /**
+   * the hub refused a request of another kind (a file sent or read) with this session : it lost it, typically after a
+   * restart. A new session is opened, as for the long poll.
+   */
+  rejectedByHub(session: unknown, error: any): void {
+    this.onSessionRejected(session, error);
+  }
+
+  /** the version of the hub, from the PowerBy header of an answer ("SpinalHub v4.3.0") */
+  noteHubVersion(powerBy: unknown): void {
+    if (typeof powerBy !== 'string') return;
+    const match = /(\d+)\.(\d+)\.(\d+)/.exec(powerBy);
+    if (match) this.fs._hub_version = [Number(match[1]), Number(match[2]), Number(match[3])];
+  }
+
   /** no request leaves anymore and the long poll never resolves */
   close(): void {
     if (this.closed) return;
@@ -287,7 +312,7 @@ export class HubConnection {
       await this.sessionOpen();
       const session = this.fs._session_num;
       try {
-        const data = await this.request('get', `?s=${session}`, undefined, FileSystem.poll_timeout);
+        const data = await this.request('get', session, undefined, FileSystem.poll_timeout);
         this.onHubAnswered();
         return data;
       } catch (error) {
@@ -723,9 +748,12 @@ export class HubConnection {
     safely(() => FileSystem.onConnectionStateChange(status, this.fs), 'FileSystem.onConnectionStateChange');
   }
 
+  /**
+   * A POST of commands, or the long poll of a session (method get, the session in place of a body)
+   */
   private async request(
     method: 'get' | 'post',
-    query: string,
+    sessionOrQuery: string | number,
     body: string | undefined,
     timeout: number
   ): Promise<string> {
@@ -733,6 +761,10 @@ export class HubConnection {
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : undefined;
     if (controller) this.inFlight.add(controller);
     try {
+      // the long poll gives its session in the X-Spinal-Session header, or in the URL (s=) to the hubs before 4.3.0
+      // and from a page on another origin (see FileSystem._session_transport)
+      const poll = method === 'get' ? fs._session_transport(sessionOrQuery) : undefined;
+      const query = poll ? poll.query : String(sessionOrQuery);
       // the hub logs the old connectors (FileSystem.CONNECTOR)
       const inUrl = method === 'post' && FileSystem._connector_in_url();
       const url = getUrlPath(
@@ -757,7 +789,8 @@ export class HubConnection {
                 ...(inUrl ? {} : { 'X-Spinal-Connector': FileSystem.CONNECTOR }),
               },
             })
-          : await fs._axiosInst.get<string>(url, config);
+          : await fs._axiosInst.get<string>(url, { ...config, headers: poll.headers });
+      this.noteHubVersion(response.headers?.powerby);
       return typeof response.data === 'string' ? response.data : '';
     } finally {
       if (controller) this.inFlight.delete(controller);

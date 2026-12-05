@@ -41,6 +41,7 @@ exports.__esModule = true;
 exports.Path = void 0;
 var Model_1 = require("../../Models/Model");
 var FileSystem_1 = require("../FileSystem");
+var PathTransfer_1 = require("../PathTransfer");
 /**
  * representation of a file to upload
  * @export
@@ -58,18 +59,53 @@ var Path = /** @class */ (function (_super) {
         var _this = _super.call(this) || this;
         _this.file = file;
         _this.mimeType = mimeType;
-        // @ts-ignore
-        var size = file === null || file === void 0 ? void 0 : file.fileSize;
-        if (file && typeof Buffer !== 'undefined' && file instanceof Buffer) {
-            size = file.length;
-        }
-        size = size || 0;
+        // File / Blob (size), Buffer (length) : the browsers have no fileSize, their files were announced empty
+        var size = (0, PathTransfer_1._fileSize)(file);
         _this.add_attr({
             remaining: size,
             to_upload: size
         });
         return _this;
     }
+    /**
+     * Sends the file again after a failed upload (upload_error) : done by itself once the hub gave the Path its id
+     * @return {*}  {Promise<void>}
+     * @memberof Path
+     */
+    Path.prototype.upload = function () {
+        return (0, PathTransfer_1.uploadPath)(this);
+    };
+    /**
+     * The file, from the hub : a Buffer in Node, a Uint8Array in a browser. Resumes an interrupted download, opens a
+     * new session if the hub lost it ; rejects with a PathTransferError when the hub has no file (upload not finished)
+     * or after FileSystem.transfer_retries failures in a row.
+     * @param {PathDownloadOptions} [options] onProgress(loaded, total), signal, retries
+     * @return {*}  {Promise<Uint8Array>}
+     * @memberof Path
+     */
+    Path.prototype.download = function (options) {
+        return (0, PathTransfer_1.downloadPath)(this, options);
+    };
+    /**
+     * The file, from the hub, as a Blob typed as the hub serves it (browser)
+     * @param {PathDownloadOptions} [options]
+     * @return {*}  {Promise<Blob>}
+     * @memberof Path
+     */
+    Path.prototype.downloadBlob = function (options) {
+        return (0, PathTransfer_1.downloadPathBlob)(this, options);
+    };
+    /**
+     * Saves the file in the downloads of the browser. With options.direct the browser downloads it itself, without
+     * holding it in memory (the session then goes in the URL of the link)
+     * @param {string} [filename] the name of the File model holding the Path, typically
+     * @param {PathSaveOptions} [options]
+     * @return {*}  {Promise<void>}
+     * @memberof Path
+     */
+    Path.prototype.saveAs = function (filename, options) {
+        return (0, PathTransfer_1.savePathAs)(this, filename, options);
+    };
     /**
      * @param {{ remaining: Val; to_upload: Val }} info
      * @memberof Path

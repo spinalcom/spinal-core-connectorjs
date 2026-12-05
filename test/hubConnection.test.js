@@ -104,6 +104,8 @@ class ThrowawayHub {
       hubBinary,
       ['-b', 'html', '--db-file', 'memory/dump.db', '--db-dir', 'memory/data.db',
         '-p', String(this.port), '-q', String(this.binaryPort), '-t', '2', '-x', this.password,
+        // hubs from 4.3.0 refuse a new database with a default password
+        '-w', `${this.password}-root`, '-r', `${this.password}-user`,
         // a dump every 2s : the dump of a young database at shutdown loses data
         '-d', '*/2 * * * * *'],
       { cwd: this.dir, stdio: 'ignore' }

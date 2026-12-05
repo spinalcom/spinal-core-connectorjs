@@ -74,6 +74,17 @@ export declare class HubConnection {
      * hub has the local changes made before it.
      */
     defer(data: string): void;
+    /** close() was called */
+    isClosed(): boolean;
+    /** resolves once a session is open (never for a closed connection) : the uploads and downloads of files wait for it */
+    whenSessionOpen(): Promise<void>;
+    /**
+     * the hub refused a request of another kind (a file sent or read) with this session : it lost it, typically after a
+     * restart. A new session is opened, as for the long poll.
+     */
+    rejectedByHub(session: unknown, error: any): void;
+    /** the version of the hub, from the PowerBy header of an answer ("SpinalHub v4.3.0") */
+    noteHubVersion(powerBy: unknown): void;
     /** no request leaves anymore and the long poll never resolves */
     close(): void;
     /**
@@ -149,5 +160,8 @@ export declare class HubConnection {
     /** records a failure, logs the first one of an outage then every LOG_INTERVAL */
     private noteFailure;
     private setState;
+    /**
+     * A POST of commands, or the long poll of a session (method get, the session in place of a body)
+     */
     private request;
 }

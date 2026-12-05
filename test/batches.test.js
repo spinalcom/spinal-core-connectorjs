@@ -184,11 +184,14 @@ describe('batches of changes', { skip, timeout: 180000 }, () => {
     hub = spawn(
       hubBinary,
       ['-b', 'html', '-p', String(port), '-q', String(await freePort()), '-t', '2', '-x', PASSWORD,
+        // hubs from 4.3.0 refuse a new database with a default password
+        '-w', `${PASSWORD}-root`, '-r', `${PASSWORD}-user`,
         '-d', '0 0 0 1 1 *', '-g', '0 0 0 1 1 *'],
       { cwd: dir, stdio: ['ignore', log, log] }
     );
     fs.closeSync(log);
     while (!(await new Promise((resolve) => {
+      if (hub.exitCode !== null) throw new Error(`the hub exited at start (${hub.exitCode}), see ${dir}/hub.log`);
       const s = net.connect(port, '127.0.0.1');
       s.once('connect', () => { s.destroy(); resolve(true); });
       s.once('error', () => resolve(false));

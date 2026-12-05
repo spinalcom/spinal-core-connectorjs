@@ -40,6 +40,7 @@ import type { Path } from './Models/Path';
 import type { RightsItem } from './Models/RightsItem';
 import { HubConnection } from './HubConnection';
 import { ModelTable } from './ModelTable';
+import { uploadPath } from './PathTransfer';
 
 import axios, { AxiosInstance } from 'axios';
 import { SpinalEventEmitter } from '../Utils/SpinalEventEmitter';
@@ -138,6 +139,33 @@ export class FileSystem {
    * @memberof FileSystem
    */
   public static send_timeout: number = 600000;
+  /**
+   * failed attempts in a row before the upload or the download of the file of a Path gives up (an attempt that
+   * moved data starts a new count for a download)
+   * @static
+   * @type {number}
+   * @default 8
+   * @memberof FileSystem
+   */
+  public static transfer_retries: number = 8;
+  /**
+   * ms an upload or a download of a file may go without moving a byte before it is stopped and tried again, 0 to
+   * wait forever
+   * @static
+   * @type {number}
+   * @default 60000
+   * @memberof FileSystem
+   */
+  public static transfer_stall_timeout: number = 60000;
+  /**
+   * while the file of a Path is sent, path.remaining is updated at most every upload_progress_interval ms (each
+   * update is a change sent to the hub), 0 to set it only once the upload is done
+   * @static
+   * @type {number}
+   * @default 1000
+   * @memberof FileSystem
+   */
+  public static upload_progress_interval: number = 1000;
   /**
    * longest wait, in ms, between two attempts to reach the hub
    * @static
@@ -310,6 +338,8 @@ export class FileSystem {
   // share_model of models without an id yet : written with the batch that creates them (_write_waiting_shares)
   private _waiting_shares: { model: Model; share_type: number; targetName: string; file_name: string }[] = [];
   public _session_num: number = -2;
+  /** the version of the hub [major, minor, patch], from the PowerBy header of its answers, null until known */
+  public _hub_version: number[] | null = null;
   public _num_inst: number;
   static _in_mk_chan_eval = false;
   _axiosInst: AxiosInstance;
@@ -376,6 +406,46 @@ export class FileSystem {
    * @return {*}  {boolean}
    * @memberof FileSystem
    */
+  /**
+   * the hub knows the X-Spinal-Session header (4.3.0 and later) : the session stays out of the URLs, and out of the
+   * logs of the proxies
+   * @return {*}  {boolean}
+   * @memberof FileSystem
+   */
+  _hub_reads_session_header(): boolean {
+    const v = this._hub_version;
+    return v !== null && (v[0] > 4 || (v[0] === 4 && v[1] >= 3));
+  }
+
+  /**
+   * How a request of /sceen/_ gives its session : the X-Spinal-Session header, and the s= parameter for the hubs
+   * before 4.3.0 (or a hub whose version is not known yet). A page on another origin than the hub gives it in the URL
+   * only : a header would need a CORS preflight, which the hubs before 4.2.14 refuse.
+   *
+   * The file of a Path (kind 'file', GET ?u=) never gets s= from a hub before 4.3.0 : they take any GET with s= for a
+   * long poll, which answered the channel instead of the file and took the pushes of the session. They check no
+   * session on files anyway.
+   * @param {(number | string)} session
+   * @param {string} [params] the other parameters of the URL (u=12, p=12)
+   * @param {('poll' | 'put' | 'file')} [kind]
+   * @return {*}  {{ query: string; headers: { [name: string]: string } }}
+   * @memberof FileSystem
+   */
+  _session_transport(
+    session: number | string,
+    params: string = '',
+    kind: 'poll' | 'put' | 'file' = 'poll'
+  ): { query: string; headers: { [name: string]: string } } {
+    const inUrl = FileSystem._connector_in_url();
+    const readsHeader = this._hub_reads_session_header();
+    const headers: { [name: string]: string } = inUrl ? {} : { 'X-Spinal-Session': String(session) };
+    const sInUrl = kind === 'file' ? inUrl && readsHeader : inUrl || !readsHeader;
+    const parts: string[] = [];
+    if (params) parts.push(params);
+    if (sInUrl) parts.push(`s=${encodeURIComponent(String(session))}`);
+    return { query: parts.length ? `?${parts.join('&')}` : '', headers };
+  }
+
   static _connector_in_url(): boolean {
     return FileSystem.CONNECTOR_TYPE === 'Browser' && (FileSystem.is_cordova || !/^\/(?!\/)/.test(FileSystem.url_com));
   }
@@ -864,7 +934,9 @@ export class FileSystem {
       return FileSystem.onConnectionError(4);
     }
     FileSystem._sending_data = false;
-    if (FileSystem._objects_to_send.size !== 0 && !FileSystem._hubs_deferring()) {
+    // a closed connection takes nothing anymore : without the check, a change left at close() was tried again every
+    // few ms for ever (and kept a Node process alive)
+    if (FileSystem._objects_to_send.size !== 0 && !FileSystem._hubs_deferring() && FileSystem._hubs_open()) {
       this._send_chan();
     } else {
       SpinalEventEmitter.getInstance().emit(EventConnectorJS.SEND_RESPONSE_END);
@@ -1247,28 +1319,8 @@ export class FileSystem {
     if (FileSystem._files_to_upload[tmp_id] != null && tmp.file != null) {
       const p = FileSystem._files_to_upload[tmp_id];
       delete FileSystem._files_to_upload[tmp_id];
-      // send the file
-      const fs = FileSystem.get_inst();
-      let path = getUrlPath(
-        fs._protocol,
-        fs._url,
-        fs._port,
-        `?s=${fs._session_num}&p=${p._server_id}`
-      );
-      try {
-        const contentType = p.mimeType
-          ? p.mimeType
-          : 'application/octet-stream';
-        await fs._axiosInst.put(path, tmp.file, {
-          headers: {
-            'X-Content-Type': contentType,
-          },
-        });
-        delete tmp.file;
-        tmp.remaining.set(0);
-      } catch (error) {
-        console.error('Error sending file', error.response);
-      }
+      // sent through interruptions ; a failure is logged and kept in p.upload_error
+      uploadPath(p, FileSystem.get_inst()).catch((): void => undefined);
     }
   }
 
@@ -1327,6 +1379,21 @@ export class FileSystem {
    */
   static _send_chan(): void {
     FileSystem._send_data_to_hub_debounced();
+  }
+
+  /**
+   * true while the connection of an instance is not closed
+   * @private
+   * @static
+   * @return {*}  {boolean}
+   * @memberof FileSystem
+   */
+  private static _hubs_open(): boolean {
+    for (const k in FileSystem._insts) {
+      const hub = FileSystem._insts[k]._hub;
+      if (hub && !hub.isClosed()) return true;
+    }
+    return false;
   }
 
   /**

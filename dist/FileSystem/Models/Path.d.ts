@@ -2,6 +2,7 @@
 import type { IFsData } from '../../interfaces/IFsData';
 import { Model } from '../../Models/Model';
 import type { Val } from '../../Models/Val';
+import type { PathDownloadOptions, PathSaveOptions } from '../PathTransfer';
 /**
  * representation of a file to upload
  * @export
@@ -41,6 +42,44 @@ export declare class Path extends Model {
      * @memberof Path
      */
     constructor(file?: File | Buffer, mimeType?: string);
+    /**
+     * why the upload of the file gave up (see FileSystem.transfer_retries), undefined while it goes or once done ;
+     * upload() tries again
+     * @type {string}
+     * @memberof Path
+     */
+    upload_error?: string;
+    /**
+     * Sends the file again after a failed upload (upload_error) : done by itself once the hub gave the Path its id
+     * @return {*}  {Promise<void>}
+     * @memberof Path
+     */
+    upload(): Promise<void>;
+    /**
+     * The file, from the hub : a Buffer in Node, a Uint8Array in a browser. Resumes an interrupted download, opens a
+     * new session if the hub lost it ; rejects with a PathTransferError when the hub has no file (upload not finished)
+     * or after FileSystem.transfer_retries failures in a row.
+     * @param {PathDownloadOptions} [options] onProgress(loaded, total), signal, retries
+     * @return {*}  {Promise<Uint8Array>}
+     * @memberof Path
+     */
+    download(options?: PathDownloadOptions): Promise<Uint8Array>;
+    /**
+     * The file, from the hub, as a Blob typed as the hub serves it (browser)
+     * @param {PathDownloadOptions} [options]
+     * @return {*}  {Promise<Blob>}
+     * @memberof Path
+     */
+    downloadBlob(options?: PathDownloadOptions): Promise<Blob>;
+    /**
+     * Saves the file in the downloads of the browser. With options.direct the browser downloads it itself, without
+     * holding it in memory (the session then goes in the URL of the link)
+     * @param {string} [filename] the name of the File model holding the Path, typically
+     * @param {PathSaveOptions} [options]
+     * @return {*}  {Promise<void>}
+     * @memberof Path
+     */
+    saveAs(filename?: string, options?: PathSaveOptions): Promise<void>;
     /**
      * @param {{ remaining: Val; to_upload: Val }} info
      * @memberof Path

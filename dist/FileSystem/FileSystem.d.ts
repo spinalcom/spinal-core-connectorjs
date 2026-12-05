@@ -95,6 +95,33 @@ export declare class FileSystem {
      */
     static send_timeout: number;
     /**
+     * failed attempts in a row before the upload or the download of the file of a Path gives up (an attempt that
+     * moved data starts a new count for a download)
+     * @static
+     * @type {number}
+     * @default 8
+     * @memberof FileSystem
+     */
+    static transfer_retries: number;
+    /**
+     * ms an upload or a download of a file may go without moving a byte before it is stopped and tried again, 0 to
+     * wait forever
+     * @static
+     * @type {number}
+     * @default 60000
+     * @memberof FileSystem
+     */
+    static transfer_stall_timeout: number;
+    /**
+     * while the file of a Path is sent, path.remaining is updated at most every upload_progress_interval ms (each
+     * update is a change sent to the hub), 0 to set it only once the upload is done
+     * @static
+     * @type {number}
+     * @default 1000
+     * @memberof FileSystem
+     */
+    static upload_progress_interval: number;
+    /**
      * longest wait, in ms, between two attempts to reach the hub
      * @static
      * @type {number}
@@ -261,6 +288,8 @@ export declare class FileSystem {
     _data_to_send: string;
     private _waiting_shares;
     _session_num: number;
+    /** the version of the hub [major, minor, patch], from the PowerBy header of its answers, null until known */
+    _hub_version: number[] | null;
     _num_inst: number;
     static _in_mk_chan_eval: boolean;
     _axiosInst: AxiosInstance;
@@ -317,6 +346,33 @@ export declare class FileSystem {
      * @return {*}  {boolean}
      * @memberof FileSystem
      */
+    /**
+     * the hub knows the X-Spinal-Session header (4.3.0 and later) : the session stays out of the URLs, and out of the
+     * logs of the proxies
+     * @return {*}  {boolean}
+     * @memberof FileSystem
+     */
+    _hub_reads_session_header(): boolean;
+    /**
+     * How a request of /sceen/_ gives its session : the X-Spinal-Session header, and the s= parameter for the hubs
+     * before 4.3.0 (or a hub whose version is not known yet). A page on another origin than the hub gives it in the URL
+     * only : a header would need a CORS preflight, which the hubs before 4.2.14 refuse.
+     *
+     * The file of a Path (kind 'file', GET ?u=) never gets s= from a hub before 4.3.0 : they take any GET with s= for a
+     * long poll, which answered the channel instead of the file and took the pushes of the session. They check no
+     * session on files anyway.
+     * @param {(number | string)} session
+     * @param {string} [params] the other parameters of the URL (u=12, p=12)
+     * @param {('poll' | 'put' | 'file')} [kind]
+     * @return {*}  {{ query: string; headers: { [name: string]: string } }}
+     * @memberof FileSystem
+     */
+    _session_transport(session: number | string, params?: string, kind?: 'poll' | 'put' | 'file'): {
+        query: string;
+        headers: {
+            [name: string]: string;
+        };
+    };
     static _connector_in_url(): boolean;
     /**
      * max time (ms) send_data_eval waits for a referenced server_id to
@@ -619,6 +675,14 @@ export declare class FileSystem {
      * @memberof FileSystem
      */
     static _send_chan(): void;
+    /**
+     * true while the connection of an instance is not closed
+     * @private
+     * @static
+     * @return {*}  {boolean}
+     * @memberof FileSystem
+     */
+    private static _hubs_open;
     /**
      * true when the connection of every instance waits for the hub
      * @private

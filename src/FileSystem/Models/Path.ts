@@ -26,6 +26,14 @@ import type { IFsData } from '../../interfaces/IFsData';
 import { Model } from '../../Models/Model';
 import type { Val } from '../../Models/Val';
 import { FileSystem } from '../FileSystem';
+import {
+  downloadPath,
+  downloadPathBlob,
+  savePathAs,
+  uploadPath,
+  _fileSize,
+} from '../PathTransfer';
+import type { PathDownloadOptions, PathSaveOptions } from '../PathTransfer';
 
 /**
  * representation of a file to upload
@@ -73,17 +81,63 @@ export class Path extends Model {
     super();
     this.file = file;
     this.mimeType = mimeType;
-    // @ts-ignore
-    let size = file?.fileSize;
-    if (file && typeof Buffer !== 'undefined' && file instanceof Buffer) {
-      size = file.length;
-    }
-    size = size || 0;
-
+    // File / Blob (size), Buffer (length) : the browsers have no fileSize, their files were announced empty
+    const size = _fileSize(file);
     this.add_attr({
       remaining: size,
       to_upload: size,
     });
+  }
+
+  /**
+   * why the upload of the file gave up (see FileSystem.transfer_retries), undefined while it goes or once done ;
+   * upload() tries again
+   * @type {string}
+   * @memberof Path
+   */
+  public upload_error?: string;
+
+  /**
+   * Sends the file again after a failed upload (upload_error) : done by itself once the hub gave the Path its id
+   * @return {*}  {Promise<void>}
+   * @memberof Path
+   */
+  public upload(): Promise<void> {
+    return uploadPath(this);
+  }
+
+  /**
+   * The file, from the hub : a Buffer in Node, a Uint8Array in a browser. Resumes an interrupted download, opens a
+   * new session if the hub lost it ; rejects with a PathTransferError when the hub has no file (upload not finished)
+   * or after FileSystem.transfer_retries failures in a row.
+   * @param {PathDownloadOptions} [options] onProgress(loaded, total), signal, retries
+   * @return {*}  {Promise<Uint8Array>}
+   * @memberof Path
+   */
+  public download(options?: PathDownloadOptions): Promise<Uint8Array> {
+    return downloadPath(this, options);
+  }
+
+  /**
+   * The file, from the hub, as a Blob typed as the hub serves it (browser)
+   * @param {PathDownloadOptions} [options]
+   * @return {*}  {Promise<Blob>}
+   * @memberof Path
+   */
+  public downloadBlob(options?: PathDownloadOptions): Promise<Blob> {
+    return downloadPathBlob(this, options);
+  }
+
+  /**
+   * Saves the file in the downloads of the browser. With options.direct the browser downloads it itself, without
+   * holding it in memory (the session then goes in the URL of the link)
+   * @param {string} [filename] the name of the File model holding the Path, typically
+   * @param {PathSaveOptions} [options]
+   * @return {*}  {Promise<void>}
+   * @memberof Path
+   */
+  public saveAs(filename?: string, options?: PathSaveOptions): Promise<void> {
+    return savePathAs(this, filename, options);
   }
 
   /**

@@ -101,10 +101,10 @@ exports.FileSystem = void 0;
 var ModelProcessManager_1 = require("../ModelProcessManager");
 var ModelArrays_1 = require("../Models/ModelArrays");
 var NewAlertMsg_1 = require("../Utils/DomHelper/NewAlertMsg");
-var getUrlPath_1 = require("../Utils/getUrlPath");
 var Directory_1 = require("./Models/Directory");
 var HubConnection_1 = require("./HubConnection");
 var ModelTable_1 = require("./ModelTable");
+var PathTransfer_1 = require("./PathTransfer");
 var axios_1 = require("axios");
 var SpinalEventEmitter_1 = require("../Utils/SpinalEventEmitter");
 var debounce = require("lodash.debounce");
@@ -144,6 +144,8 @@ var FileSystem = /** @class */ (function () {
         // share_model of models without an id yet : written with the batch that creates them (_write_waiting_shares)
         this._waiting_shares = [];
         this._session_num = -2;
+        /** the version of the hub [major, minor, patch], from the PowerBy header of its answers, null until known */
+        this._hub_version = null;
         this._protocol = protocol ? protocol : 'http:';
         this._url = url;
         this._port = port;
@@ -181,6 +183,44 @@ var FileSystem = /** @class */ (function () {
      * @return {*}  {boolean}
      * @memberof FileSystem
      */
+    /**
+     * the hub knows the X-Spinal-Session header (4.3.0 and later) : the session stays out of the URLs, and out of the
+     * logs of the proxies
+     * @return {*}  {boolean}
+     * @memberof FileSystem
+     */
+    FileSystem.prototype._hub_reads_session_header = function () {
+        var v = this._hub_version;
+        return v !== null && (v[0] > 4 || (v[0] === 4 && v[1] >= 3));
+    };
+    /**
+     * How a request of /sceen/_ gives its session : the X-Spinal-Session header, and the s= parameter for the hubs
+     * before 4.3.0 (or a hub whose version is not known yet). A page on another origin than the hub gives it in the URL
+     * only : a header would need a CORS preflight, which the hubs before 4.2.14 refuse.
+     *
+     * The file of a Path (kind 'file', GET ?u=) never gets s= from a hub before 4.3.0 : they take any GET with s= for a
+     * long poll, which answered the channel instead of the file and took the pushes of the session. They check no
+     * session on files anyway.
+     * @param {(number | string)} session
+     * @param {string} [params] the other parameters of the URL (u=12, p=12)
+     * @param {('poll' | 'put' | 'file')} [kind]
+     * @return {*}  {{ query: string; headers: { [name: string]: string } }}
+     * @memberof FileSystem
+     */
+    FileSystem.prototype._session_transport = function (session, params, kind) {
+        if (params === void 0) { params = ''; }
+        if (kind === void 0) { kind = 'poll'; }
+        var inUrl = FileSystem._connector_in_url();
+        var readsHeader = this._hub_reads_session_header();
+        var headers = inUrl ? {} : { 'X-Spinal-Session': String(session) };
+        var sInUrl = kind === 'file' ? inUrl && readsHeader : inUrl || !readsHeader;
+        var parts = [];
+        if (params)
+            parts.push(params);
+        if (sInUrl)
+            parts.push("s=".concat(encodeURIComponent(String(session))));
+        return { query: parts.length ? "?".concat(parts.join('&')) : '', headers: headers };
+    };
     FileSystem._connector_in_url = function () {
         return FileSystem.CONNECTOR_TYPE === 'Browser' && (FileSystem.is_cordova || !/^\/(?!\/)/.test(FileSystem.url_com));
     };
@@ -524,7 +564,9 @@ var FileSystem = /** @class */ (function () {
                         return [2 /*return*/, FileSystem.onConnectionError(4)];
                     case 4:
                         FileSystem._sending_data = false;
-                        if (FileSystem._objects_to_send.size !== 0 && !FileSystem._hubs_deferring()) {
+                        // a closed connection takes nothing anymore : without the check, a change left at close() was tried again every
+                        // few ms for ever (and kept a Node process alive)
+                        if (FileSystem._objects_to_send.size !== 0 && !FileSystem._hubs_deferring() && FileSystem._hubs_open()) {
                             this._send_chan();
                         }
                         else {
@@ -938,47 +980,25 @@ var FileSystem = /** @class */ (function () {
      */
     FileSystem._tmp_id_to_real = function (tmp_id, res) {
         return __awaiter(this, void 0, void 0, function () {
-            var tmp, ptr, p, fs, path, contentType, error_4;
+            var tmp, ptr, p;
             return __generator(this, function (_a) {
-                switch (_a.label) {
-                    case 0:
-                        tmp = FileSystem._tmp_objects[tmp_id];
-                        FileSystem._models.set(res, tmp);
-                        tmp._server_id = res;
-                        delete FileSystem._tmp_objects[tmp_id];
-                        ptr = FileSystem._ptr_to_update[tmp_id];
-                        if (ptr != null) {
-                            delete FileSystem._ptr_to_update[tmp_id];
-                            ptr.data.value = res;
-                        }
-                        FileSystem.signal_change(tmp);
-                        if (!(FileSystem._files_to_upload[tmp_id] != null && tmp.file != null)) return [3 /*break*/, 4];
-                        p = FileSystem._files_to_upload[tmp_id];
-                        delete FileSystem._files_to_upload[tmp_id];
-                        fs = FileSystem.get_inst();
-                        path = (0, getUrlPath_1.getUrlPath)(fs._protocol, fs._url, fs._port, "?s=".concat(fs._session_num, "&p=").concat(p._server_id));
-                        _a.label = 1;
-                    case 1:
-                        _a.trys.push([1, 3, , 4]);
-                        contentType = p.mimeType
-                            ? p.mimeType
-                            : 'application/octet-stream';
-                        return [4 /*yield*/, fs._axiosInst.put(path, tmp.file, {
-                                headers: {
-                                    'X-Content-Type': contentType
-                                }
-                            })];
-                    case 2:
-                        _a.sent();
-                        delete tmp.file;
-                        tmp.remaining.set(0);
-                        return [3 /*break*/, 4];
-                    case 3:
-                        error_4 = _a.sent();
-                        console.error('Error sending file', error_4.response);
-                        return [3 /*break*/, 4];
-                    case 4: return [2 /*return*/];
+                tmp = FileSystem._tmp_objects[tmp_id];
+                FileSystem._models.set(res, tmp);
+                tmp._server_id = res;
+                delete FileSystem._tmp_objects[tmp_id];
+                ptr = FileSystem._ptr_to_update[tmp_id];
+                if (ptr != null) {
+                    delete FileSystem._ptr_to_update[tmp_id];
+                    ptr.data.value = res;
                 }
+                FileSystem.signal_change(tmp);
+                if (FileSystem._files_to_upload[tmp_id] != null && tmp.file != null) {
+                    p = FileSystem._files_to_upload[tmp_id];
+                    delete FileSystem._files_to_upload[tmp_id];
+                    // sent through interruptions ; a failure is logged and kept in p.upload_error
+                    (0, PathTransfer_1.uploadPath)(p, FileSystem.get_inst())["catch"](function () { return undefined; });
+                }
+                return [2 /*return*/];
             });
         });
     };
@@ -1032,6 +1052,21 @@ var FileSystem = /** @class */ (function () {
      */
     FileSystem._send_chan = function () {
         FileSystem._send_data_to_hub_debounced();
+    };
+    /**
+     * true while the connection of an instance is not closed
+     * @private
+     * @static
+     * @return {*}  {boolean}
+     * @memberof FileSystem
+     */
+    FileSystem._hubs_open = function () {
+        for (var k in FileSystem._insts) {
+            var hub = FileSystem._insts[k]._hub;
+            if (hub && !hub.isClosed())
+                return true;
+        }
+        return false;
     };
     /**
      * true when the connection of every instance waits for the hub
@@ -1216,6 +1251,33 @@ var FileSystem = /** @class */ (function () {
      * @memberof FileSystem
      */
     FileSystem.send_timeout = 600000;
+    /**
+     * failed attempts in a row before the upload or the download of the file of a Path gives up (an attempt that
+     * moved data starts a new count for a download)
+     * @static
+     * @type {number}
+     * @default 8
+     * @memberof FileSystem
+     */
+    FileSystem.transfer_retries = 8;
+    /**
+     * ms an upload or a download of a file may go without moving a byte before it is stopped and tried again, 0 to
+     * wait forever
+     * @static
+     * @type {number}
+     * @default 60000
+     * @memberof FileSystem
+     */
+    FileSystem.transfer_stall_timeout = 60000;
+    /**
+     * while the file of a Path is sent, path.remaining is updated at most every upload_progress_interval ms (each
+     * update is a change sent to the hub), 0 to set it only once the upload is done
+     * @static
+     * @type {number}
+     * @default 1000
+     * @memberof FileSystem
+     */
+    FileSystem.upload_progress_interval = 1000;
     /**
      * longest wait, in ms, between two attempts to reach the hub
      * @static

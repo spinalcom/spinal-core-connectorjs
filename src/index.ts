@@ -26,6 +26,7 @@ import { spinalCore } from './Spinalcore';
 
 export * from './FileSystem/FileSystem';
 export * from './FileSystem/ModelTable';
+export * from './FileSystem/PathTransfer';
 export * from './FileSystem/Models/Directory';
 export * from './FileSystem/Models/File';
 export * from './FileSystem/Models/Path';

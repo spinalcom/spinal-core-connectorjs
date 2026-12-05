@@ -76,6 +76,49 @@ FileSystem.replay_window = 10000;       // ms of local changes sent again after 
 FileSystem.max_batch_size = 1000000;    // characters a request sending data aims at, the changes left wait for the next one
 ```
 
+## Files (Path models)
+
+A `Path` holds a file stored next to the database of the hub. It is sent once
+the hub gave the Path its id, and read back with `download()` :
+
+```ts
+const path = new Path(file);            // a File / Blob in a browser, a Buffer in Node
+spinalCore.store(conn, new File('report.pdf', path), '/__users__/admin/report.pdf');
+path.remaining.get();                   // bytes not sent yet : counts down while the file goes, 0 once the hub has it
+
+const data = await path.download();     // Buffer in Node, Uint8Array in a browser
+const blob = await path.downloadBlob(); // a Blob, typed as the hub serves it (browser)
+await path.saveAs('report.pdf');        // into the downloads of the browser
+await path.saveAs('big.iso', { direct: true }); // the browser downloads it itself, without holding it in memory
+await path.download({ onProgress: (loaded, total) => console.log(loaded, total), signal: controller.signal });
+```
+
+`downloadPath(path | serverId, options)`, `downloadPathBlob` and
+`savePathAs` do the same from a server id.
+
+Through network interruptions :
+
+- an upload cut or stalled is sent again from the start (the hub keeps the file
+  it had until an upload is complete, from 4.3.0) ; given up after
+  `transfer_retries` failures in a row, or at once when the hub refuses it :
+  `path.upload_error` says why and `path.upload()` tries again.
+- an interrupted download resumes where it stopped when the hub can send the
+  rest of the same file (4.3.0 and later), else starts again ; it rejects with a
+  `PathTransferError` when the hub has no file for the Path (its upload is not
+  finished : status 404) or after `transfer_retries` failures in a row.
+- a session the hub lost (restart) is opened again, as for the long poll.
+
+The session goes in the `X-Spinal-Session` header (hubs from 4.3.0 : the
+session stays out of the URLs), and in the URL for the older hubs, except for
+the files : they took a GET with `s=` for a long poll. A page on another origin
+than the hub gives it in the URL, to avoid a CORS preflight.
+
+```ts
+FileSystem.transfer_retries = 8;            // failed attempts in a row before an upload or a download gives up
+FileSystem.transfer_stall_timeout = 60000;  // ms without a byte moving before an upload or a download is tried again, 0 waits forever
+FileSystem.upload_progress_interval = 1000; // ms between two updates of path.remaining while the file goes, 0 : only once done
+```
+
 ## Sending the changes
 
 The changed models are written into a request when it leaves, once the hub

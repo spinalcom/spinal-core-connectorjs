@@ -223,6 +223,29 @@ var HubConnection = /** @class */ (function () {
     HubConnection.prototype.defer = function (data) {
         this.deferred += data;
     };
+    /** close() was called */
+    HubConnection.prototype.isClosed = function () {
+        return this.closed;
+    };
+    /** resolves once a session is open (never for a closed connection) : the uploads and downloads of files wait for it */
+    HubConnection.prototype.whenSessionOpen = function () {
+        return this.sessionOpen();
+    };
+    /**
+     * the hub refused a request of another kind (a file sent or read) with this session : it lost it, typically after a
+     * restart. A new session is opened, as for the long poll.
+     */
+    HubConnection.prototype.rejectedByHub = function (session, error) {
+        this.onSessionRejected(session, error);
+    };
+    /** the version of the hub, from the PowerBy header of an answer ("SpinalHub v4.3.0") */
+    HubConnection.prototype.noteHubVersion = function (powerBy) {
+        if (typeof powerBy !== 'string')
+            return;
+        var match = /(\d+)\.(\d+)\.(\d+)/.exec(powerBy);
+        if (match)
+            this.fs._hub_version = [Number(match[1]), Number(match[2]), Number(match[3])];
+    };
     /** no request leaves anymore and the long poll never resolves */
     HubConnection.prototype.close = function () {
         if (this.closed)
@@ -343,7 +366,7 @@ var HubConnection = /** @class */ (function () {
                         _a.label = 3;
                     case 3:
                         _a.trys.push([3, 5, , 7]);
-                        return [4 /*yield*/, this.request('get', "?s=".concat(session), undefined, FileSystem_1.FileSystem.poll_timeout)];
+                        return [4 /*yield*/, this.request('get', session, undefined, FileSystem_1.FileSystem.poll_timeout)];
                     case 4:
                         data = _a.sent();
                         this.onHubAnswered();
@@ -891,19 +914,25 @@ var HubConnection = /** @class */ (function () {
         var status = this.getStatus();
         safely(function () { return FileSystem_1.FileSystem.onConnectionStateChange(status, _this.fs); }, 'FileSystem.onConnectionStateChange');
     };
-    HubConnection.prototype.request = function (method, query, body, timeout) {
+    /**
+     * A POST of commands, or the long poll of a session (method get, the session in place of a body)
+     */
+    HubConnection.prototype.request = function (method, sessionOrQuery, body, timeout) {
+        var _a;
         return __awaiter(this, void 0, void 0, function () {
-            var fs, controller, inUrl, url, config, response, _a;
-            return __generator(this, function (_b) {
-                switch (_b.label) {
+            var fs, controller, poll, query, inUrl, url, config, response, _b;
+            return __generator(this, function (_c) {
+                switch (_c.label) {
                     case 0:
                         fs = this.fs;
                         controller = typeof AbortController !== 'undefined' ? new AbortController() : undefined;
                         if (controller)
                             this.inFlight.add(controller);
-                        _b.label = 1;
+                        _c.label = 1;
                     case 1:
-                        _b.trys.push([1, , 6, 7]);
+                        _c.trys.push([1, , 6, 7]);
+                        poll = method === 'get' ? fs._session_transport(sessionOrQuery) : undefined;
+                        query = poll ? poll.query : String(sessionOrQuery);
                         inUrl = method === 'post' && FileSystem_1.FileSystem._connector_in_url();
                         url = (0, getUrlPath_1.getUrlPath)(fs._protocol, fs._url, fs._port, inUrl ? "".concat(query).concat(query ? '&' : '?', "connector=").concat(encodeURIComponent(FileSystem_1.FileSystem.CONNECTOR)) : query);
                         config = {
@@ -915,14 +944,15 @@ var HubConnection = /** @class */ (function () {
                         if (!(method === 'post')) return [3 /*break*/, 3];
                         return [4 /*yield*/, fs._axiosInst.post(url, body, __assign(__assign({}, config), { headers: __assign({ 'Content-Type': 'text/plain', authorization: fs._accessToken }, (inUrl ? {} : { 'X-Spinal-Connector': FileSystem_1.FileSystem.CONNECTOR })) }))];
                     case 2:
-                        _a = _b.sent();
+                        _b = _c.sent();
                         return [3 /*break*/, 5];
-                    case 3: return [4 /*yield*/, fs._axiosInst.get(url, config)];
+                    case 3: return [4 /*yield*/, fs._axiosInst.get(url, __assign(__assign({}, config), { headers: poll.headers }))];
                     case 4:
-                        _a = _b.sent();
-                        _b.label = 5;
+                        _b = _c.sent();
+                        _c.label = 5;
                     case 5:
-                        response = _a;
+                        response = _b;
+                        this.noteHubVersion((_a = response.headers) === null || _a === void 0 ? void 0 : _a.powerby);
                         return [2 /*return*/, typeof response.data === 'string' ? response.data : ''];
                     case 6:
                         if (controller)
