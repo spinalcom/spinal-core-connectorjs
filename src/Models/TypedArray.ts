@@ -50,16 +50,18 @@ export abstract class TypedArray<
     if (typeof size === 'number') {
       tmpSize = [size];
     }
+    if (Array.isArray(size)) tmpSize = size.slice();
     this._size = tmpSize;
     // data
     if (data == null) {
       const B = this.base_type();
-      if (B) data = B.from(this.nb_items());
+      if (B) data = new B(this.nb_items());
     }
     this._data = data;
   }
 
   /**
+   * the array the values are held in (Int32Array, Float64Array)
    * @abstract
    * @return {*}  {*}
    * @memberof TypedArray
@@ -128,7 +130,7 @@ export abstract class TypedArray<
     for (let i = 0; i < this._data.length; i++) {
       const data = this._data[i];
       res += data;
-      for (let j = l.length - 1; j >= 0; j++) {
+      for (let j = l.length - 1; j >= 0; j--) {
         if (i % l[j] == l[j] - 1) {
           res += [' ', '\n', '\n\n'][j];
           break;
@@ -178,8 +180,8 @@ export abstract class TypedArray<
       total *= new_size[i];
     }
     const BaseType = this.base_type();
-    const instance = BaseType.from(total);
-    instance.set(this._data);
+    const instance = new BaseType(total);
+    instance.set(this._data.length > total ? this._data.subarray(0, total) : this._data);
     this._data = instance;
     this._size = new_size;
     this._signal_change();
@@ -271,8 +273,7 @@ export abstract class TypedArray<
     this._size = size;
     const baseType = this.base_type();
     let nbItems = this.nb_items();
-    // @ts-ignore
-    this._data = baseType.from(nbItems);
+    this._data = new baseType(nbItems);
     for (let i = 0; i < nbItems; i++) {
       this._data[i] = parseFloat(l[s + 1 + i]);
     }

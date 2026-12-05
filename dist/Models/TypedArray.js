@@ -59,12 +59,14 @@ var TypedArray = /** @class */ (function (_super) {
         if (typeof size === 'number') {
             tmpSize = [size];
         }
+        if (Array.isArray(size))
+            tmpSize = size.slice();
         _this._size = tmpSize;
         // data
         if (data == null) {
             var B = _this.base_type();
             if (B)
-                data = B.from(_this.nb_items());
+                data = new B(_this.nb_items());
         }
         _this._data = data;
         return _this;
@@ -127,7 +129,7 @@ var TypedArray = /** @class */ (function (_super) {
         for (var i = 0; i < this._data.length; i++) {
             var data = this._data[i];
             res += data;
-            for (var j = l.length - 1; j >= 0; j++) {
+            for (var j = l.length - 1; j >= 0; j--) {
                 if (i % l[j] == l[j] - 1) {
                     res += [' ', '\n', '\n\n'][j];
                     break;
@@ -176,8 +178,8 @@ var TypedArray = /** @class */ (function (_super) {
             total *= new_size[i];
         }
         var BaseType = this.base_type();
-        var instance = BaseType.from(total);
-        instance.set(this._data);
+        var instance = new BaseType(total);
+        instance.set(this._data.length > total ? this._data.subarray(0, total) : this._data);
         this._data = instance;
         this._size = new_size;
         this._signal_change();
@@ -262,8 +264,7 @@ var TypedArray = /** @class */ (function (_super) {
         this._size = size;
         var baseType = this.base_type();
         var nbItems = this.nb_items();
-        // @ts-ignore
-        this._data = baseType.from(nbItems);
+        this._data = new baseType(nbItems);
         for (var i = 0; i < nbItems; i++) {
             this._data[i] = parseFloat(l[s + 1 + i]);
         }

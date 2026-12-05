@@ -56,7 +56,7 @@ var TypedArray_Int32 = /** @class */ (function (_super) {
      * @memberof TypedArray_Int32
      */
     TypedArray_Int32.prototype.base_type = function () {
-        return TypedArray_Int32;
+        return Int32Array;
     };
     /**
      * @return {*}  {TypedArray_Int32}

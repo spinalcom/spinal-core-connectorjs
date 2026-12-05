@@ -61,7 +61,7 @@ var TypedArray_Float64 = /** @class */ (function (_super) {
      * @memberof TypedArray_Float64
      */
     TypedArray_Float64.prototype.base_type = function () {
-        return TypedArray_Float64;
+        return Float64Array;
     };
     /**
      * @return {*}  {TypedArray_Float64}

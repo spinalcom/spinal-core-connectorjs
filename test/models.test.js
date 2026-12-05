@@ -267,3 +267,22 @@ describe('the arrays the models share', () => {
     assert.deepEqual(new Model({ name: 'n' })._attribute_names, ['name']);
   });
 });
+
+describe('typed arrays', () => {
+  it('are created, set from the state of the hub, resized (they threw: base_type gave the model class)', () => {
+    const { TypedArray_Int32, TypedArray_Float64 } = require('..');
+    const a = new TypedArray_Int32([2, 3]);
+    assert.ok(a.get() instanceof Int32Array);
+    assert.equal(a.get().length, 6);
+    a._set_state('2,2,2,1,2,3,4');
+    assert.deepEqual(Array.from(a.get()), [1, 2, 3, 4]);
+    assert.equal(a._get_state(), '2,2,2,1,2,3,4');
+    a.resize([3]);
+    assert.deepEqual(Array.from(a.get()), [1, 2, 3]);
+    const f = new TypedArray_Float64(2);
+    f.set([0.5, -1e-9, 3]);
+    assert.ok(f.get() instanceof Float64Array);
+    assert.deepEqual(Array.from(f.get()), [0.5, -1e-9, 3]);
+    assert.equal(typeof f.toString(), 'string');
+  });
+});

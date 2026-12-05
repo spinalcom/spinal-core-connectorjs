@@ -46,8 +46,8 @@ export class TypedArray_Float64 extends TypedArray<Float64Array> {
    * @return {*}  {typeof TypedArray_Float64}
    * @memberof TypedArray_Float64
    */
-  public base_type(): typeof TypedArray_Float64 {
-    return TypedArray_Float64;
+  public base_type(): typeof Float64Array {
+    return Float64Array;
   }
 
   /**
