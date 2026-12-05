@@ -1,0 +1,52 @@
+/**
+ * The answers of the hub in the formats of SpinalHub 4.4.0 (docs/feature-answer-protocol.md of SpinalHub): binary by
+ * default, JSON for debugging. They say what the JavaScript of the older hubs says, without eval: the operations are
+ * applied to the models through an AnswerTarget, in the order of the JavaScript.
+ */
+/** what the connector asks the hub to answer with */
+export declare type AnswerFormat = 'binary' | 'json' | 'javascript';
+/** an answer read: the JavaScript of a hub that answers with it, or the operations of 4.4.0 */
+export declare type HubAnswer = string | {
+    format: 'binary';
+    data: Uint8Array;
+} | {
+    format: 'json';
+    data: any;
+} | null;
+/** what the operations of an answer act on (FileSystem) */
+export interface AnswerTarget {
+    /** a model the session gets for the first time: _w(id, "Type") */
+    create(id: number, type: string): void;
+    /** the model of an id, undefined if not in memory: FSo[id] */
+    model(id: number): any;
+    /** a load or creation answered: _c.push([cb, id, error]) */
+    callback(cb: number, id: number, error: boolean): void;
+    /** the real id of a model created with a temporary one */
+    tmpId(tmp: number, id: number): void;
+    /** the session opened for the instance inst */
+    session(inst: number, session: string): void;
+    /** end of a long poll */
+    poll(inst: number): void;
+}
+export declare const BINARY_CONTENT_TYPE = "application/x-spinal-answer";
+export declare const JSON_CONTENT_TYPE = "application/json";
+/** a malformed answer: the operations before the fault are applied */
+export declare class AnswerError extends Error {
+    constructor(message: string);
+}
+/**
+ * The body of an answer, from its Content-Type: the operations of a 4.4.0 hub, else JavaScript (as text). null when
+ * empty (nothing to apply).
+ */
+export declare function readAnswer(contentType: unknown, body: ArrayBuffer | Uint8Array | string | null | undefined): HubAnswer;
+/**
+ * Applies a binary answer (version 1). The integers are read exactly and rounded once, as the numbers of the
+ * JavaScript are. Returns the number of operations on a model not in memory (skipped; the JavaScript stopped there).
+ * Throws AnswerError on a malformed answer, after applying the operations before it.
+ */
+export declare function applyBinary(data: Uint8Array, target: AnswerTarget): number;
+/**
+ * Applies a JSON answer (version 1): the session, the temporary ids, every creation, every value, the callbacks, the
+ * poll. Returns the number of values of a model not in memory (skipped). Throws AnswerError on a malformed answer.
+ */
+export declare function applyJson(doc: any, target: AnswerTarget): number;

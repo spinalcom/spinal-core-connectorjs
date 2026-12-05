@@ -41,6 +41,7 @@ import type { RightsItem } from './Models/RightsItem';
 import { HubConnection } from './HubConnection';
 import { ModelTable } from './ModelTable';
 import { uploadPath } from './PathTransfer';
+import { applyBinary, applyJson, type AnswerFormat, type AnswerTarget, type HubAnswer } from './HubAnswer';
 
 import axios, { AxiosInstance } from 'axios';
 import { SpinalEventEmitter } from '../Utils/SpinalEventEmitter';
@@ -131,6 +132,16 @@ export class FileSystem {
    * @memberof FileSystem
    */
   public static poll_timeout: number = 120000;
+  /**
+   * the format the hub answers with (SpinalHub 4.4.0 and later; an older hub answers JavaScript, run as before) :
+   * binary (the default, the smallest and fastest to apply), json (to read the answers while debugging, in the
+   * network tab of a browser), javascript (the answers of the hubs before 4.4.0, run with eval)
+   * @static
+   * @type {AnswerFormat}
+   * @default 'binary'
+   * @memberof FileSystem
+   */
+  public static answer_format: AnswerFormat = 'binary';
   /**
    * ms a request sending data may stay unanswered, 0 to wait forever
    * @static
@@ -961,25 +972,30 @@ export class FileSystem {
    * before the load callbacks run
    * @memberof FileSystem
    */
-  send_data_eval(responseText: string, afterEval?: () => void): void {
-    if (FileSystem._disp) console.log('resp ->', responseText);
+  send_data_eval(responseText: HubAnswer, afterEval?: () => void): void {
+    if (FileSystem._disp) console.log('resp ->', FileSystem._describe_answer(responseText));
     this._eval_hub_answer(responseText, true, afterEval);
   }
 
-  private make_channel_eval(responseText: string): void {
-    if (FileSystem._disp) console.log('chan ->', responseText);
+  private make_channel_eval(responseText: HubAnswer): void {
+    if (FileSystem._disp) console.log('chan ->', FileSystem._describe_answer(responseText));
     this._eval_hub_answer(responseText, false);
   }
 
+  private static _describe_answer(answer: HubAnswer): any {
+    if (answer === null || typeof answer === 'string') return answer;
+    return answer.format === 'json' ? JSON.stringify(answer.data) : `[binary answer, ${answer.data.length} bytes]`;
+  }
+
   /**
-   * evaluate the javascript the hub answers with. A model the hub sends again,
-   * to a new session after it restarted, keeps its instance : the graph, the
-   * caches and the binds of the program reference it.
+   * apply an answer of the hub : its operations (binary or JSON, SpinalHub 4.4.0), or the javascript of the older
+   * hubs, evaluated. A model the hub sends again, to a new session after it restarted, keeps its instance : the
+   * graph, the caches and the binds of the program reference it.
    * @private
    * @memberof FileSystem
    */
   private _eval_hub_answer(
-    responseText: string,
+    responseText: HubAnswer,
     withCallbacks: boolean,
     afterEval?: () => void
   ): void {
@@ -1008,7 +1024,28 @@ export class FileSystem {
     };
     FileSystem._sig_server = false;
     try {
-      eval(responseText);
+      if (typeof responseText === 'string') eval(responseText);
+      else {
+        const target: AnswerTarget = {
+          create: _w,
+          model: (id) => FileSystem._models.get(id),
+          callback: (cb, id, error) => {
+            _c.push([cb, id, error]);
+          },
+          tmpId: (tmp, id) => {
+            void FileSystem._tmp_id_to_real(tmp, id);
+          },
+          session: (inst, session) => {
+            const fs: any = FileSystem._insts[inst];
+            if (fs) fs._session_num = session;
+            (FileSystem as any)._timeout_send_func();
+          },
+          poll: () => undefined,
+        };
+        const missing =
+          responseText.format === 'binary' ? applyBinary(responseText.data, target) : applyJson(responseText.data, target);
+        if (missing > 0) console.warn(`[hub] an answer of the hub changed ${missing} models not in memory (skipped)`);
+      }
     } catch (error) {
       console.error('[hub] error while applying an answer of the hub', error);
     } finally {
@@ -1084,7 +1121,7 @@ export class FileSystem {
     }
   }
 
-  private _send_make_channel(): Promise<string> {
+  private _send_make_channel(): Promise<HubAnswer> {
     return this._hub.pollChannel();
   }
 

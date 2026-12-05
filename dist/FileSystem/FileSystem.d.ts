@@ -8,6 +8,7 @@ import type { Path } from './Models/Path';
 import type { RightsItem } from './Models/RightsItem';
 import { HubConnection } from './HubConnection';
 import { ModelTable } from './ModelTable';
+import { type AnswerFormat, type HubAnswer } from './HubAnswer';
 import { AxiosInstance } from 'axios';
 /**
  * intance of the connection to an server
@@ -86,6 +87,16 @@ export declare class FileSystem {
      * @memberof FileSystem
      */
     static poll_timeout: number;
+    /**
+     * the format the hub answers with (SpinalHub 4.4.0 and later; an older hub answers JavaScript, run as before) :
+     * binary (the default, the smallest and fastest to apply), json (to read the answers while debugging, in the
+     * network tab of a browser), javascript (the answers of the hubs before 4.4.0, run with eval)
+     * @static
+     * @type {AnswerFormat}
+     * @default 'binary'
+     * @memberof FileSystem
+     */
+    static answer_format: AnswerFormat;
     /**
      * ms a request sending data may stay unanswered, 0 to wait forever
      * @static
@@ -543,12 +554,13 @@ export declare class FileSystem {
      * before the load callbacks run
      * @memberof FileSystem
      */
-    send_data_eval(responseText: string, afterEval?: () => void): void;
+    send_data_eval(responseText: HubAnswer, afterEval?: () => void): void;
     private make_channel_eval;
+    private static _describe_answer;
     /**
-     * evaluate the javascript the hub answers with. A model the hub sends again,
-     * to a new session after it restarted, keeps its instance : the graph, the
-     * caches and the binds of the program reference it.
+     * apply an answer of the hub : its operations (binary or JSON, SpinalHub 4.4.0), or the javascript of the older
+     * hubs, evaluated. A model the hub sends again, to a new session after it restarted, keeps its instance : the
+     * graph, the caches and the binds of the program reference it.
      * @private
      * @memberof FileSystem
      */

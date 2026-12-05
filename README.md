@@ -175,6 +175,24 @@ drops some of the models created during its last 5 to 15 seconds, and a crashed
 hub loses everything since its last dump. The program then mirrors what the hub
 kept, and logs the models of its memory the hub no longer has.
 
+## Answers of the hub
+
+Since 2.7.0 the connector asks the hub to answer in binary (`X-Spinal-Answer: binary`, or `answer=binary` in the
+URL from a page on another origin) and applies the answer without `eval`: a page no longer needs `unsafe-eval` in
+its Content-Security-Policy for the hubs that answer so (SpinalHub 4.4.0 and later). An older hub answers
+JavaScript, which is evaluated as before: the connector reads the format of each answer from its `Content-Type`.
+
+```js
+FileSystem.answer_format = 'binary';     // the default
+FileSystem.answer_format = 'json';       // readable answers, in the network tab of a browser, while debugging
+FileSystem.answer_format = 'javascript'; // the answers of the hubs before 4.4.0, from every hub
+```
+
+On a load of 180,000 models (Node 20), the binary answer is 5.4 MB and applied in 360 ms, the JSON one 9.9 MB in
+370 ms, the JavaScript one 18.1 MB in 570 ms. An answer changing a model the program does not have is applied
+without it (logged); the JavaScript stopped at that model. A malformed answer is applied up to the fault and
+logged, like an error of the JavaScript.
+
 ## Models in memory
 
 A program keeps every model it loaded from the hub. Since 2.5.27 it can keep
@@ -204,7 +222,7 @@ bytes per model), under the 4 GB Node gives by default.
   gives an array 17 slots at its first push, and most of these models never
   change. A later change grows them again.
 
-`npm test` runs the models in memory without a hub (`SPINAL_SLOW_TESTS=1` also
+`npm test` runs the models in memory without a hub, the decoders of the answers (`SPINAL_SLOW_TESTS=1` also
 fills the table past 2^23 models), the connection through restarts of a
 throwaway hub, and the batches of changes sent to it through a proxy that
 delays or refuses them. The hub is started on free ports with an empty

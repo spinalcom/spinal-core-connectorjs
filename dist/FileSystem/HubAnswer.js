@@ -1,0 +1,450 @@
+"use strict";
+/*
+ * Copyright 2026 SpinalCom - www.spinalcom.com
+ *
+ * This file is part of SpinalCore.
+ *
+ * Please read all of the following terms and conditions
+ * of the Software license Agreement ("Agreement")
+ * carefully.
+ *
+ * This Agreement is a legally binding contract between
+ * the Licensee (as defined below) and SpinalCom that
+ * sets forth the terms and conditions that govern your
+ * use of the Program. By installing and/or using the
+ * Program, you agree to abide by all the terms and
+ * conditions stated or referenced herein.
+ *
+ * If you do not agree to abide by these terms and
+ * conditions, do not demonstrate your acceptance and do
+ * not install or use the Program.
+ * You should have received a copy of the license along
+ * with this file. If not, see
+ * <http://resources.spinalcom.com/licenses.pdf>.
+ */
+var __extends = (this && this.__extends) || (function () {
+    var extendStatics = function (d, b) {
+        extendStatics = Object.setPrototypeOf ||
+            ({ __proto__: [] } instanceof Array && function (d, b) { d.__proto__ = b; }) ||
+            function (d, b) { for (var p in b) if (Object.prototype.hasOwnProperty.call(b, p)) d[p] = b[p]; };
+        return extendStatics(d, b);
+    };
+    return function (d, b) {
+        if (typeof b !== "function" && b !== null)
+            throw new TypeError("Class extends value " + String(b) + " is not a constructor or null");
+        extendStatics(d, b);
+        function __() { this.constructor = d; }
+        d.prototype = b === null ? Object.create(b) : (__.prototype = b.prototype, new __());
+    };
+})();
+var __values = (this && this.__values) || function(o) {
+    var s = typeof Symbol === "function" && Symbol.iterator, m = s && o[s], i = 0;
+    if (m) return m.call(o);
+    if (o && typeof o.length === "number") return {
+        next: function () {
+            if (o && i >= o.length) o = void 0;
+            return { value: o && o[i++], done: !o };
+        }
+    };
+    throw new TypeError(s ? "Object is not iterable." : "Symbol.iterator is not defined.");
+};
+exports.__esModule = true;
+exports.applyJson = exports.applyBinary = exports.readAnswer = exports.AnswerError = exports.JSON_CONTENT_TYPE = exports.BINARY_CONTENT_TYPE = void 0;
+exports.BINARY_CONTENT_TYPE = 'application/x-spinal-answer';
+exports.JSON_CONTENT_TYPE = 'application/json';
+/** a malformed answer: the operations before the fault are applied */
+var AnswerError = /** @class */ (function (_super) {
+    __extends(AnswerError, _super);
+    function AnswerError(message) {
+        var _this = _super.call(this, message) || this;
+        _this.name = 'AnswerError';
+        // ES3 target: keep instanceof working
+        Object.setPrototypeOf(_this, AnswerError.prototype);
+        return _this;
+    }
+    return AnswerError;
+}(Error));
+exports.AnswerError = AnswerError;
+var textDecoder = null;
+function utf8(bytes) {
+    if (bytes.length === 0)
+        return '';
+    if (textDecoder === null)
+        textDecoder = new TextDecoder('utf-8');
+    return textDecoder.decode(bytes);
+}
+/**
+ * The body of an answer, from its Content-Type: the operations of a 4.4.0 hub, else JavaScript (as text). null when
+ * empty (nothing to apply).
+ */
+function readAnswer(contentType, body) {
+    if (body == null)
+        return null;
+    var bytes = typeof body === 'string' ? null : body instanceof Uint8Array ? body : new Uint8Array(body);
+    if (bytes !== null && bytes.length === 0)
+        return null;
+    if (typeof body === 'string' && body.length === 0)
+        return null;
+    var type = typeof contentType === 'string' ? contentType.toLowerCase() : '';
+    if (type.indexOf(exports.BINARY_CONTENT_TYPE) === 0 && bytes !== null)
+        return { format: 'binary', data: bytes };
+    var text = bytes === null ? body : utf8(bytes);
+    if (type.indexOf(exports.JSON_CONTENT_TYPE) === 0) {
+        // a broken answer fails when applied (reported like an error of the JavaScript), not as a failed request
+        try {
+            return { format: 'json', data: JSON.parse(text) };
+        }
+        catch (error) {
+            return { format: 'json', data: { malformed: String(error) } };
+        }
+    }
+    return text;
+}
+exports.readAnswer = readAnswer;
+var TWO_32 = 4294967296;
+/**
+ * Applies a binary answer (version 1). The integers are read exactly and rounded once, as the numbers of the
+ * JavaScript are. Returns the number of operations on a model not in memory (skipped; the JavaScript stopped there).
+ * Throws AnswerError on a malformed answer, after applying the operations before it.
+ */
+function applyBinary(data, target) {
+    var end = data.length;
+    if (end === 0)
+        return 0;
+    if (data[0] !== 1)
+        throw new AnswerError("unknown version ".concat(data[0], " of a binary answer"));
+    var pos = 1;
+    var lo = 0;
+    var hi = 0;
+    var missing = 0;
+    var names = [];
+    var fail = function (what) {
+        throw new AnswerError("malformed binary answer (".concat(what, ") at byte ").concat(pos));
+    };
+    // an unsigned 64-bit integer in lo / hi
+    var uv64 = function () {
+        lo = 0;
+        hi = 0;
+        for (var shift = 0;; shift += 7) {
+            if (pos >= end)
+                fail('cut');
+            if (shift > 63)
+                fail('integer over 64 bits');
+            var b = data[pos++];
+            var bits = b & 0x7f;
+            if (shift < 28)
+                lo = (lo | (bits << shift)) >>> 0;
+            else if (shift === 28) {
+                lo = (lo | ((bits & 0xf) << 28)) >>> 0;
+                hi = bits >>> 4;
+            }
+            else if (shift < 63)
+                hi = (hi | (bits << (shift - 32))) >>> 0;
+            else {
+                if (bits > 1)
+                    fail('integer over 64 bits');
+                hi = (hi | (bits << 31)) >>> 0;
+            }
+            if (!(b & 0x80))
+                return;
+        }
+    };
+    var uv = function () {
+        uv64();
+        return hi * TWO_32 + lo;
+    };
+    // zigzag
+    var sv = function () {
+        uv64();
+        var negative = lo & 1;
+        var l = ((lo >>> 1) | ((hi & 1) << 31)) >>> 0;
+        var h = hi >>> 1;
+        if (!negative)
+            return h * TWO_32 + l;
+        l = (l + 1) >>> 0;
+        if (l === 0)
+            h = h + 1;
+        return -(h * TWO_32 + l);
+    };
+    var u8 = function () {
+        if (pos >= end)
+            fail('cut');
+        return data[pos++];
+    };
+    var bytes = function () {
+        var n = uv();
+        if (n > end - pos)
+            fail('string past the end');
+        pos += n;
+        return data.subarray(pos - n, pos);
+    };
+    var str = function () { return utf8(bytes()); };
+    var name = function () {
+        var k = uv();
+        if (k === 0)
+            return str();
+        if (k === 1) {
+            var i = uv();
+            var s = str();
+            if (i > names.length)
+                fail('name index');
+            names[i] = s;
+            return s;
+        }
+        if (k - 2 >= names.length)
+            fail('name never given');
+        return names[k - 2];
+    };
+    var model = function (id) {
+        var m = target.model(id);
+        if (m === undefined || m === null)
+            missing++;
+        return m;
+    };
+    while (pos < end) {
+        var op = u8();
+        switch (op) {
+            case 1: {
+                var id = uv();
+                target.create(id, name());
+                break;
+            }
+            case 2: {
+                var id = uv();
+                var man = sv();
+                var exp = sv();
+                var m = model(id);
+                // as the JavaScript computes it: man*(10**exp)
+                if (m)
+                    m.set(exp ? man * Math.pow(10, exp) : man);
+                break;
+            }
+            case 3: {
+                var m = model(uv());
+                if (m)
+                    m.set(NaN);
+                break;
+            }
+            case 4: {
+                var id = uv();
+                var text = str();
+                var m = model(id);
+                if (m)
+                    m.set(text);
+                break;
+            }
+            case 5: {
+                var id = uv();
+                var v = u8() ? 1 : 0;
+                var m = model(id);
+                if (m)
+                    m.set(v);
+                break;
+            }
+            case 6: {
+                var id = uv();
+                var to = uv();
+                var m = model(id);
+                if (m)
+                    m.set(to);
+                break;
+            }
+            case 7:
+            case 8: {
+                var id = uv();
+                var n = uv();
+                var attrs = {};
+                for (var i = 0; i < n; i++) {
+                    var key = str();
+                    attrs[key] = target.model(uv());
+                }
+                var m = model(id);
+                if (m)
+                    m.set_attr(attrs);
+                break;
+            }
+            case 9: {
+                var id = uv();
+                var n = uv();
+                if (n > end - pos)
+                    fail('list past the end');
+                var items = [];
+                for (var i = 0; i < n; i++)
+                    items.push(uv());
+                var m = model(id);
+                if (m) {
+                    for (var i = 0; i < n; i++)
+                        if (items[i])
+                            m.set_or_push(i, target.model(items[i]));
+                    m.trim(n);
+                }
+                break;
+            }
+            case 10: {
+                var id = uv();
+                var text = str();
+                var m = model(id);
+                if (m)
+                    m.set(text);
+                break;
+            }
+            case 11: {
+                var cb = uv();
+                var id = uv();
+                target.callback(cb, id, u8() !== 0);
+                break;
+            }
+            case 12: {
+                var tmp = uv();
+                target.tmpId(tmp, uv());
+                break;
+            }
+            case 13: {
+                var inst = uv();
+                target.session(inst, str());
+                break;
+            }
+            case 14:
+                target.poll(uv());
+                break;
+            default:
+                fail("unknown operation ".concat(op));
+        }
+    }
+    return missing;
+}
+exports.applyBinary = applyBinary;
+var isId = function (x) { return typeof x === 'number' && x >= 0 && x === Math.floor(x); };
+/**
+ * Applies a JSON answer (version 1): the session, the temporary ids, every creation, every value, the callbacks, the
+ * poll. Returns the number of values of a model not in memory (skipped). Throws AnswerError on a malformed answer.
+ */
+function applyJson(doc, target) {
+    var e_1, _a, e_2, _b, e_3, _c, e_4, _d;
+    if (doc === null || typeof doc !== 'object' || doc.v !== 1) {
+        throw new AnswerError(doc && doc.malformed ? "malformed JSON answer: ".concat(doc.malformed) : 'unknown version of a JSON answer');
+    }
+    var missing = 0;
+    if (doc.s !== undefined) {
+        if (!(doc.s instanceof Array) || !isId(doc.s[0]) || typeof doc.s[1] !== 'string')
+            throw new AnswerError('JSON answer: s');
+        target.session(doc.s[0], doc.s[1]);
+    }
+    var list = function (key) {
+        var v = doc[key];
+        if (v === undefined)
+            return [];
+        if (!(v instanceof Array))
+            throw new AnswerError("JSON answer: ".concat(key));
+        return v;
+    };
+    try {
+        for (var _e = __values(list('t')), _f = _e.next(); !_f.done; _f = _e.next()) {
+            var t = _f.value;
+            if (!(t instanceof Array) || !isId(t[0]) || !isId(t[1]))
+                throw new AnswerError('JSON answer: t');
+            target.tmpId(t[0], t[1]);
+        }
+    }
+    catch (e_1_1) { e_1 = { error: e_1_1 }; }
+    finally {
+        try {
+            if (_f && !_f.done && (_a = _e["return"])) _a.call(_e);
+        }
+        finally { if (e_1) throw e_1.error; }
+    }
+    var models = list('m');
+    try {
+        for (var models_1 = __values(models), models_1_1 = models_1.next(); !models_1_1.done; models_1_1 = models_1.next()) {
+            var e = models_1_1.value;
+            if (!(e instanceof Array) || !isId(e[0]) || (e[1] !== null && typeof e[1] !== 'string')) {
+                throw new AnswerError('JSON answer: m');
+            }
+            if (e[1] !== null)
+                target.create(e[0], e[1]);
+        }
+    }
+    catch (e_2_1) { e_2 = { error: e_2_1 }; }
+    finally {
+        try {
+            if (models_1_1 && !models_1_1.done && (_b = models_1["return"])) _b.call(models_1);
+        }
+        finally { if (e_2) throw e_2.error; }
+    }
+    try {
+        for (var models_2 = __values(models), models_2_1 = models_2.next(); !models_2_1.done; models_2_1 = models_2.next()) {
+            var e = models_2_1.value;
+            if (e.length < 3)
+                continue;
+            var m = target.model(e[0]);
+            if (m === undefined || m === null) {
+                missing++;
+                continue;
+            }
+            switch (e[2]) {
+                case 'V':
+                    m.set(e[4] ? e[3] * Math.pow(10, e[4]) : e[3]);
+                    break;
+                case 'N':
+                    m.set(NaN);
+                    break;
+                case 'C':
+                case 'Y':
+                    m.set(String(e[3]));
+                    break;
+                case 'B':
+                    m.set(e[3] ? 1 : 0);
+                    break;
+                case 'P':
+                    m.set(e[3]);
+                    break;
+                case 'A': {
+                    var attrs = {};
+                    var given = e[3] || {};
+                    for (var key in given)
+                        if (Object.prototype.hasOwnProperty.call(given, key))
+                            attrs[key] = target.model(given[key]);
+                    m.set_attr(attrs);
+                    break;
+                }
+                case 'L': {
+                    var items = e[3] || [];
+                    for (var i = 0; i < items.length; i++)
+                        if (items[i])
+                            m.set_or_push(i, target.model(items[i]));
+                    m.trim(items.length);
+                    break;
+                }
+                default:
+                    throw new AnswerError("JSON answer: kind ".concat(e[2]));
+            }
+        }
+    }
+    catch (e_3_1) { e_3 = { error: e_3_1 }; }
+    finally {
+        try {
+            if (models_2_1 && !models_2_1.done && (_c = models_2["return"])) _c.call(models_2);
+        }
+        finally { if (e_3) throw e_3.error; }
+    }
+    try {
+        for (var _g = __values(list('c')), _h = _g.next(); !_h.done; _h = _g.next()) {
+            var c = _h.value;
+            if (!(c instanceof Array) || !isId(c[0]) || !isId(c[1]))
+                throw new AnswerError('JSON answer: c');
+            target.callback(c[0], c[1], !!c[2]);
+        }
+    }
+    catch (e_4_1) { e_4 = { error: e_4_1 }; }
+    finally {
+        try {
+            if (_h && !_h.done && (_d = _g["return"])) _d.call(_g);
+        }
+        finally { if (e_4) throw e_4.error; }
+    }
+    if (doc.p !== undefined)
+        target.poll(doc.p);
+    return missing;
+}
+exports.applyJson = applyJson;
+//# sourceMappingURL=HubAnswer.js.map

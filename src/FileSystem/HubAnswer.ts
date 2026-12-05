@@ -1,0 +1,367 @@
+/*
+ * Copyright 2026 SpinalCom - www.spinalcom.com
+ *
+ * This file is part of SpinalCore.
+ *
+ * Please read all of the following terms and conditions
+ * of the Software license Agreement ("Agreement")
+ * carefully.
+ *
+ * This Agreement is a legally binding contract between
+ * the Licensee (as defined below) and SpinalCom that
+ * sets forth the terms and conditions that govern your
+ * use of the Program. By installing and/or using the
+ * Program, you agree to abide by all the terms and
+ * conditions stated or referenced herein.
+ *
+ * If you do not agree to abide by these terms and
+ * conditions, do not demonstrate your acceptance and do
+ * not install or use the Program.
+ * You should have received a copy of the license along
+ * with this file. If not, see
+ * <http://resources.spinalcom.com/licenses.pdf>.
+ */
+
+/**
+ * The answers of the hub in the formats of SpinalHub 4.4.0 (docs/feature-answer-protocol.md of SpinalHub): binary by
+ * default, JSON for debugging. They say what the JavaScript of the older hubs says, without eval: the operations are
+ * applied to the models through an AnswerTarget, in the order of the JavaScript.
+ */
+
+/** what the connector asks the hub to answer with */
+export type AnswerFormat = 'binary' | 'json' | 'javascript';
+
+/** an answer read: the JavaScript of a hub that answers with it, or the operations of 4.4.0 */
+export type HubAnswer =
+  | string
+  | { format: 'binary'; data: Uint8Array }
+  | { format: 'json'; data: any }
+  | null;
+
+/** what the operations of an answer act on (FileSystem) */
+export interface AnswerTarget {
+  /** a model the session gets for the first time: _w(id, "Type") */
+  create(id: number, type: string): void;
+  /** the model of an id, undefined if not in memory: FSo[id] */
+  model(id: number): any;
+  /** a load or creation answered: _c.push([cb, id, error]) */
+  callback(cb: number, id: number, error: boolean): void;
+  /** the real id of a model created with a temporary one */
+  tmpId(tmp: number, id: number): void;
+  /** the session opened for the instance inst */
+  session(inst: number, session: string): void;
+  /** end of a long poll */
+  poll(inst: number): void;
+}
+
+export const BINARY_CONTENT_TYPE = 'application/x-spinal-answer';
+export const JSON_CONTENT_TYPE = 'application/json';
+
+/** a malformed answer: the operations before the fault are applied */
+export class AnswerError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'AnswerError';
+    // ES3 target: keep instanceof working
+    Object.setPrototypeOf(this, AnswerError.prototype);
+  }
+}
+
+let textDecoder: TextDecoder | null = null;
+function utf8(bytes: Uint8Array): string {
+  if (bytes.length === 0) return '';
+  if (textDecoder === null) textDecoder = new TextDecoder('utf-8');
+  return textDecoder.decode(bytes);
+}
+
+/**
+ * The body of an answer, from its Content-Type: the operations of a 4.4.0 hub, else JavaScript (as text). null when
+ * empty (nothing to apply).
+ */
+export function readAnswer(contentType: unknown, body: ArrayBuffer | Uint8Array | string | null | undefined): HubAnswer {
+  if (body == null) return null;
+  const bytes = typeof body === 'string' ? null : body instanceof Uint8Array ? body : new Uint8Array(body);
+  if (bytes !== null && bytes.length === 0) return null;
+  if (typeof body === 'string' && body.length === 0) return null;
+  const type = typeof contentType === 'string' ? contentType.toLowerCase() : '';
+  if (type.indexOf(BINARY_CONTENT_TYPE) === 0 && bytes !== null) return { format: 'binary', data: bytes };
+  const text = bytes === null ? (body as string) : utf8(bytes);
+  if (type.indexOf(JSON_CONTENT_TYPE) === 0) {
+    // a broken answer fails when applied (reported like an error of the JavaScript), not as a failed request
+    try {
+      return { format: 'json', data: JSON.parse(text) };
+    } catch (error) {
+      return { format: 'json', data: { malformed: String(error) } };
+    }
+  }
+  return text;
+}
+
+const TWO_32 = 4294967296;
+
+/**
+ * Applies a binary answer (version 1). The integers are read exactly and rounded once, as the numbers of the
+ * JavaScript are. Returns the number of operations on a model not in memory (skipped; the JavaScript stopped there).
+ * Throws AnswerError on a malformed answer, after applying the operations before it.
+ */
+export function applyBinary(data: Uint8Array, target: AnswerTarget): number {
+  const end = data.length;
+  if (end === 0) return 0;
+  if (data[0] !== 1) throw new AnswerError(`unknown version ${data[0]} of a binary answer`);
+  let pos = 1;
+  let lo = 0;
+  let hi = 0;
+  let missing = 0;
+  const names: string[] = [];
+
+  const fail = (what: string): never => {
+    throw new AnswerError(`malformed binary answer (${what}) at byte ${pos}`);
+  };
+  // an unsigned 64-bit integer in lo / hi
+  const uv64 = (): void => {
+    lo = 0;
+    hi = 0;
+    for (let shift = 0; ; shift += 7) {
+      if (pos >= end) fail('cut');
+      if (shift > 63) fail('integer over 64 bits');
+      const b = data[pos++];
+      const bits = b & 0x7f;
+      if (shift < 28) lo = (lo | (bits << shift)) >>> 0;
+      else if (shift === 28) {
+        lo = (lo | ((bits & 0xf) << 28)) >>> 0;
+        hi = bits >>> 4;
+      } else if (shift < 63) hi = (hi | (bits << (shift - 32))) >>> 0;
+      else {
+        if (bits > 1) fail('integer over 64 bits');
+        hi = (hi | (bits << 31)) >>> 0;
+      }
+      if (!(b & 0x80)) return;
+    }
+  };
+  const uv = (): number => {
+    uv64();
+    return hi * TWO_32 + lo;
+  };
+  // zigzag
+  const sv = (): number => {
+    uv64();
+    const negative = lo & 1;
+    let l = ((lo >>> 1) | ((hi & 1) << 31)) >>> 0;
+    let h = hi >>> 1;
+    if (!negative) return h * TWO_32 + l;
+    l = (l + 1) >>> 0;
+    if (l === 0) h = h + 1;
+    return -(h * TWO_32 + l);
+  };
+  const u8 = (): number => {
+    if (pos >= end) fail('cut');
+    return data[pos++];
+  };
+  const bytes = (): Uint8Array => {
+    const n = uv();
+    if (n > end - pos) fail('string past the end');
+    pos += n;
+    return data.subarray(pos - n, pos);
+  };
+  const str = (): string => utf8(bytes());
+  const name = (): string => {
+    const k = uv();
+    if (k === 0) return str();
+    if (k === 1) {
+      const i = uv();
+      const s = str();
+      if (i > names.length) fail('name index');
+      names[i] = s;
+      return s;
+    }
+    if (k - 2 >= names.length) fail('name never given');
+    return names[k - 2];
+  };
+  const model = (id: number): any => {
+    const m = target.model(id);
+    if (m === undefined || m === null) missing++;
+    return m;
+  };
+
+  while (pos < end) {
+    const op = u8();
+    switch (op) {
+      case 1: {
+        const id = uv();
+        target.create(id, name());
+        break;
+      }
+      case 2: {
+        const id = uv();
+        const man = sv();
+        const exp = sv();
+        const m = model(id);
+        // as the JavaScript computes it: man*(10**exp)
+        if (m) m.set(exp ? man * Math.pow(10, exp) : man);
+        break;
+      }
+      case 3: {
+        const m = model(uv());
+        if (m) m.set(NaN);
+        break;
+      }
+      case 4: {
+        const id = uv();
+        const text = str();
+        const m = model(id);
+        if (m) m.set(text);
+        break;
+      }
+      case 5: {
+        const id = uv();
+        const v = u8() ? 1 : 0;
+        const m = model(id);
+        if (m) m.set(v);
+        break;
+      }
+      case 6: {
+        const id = uv();
+        const to = uv();
+        const m = model(id);
+        if (m) m.set(to);
+        break;
+      }
+      case 7:
+      case 8: {
+        const id = uv();
+        const n = uv();
+        const attrs: { [key: string]: any } = {};
+        for (let i = 0; i < n; i++) {
+          const key = str();
+          attrs[key] = target.model(uv());
+        }
+        const m = model(id);
+        if (m) m.set_attr(attrs);
+        break;
+      }
+      case 9: {
+        const id = uv();
+        const n = uv();
+        if (n > end - pos) fail('list past the end');
+        const items: number[] = [];
+        for (let i = 0; i < n; i++) items.push(uv());
+        const m = model(id);
+        if (m) {
+          for (let i = 0; i < n; i++) if (items[i]) m.set_or_push(i, target.model(items[i]));
+          m.trim(n);
+        }
+        break;
+      }
+      case 10: {
+        const id = uv();
+        const text = str();
+        const m = model(id);
+        if (m) m.set(text);
+        break;
+      }
+      case 11: {
+        const cb = uv();
+        const id = uv();
+        target.callback(cb, id, u8() !== 0);
+        break;
+      }
+      case 12: {
+        const tmp = uv();
+        target.tmpId(tmp, uv());
+        break;
+      }
+      case 13: {
+        const inst = uv();
+        target.session(inst, str());
+        break;
+      }
+      case 14:
+        target.poll(uv());
+        break;
+      default:
+        fail(`unknown operation ${op}`);
+    }
+  }
+  return missing;
+}
+
+const isId = (x: any): boolean => typeof x === 'number' && x >= 0 && x === Math.floor(x);
+
+/**
+ * Applies a JSON answer (version 1): the session, the temporary ids, every creation, every value, the callbacks, the
+ * poll. Returns the number of values of a model not in memory (skipped). Throws AnswerError on a malformed answer.
+ */
+export function applyJson(doc: any, target: AnswerTarget): number {
+  if (doc === null || typeof doc !== 'object' || doc.v !== 1) {
+    throw new AnswerError(doc && doc.malformed ? `malformed JSON answer: ${doc.malformed}` : 'unknown version of a JSON answer');
+  }
+  let missing = 0;
+  if (doc.s !== undefined) {
+    if (!(doc.s instanceof Array) || !isId(doc.s[0]) || typeof doc.s[1] !== 'string') throw new AnswerError('JSON answer: s');
+    target.session(doc.s[0], doc.s[1]);
+  }
+  const list = (key: string): any[] => {
+    const v = doc[key];
+    if (v === undefined) return [];
+    if (!(v instanceof Array)) throw new AnswerError(`JSON answer: ${key}`);
+    return v;
+  };
+  for (const t of list('t')) {
+    if (!(t instanceof Array) || !isId(t[0]) || !isId(t[1])) throw new AnswerError('JSON answer: t');
+    target.tmpId(t[0], t[1]);
+  }
+  const models = list('m');
+  for (const e of models) {
+    if (!(e instanceof Array) || !isId(e[0]) || (e[1] !== null && typeof e[1] !== 'string')) {
+      throw new AnswerError('JSON answer: m');
+    }
+    if (e[1] !== null) target.create(e[0], e[1]);
+  }
+  for (const e of models) {
+    if (e.length < 3) continue;
+    const m = target.model(e[0]);
+    if (m === undefined || m === null) {
+      missing++;
+      continue;
+    }
+    switch (e[2]) {
+      case 'V':
+        m.set(e[4] ? e[3] * Math.pow(10, e[4]) : e[3]);
+        break;
+      case 'N':
+        m.set(NaN);
+        break;
+      case 'C':
+      case 'Y':
+        m.set(String(e[3]));
+        break;
+      case 'B':
+        m.set(e[3] ? 1 : 0);
+        break;
+      case 'P':
+        m.set(e[3]);
+        break;
+      case 'A': {
+        const attrs: { [key: string]: any } = {};
+        const given = e[3] || {};
+        for (const key in given) if (Object.prototype.hasOwnProperty.call(given, key)) attrs[key] = target.model(given[key]);
+        m.set_attr(attrs);
+        break;
+      }
+      case 'L': {
+        const items: number[] = e[3] || [];
+        for (let i = 0; i < items.length; i++) if (items[i]) m.set_or_push(i, target.model(items[i]));
+        m.trim(items.length);
+        break;
+      }
+      default:
+        throw new AnswerError(`JSON answer: kind ${e[2]}`);
+    }
+  }
+  for (const c of list('c')) {
+    if (!(c instanceof Array) || !isId(c[0]) || !isId(c[1])) throw new AnswerError('JSON answer: c');
+    target.callback(c[0], c[1], !!c[2]);
+  }
+  if (doc.p !== undefined) target.poll(doc.p);
+  return missing;
+}

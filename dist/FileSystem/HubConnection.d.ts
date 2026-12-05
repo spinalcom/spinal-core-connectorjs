@@ -2,6 +2,7 @@ import type { IConnectionStatus } from '../interfaces/IConnectionStatus';
 import type { Model } from '../Models/Model';
 import type { IFsData } from '../interfaces/IFsData';
 import { FileSystem } from './FileSystem';
+import { type HubAnswer } from './HubAnswer';
 /**
  * The life of the connection of a FileSystem to the hub : sending the queued
  * commands, the long poll of the changes, and what happens when the hub stops
@@ -101,7 +102,7 @@ export declare class HubConnection {
      * @return {*}  {Promise<string>}
      * @memberof HubConnection
      */
-    pollChannel(): Promise<string>;
+    pollChannel(): Promise<HubAnswer>;
     /** called by FileSystem.signal_change for every local change */
     onLocalChange(model: Model): void;
     private applyResponse;

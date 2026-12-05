@@ -101,6 +101,7 @@ exports.HubConnection = void 0;
 var getUrlPath_1 = require("../Utils/getUrlPath");
 var waitTimeout_1 = require("../Utils/waitTimeout");
 var FileSystem_1 = require("./FileSystem");
+var HubAnswer_1 = require("./HubAnswer");
 // values of FileSystem._session_num before the hub gave a session
 var NO_SESSION = -2;
 var OPENING_SESSION = -1;
@@ -918,42 +919,50 @@ var HubConnection = /** @class */ (function () {
      * A POST of commands, or the long poll of a session (method get, the session in place of a body)
      */
     HubConnection.prototype.request = function (method, sessionOrQuery, body, timeout) {
-        var _a;
+        var _a, _b;
         return __awaiter(this, void 0, void 0, function () {
-            var fs, controller, poll, query, inUrl, url, config, response, _b;
-            return __generator(this, function (_c) {
-                switch (_c.label) {
+            var fs, controller, poll, query, inUrl, format, asks, params, url, askHeaders, config, response, _c;
+            return __generator(this, function (_d) {
+                switch (_d.label) {
                     case 0:
                         fs = this.fs;
                         controller = typeof AbortController !== 'undefined' ? new AbortController() : undefined;
                         if (controller)
                             this.inFlight.add(controller);
-                        _c.label = 1;
+                        _d.label = 1;
                     case 1:
-                        _c.trys.push([1, , 6, 7]);
+                        _d.trys.push([1, , 6, 7]);
                         poll = method === 'get' ? fs._session_transport(sessionOrQuery) : undefined;
                         query = poll ? poll.query : String(sessionOrQuery);
-                        inUrl = method === 'post' && FileSystem_1.FileSystem._connector_in_url();
-                        url = (0, getUrlPath_1.getUrlPath)(fs._protocol, fs._url, fs._port, inUrl ? "".concat(query).concat(query ? '&' : '?', "connector=").concat(encodeURIComponent(FileSystem_1.FileSystem.CONNECTOR)) : query);
+                        inUrl = FileSystem_1.FileSystem._connector_in_url();
+                        format = FileSystem_1.FileSystem.answer_format;
+                        asks = format === 'binary' || format === 'json';
+                        params = [];
+                        if (inUrl && method === 'post')
+                            params.push("connector=".concat(encodeURIComponent(FileSystem_1.FileSystem.CONNECTOR)));
+                        if (inUrl && asks)
+                            params.push("answer=".concat(format));
+                        url = (0, getUrlPath_1.getUrlPath)(fs._protocol, fs._url, fs._port, params.length ? "".concat(query).concat(query ? '&' : '?').concat(params.join('&')) : query);
+                        askHeaders = asks && !inUrl ? { 'X-Spinal-Answer': format } : {};
                         config = {
                             timeout: timeout,
                             signal: controller === null || controller === void 0 ? void 0 : controller.signal,
-                            // the hub answers with javascript, never parse it as json
-                            responseType: 'text'
+                            // the hub answers with javascript (before 4.4.0), or the format asked : read as bytes, never parsed by axios
+                            responseType: asks ? 'arraybuffer' : 'text'
                         };
                         if (!(method === 'post')) return [3 /*break*/, 3];
-                        return [4 /*yield*/, fs._axiosInst.post(url, body, __assign(__assign({}, config), { headers: __assign({ 'Content-Type': 'text/plain', authorization: fs._accessToken }, (inUrl ? {} : { 'X-Spinal-Connector': FileSystem_1.FileSystem.CONNECTOR })) }))];
+                        return [4 /*yield*/, fs._axiosInst.post(url, body, __assign(__assign({}, config), { headers: __assign(__assign({ 'Content-Type': 'text/plain', authorization: fs._accessToken }, (inUrl ? {} : { 'X-Spinal-Connector': FileSystem_1.FileSystem.CONNECTOR })), askHeaders) }))];
                     case 2:
-                        _b = _c.sent();
+                        _c = _d.sent();
                         return [3 /*break*/, 5];
-                    case 3: return [4 /*yield*/, fs._axiosInst.get(url, __assign(__assign({}, config), { headers: poll.headers }))];
+                    case 3: return [4 /*yield*/, fs._axiosInst.get(url, __assign(__assign({}, config), { headers: __assign(__assign({}, poll.headers), askHeaders) }))];
                     case 4:
-                        _b = _c.sent();
-                        _c.label = 5;
+                        _c = _d.sent();
+                        _d.label = 5;
                     case 5:
-                        response = _b;
+                        response = _c;
                         this.noteHubVersion((_a = response.headers) === null || _a === void 0 ? void 0 : _a.powerby);
-                        return [2 /*return*/, typeof response.data === 'string' ? response.data : ''];
+                        return [2 /*return*/, (0, HubAnswer_1.readAnswer)((_b = response.headers) === null || _b === void 0 ? void 0 : _b['content-type'], response.data)];
                     case 6:
                         if (controller)
                             this.inFlight["delete"](controller);

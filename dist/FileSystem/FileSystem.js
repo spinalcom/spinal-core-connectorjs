@@ -105,6 +105,7 @@ var Directory_1 = require("./Models/Directory");
 var HubConnection_1 = require("./HubConnection");
 var ModelTable_1 = require("./ModelTable");
 var PathTransfer_1 = require("./PathTransfer");
+var HubAnswer_1 = require("./HubAnswer");
 var axios_1 = require("axios");
 var SpinalEventEmitter_1 = require("../Utils/SpinalEventEmitter");
 var debounce = require("lodash.debounce");
@@ -596,18 +597,23 @@ var FileSystem = /** @class */ (function () {
      */
     FileSystem.prototype.send_data_eval = function (responseText, afterEval) {
         if (FileSystem._disp)
-            console.log('resp ->', responseText);
+            console.log('resp ->', FileSystem._describe_answer(responseText));
         this._eval_hub_answer(responseText, true, afterEval);
     };
     FileSystem.prototype.make_channel_eval = function (responseText) {
         if (FileSystem._disp)
-            console.log('chan ->', responseText);
+            console.log('chan ->', FileSystem._describe_answer(responseText));
         this._eval_hub_answer(responseText, false);
     };
+    FileSystem._describe_answer = function (answer) {
+        if (answer === null || typeof answer === 'string')
+            return answer;
+        return answer.format === 'json' ? JSON.stringify(answer.data) : "[binary answer, ".concat(answer.data.length, " bytes]");
+    };
     /**
-     * evaluate the javascript the hub answers with. A model the hub sends again,
-     * to a new session after it restarted, keeps its instance : the graph, the
-     * caches and the binds of the program reference it.
+     * apply an answer of the hub : its operations (binary or JSON, SpinalHub 4.4.0), or the javascript of the older
+     * hubs, evaluated. A model the hub sends again, to a new session after it restarted, keeps its instance : the
+     * graph, the caches and the binds of the program reference it.
      * @private
      * @memberof FileSystem
      */
@@ -649,7 +655,30 @@ var FileSystem = /** @class */ (function () {
         };
         FileSystem._sig_server = false;
         try {
-            eval(responseText);
+            if (typeof responseText === 'string')
+                eval(responseText);
+            else {
+                var target = {
+                    create: _w,
+                    model: function (id) { return FileSystem._models.get(id); },
+                    callback: function (cb, id, error) {
+                        _c.push([cb, id, error]);
+                    },
+                    tmpId: function (tmp, id) {
+                        void FileSystem._tmp_id_to_real(tmp, id);
+                    },
+                    session: function (inst, session) {
+                        var fs = FileSystem._insts[inst];
+                        if (fs)
+                            fs._session_num = session;
+                        FileSystem._timeout_send_func();
+                    },
+                    poll: function () { return undefined; }
+                };
+                var missing = responseText.format === 'binary' ? (0, HubAnswer_1.applyBinary)(responseText.data, target) : (0, HubAnswer_1.applyJson)(responseText.data, target);
+                if (missing > 0)
+                    console.warn("[hub] an answer of the hub changed ".concat(missing, " models not in memory (skipped)"));
+            }
         }
         catch (error) {
             console.error('[hub] error while applying an answer of the hub', error);
@@ -1243,6 +1272,16 @@ var FileSystem = /** @class */ (function () {
      * @memberof FileSystem
      */
     FileSystem.poll_timeout = 120000;
+    /**
+     * the format the hub answers with (SpinalHub 4.4.0 and later; an older hub answers JavaScript, run as before) :
+     * binary (the default, the smallest and fastest to apply), json (to read the answers while debugging, in the
+     * network tab of a browser), javascript (the answers of the hubs before 4.4.0, run with eval)
+     * @static
+     * @type {AnswerFormat}
+     * @default 'binary'
+     * @memberof FileSystem
+     */
+    FileSystem.answer_format = 'binary';
     /**
      * ms a request sending data may stay unanswered, 0 to wait forever
      * @static

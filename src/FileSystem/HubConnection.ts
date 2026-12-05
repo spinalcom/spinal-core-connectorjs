@@ -31,6 +31,7 @@ import type { IFsData } from '../interfaces/IFsData';
 import { getUrlPath } from '../Utils/getUrlPath';
 import { waitTimeout } from '../Utils/waitTimeout';
 import { FileSystem } from './FileSystem';
+import { readAnswer, type HubAnswer } from './HubAnswer';
 
 // values of FileSystem._session_num before the hub gave a session
 const NO_SESSION = -2;
@@ -274,7 +275,7 @@ export class HubConnection {
       tooLarge: alone,
     };
 
-    let responseText: string;
+    let responseText: HubAnswer;
     try {
       responseText = await this.request('post', '', body, attempt.timeout);
     } catch (error) {
@@ -306,7 +307,7 @@ export class HubConnection {
    * @return {*}  {Promise<string>}
    * @memberof HubConnection
    */
-  async pollChannel(): Promise<string> {
+  async pollChannel(): Promise<HubAnswer> {
     let httpErrors = 0;
     while (true) {
       await this.sessionOpen();
@@ -347,7 +348,7 @@ export class HubConnection {
     if (this.resyncing) this.localChanges.set(model, ++this.tick);
   }
 
-  private applyResponse(responseText: string, protectFrom?: number): void {
+  private applyResponse(responseText: HubAnswer, protectFrom?: number): void {
     // the models changed locally after the batch left : the answer brings
     // their state from before the change, they get their local state back
     const changed = protectFrom === undefined ? [] : this.changedSince(protectFrom);
@@ -756,7 +757,7 @@ export class HubConnection {
     sessionOrQuery: string | number,
     body: string | undefined,
     timeout: number
-  ): Promise<string> {
+  ): Promise<HubAnswer> {
     const fs = this.fs;
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : undefined;
     if (controller) this.inFlight.add(controller);
@@ -765,33 +766,41 @@ export class HubConnection {
       // and from a page on another origin (see FileSystem._session_transport)
       const poll = method === 'get' ? fs._session_transport(sessionOrQuery) : undefined;
       const query = poll ? poll.query : String(sessionOrQuery);
-      // the hub logs the old connectors (FileSystem.CONNECTOR)
-      const inUrl = method === 'post' && FileSystem._connector_in_url();
+      // the hub logs the old connectors (FileSystem.CONNECTOR). A page on another origin gives it, and the format of
+      // the answer, in the URL : a header would need a CORS preflight, which the hubs before 4.2.14 refuse
+      const inUrl = FileSystem._connector_in_url();
+      const format = FileSystem.answer_format;
+      const asks = format === 'binary' || format === 'json';
+      const params: string[] = [];
+      if (inUrl && method === 'post') params.push(`connector=${encodeURIComponent(FileSystem.CONNECTOR)}`);
+      if (inUrl && asks) params.push(`answer=${format}`);
       const url = getUrlPath(
         fs._protocol,
         fs._url,
         fs._port,
-        inUrl ? `${query}${query ? '&' : '?'}connector=${encodeURIComponent(FileSystem.CONNECTOR)}` : query
+        params.length ? `${query}${query ? '&' : '?'}${params.join('&')}` : query
       );
+      const askHeaders: { [name: string]: string } = asks && !inUrl ? { 'X-Spinal-Answer': format } : {};
       const config = {
         timeout,
         signal: controller?.signal,
-        // the hub answers with javascript, never parse it as json
-        responseType: 'text' as const,
+        // the hub answers with javascript (before 4.4.0), or the format asked : read as bytes, never parsed by axios
+        responseType: asks ? ('arraybuffer' as const) : ('text' as const),
       };
       const response =
         method === 'post'
-          ? await fs._axiosInst.post<string>(url, body, {
+          ? await fs._axiosInst.post<ArrayBuffer | string>(url, body, {
               ...config,
               headers: {
                 'Content-Type': 'text/plain',
                 authorization: fs._accessToken,
                 ...(inUrl ? {} : { 'X-Spinal-Connector': FileSystem.CONNECTOR }),
+                ...askHeaders,
               },
             })
-          : await fs._axiosInst.get<string>(url, { ...config, headers: poll.headers });
+          : await fs._axiosInst.get<ArrayBuffer | string>(url, { ...config, headers: { ...poll.headers, ...askHeaders } });
       this.noteHubVersion(response.headers?.powerby);
-      return typeof response.data === 'string' ? response.data : '';
+      return readAnswer(response.headers?.['content-type'], response.data as any);
     } finally {
       if (controller) this.inFlight.delete(controller);
     }
