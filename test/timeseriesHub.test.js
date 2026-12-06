@@ -1,0 +1,117 @@
+/*
+ * Copyright 2026 SpinalCom - www.spinalcom.com
+ *
+ * This file is part of SpinalCore.
+ *
+ * Please read all of the following terms and conditions
+ * of the Software license Agreement ("Agreement")
+ * carefully.
+ *
+ * This Agreement is a legally binding contract between
+ * the Licensee (as defined below) and SpinalCom that
+ * sets forth the terms and conditions that govern your
+ * use of the Program. By installing and/or using the
+ * Program, you agree to abide by all the terms and
+ * conditions stated or referenced herein.
+ *
+ * If you do not agree to abide by these terms and
+ * conditions, do not demonstrate your acceptance and do
+ * not install or use the Program.
+ * You should have received a copy of the license along
+ * with this file. If not, see
+ * <http://resources.spinalcom.com/licenses.pdf>.
+ */
+
+// Time series kept by the hub (SpinalHub docs/feature-timeseries.md) through the TimeSeries model, against a real hub:
+//
+//   SPINALHUB_BIN=/path/to/spinalhub (4.5.0 with timeseries) [SPINAL_REQUEST_FORMAT=text|json|binary] npm test
+
+const { describe, it, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spinalCore, FileSystem, Model, TimeSeries } = require('..');
+if (process.env.SPINAL_REQUEST_FORMAT) FileSystem.request_format = process.env.SPINAL_REQUEST_FORMAT;
+const { Hub, skip, sleep, until, freePort } = require('./realHub');
+
+const DAY = 86400000;
+const realExit = process.exit;
+describe('time series, with a real hub', { skip, timeout: 120000 }, () => {
+  let dir, hub, conn;
+
+  before(async () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'spinalhub-timeseries-'));
+    hub = new Hub(dir, await freePort(), await freePort());
+    await hub.start();
+    process.exit = () => undefined;
+    conn = spinalCore.connect(`http://168:${hub.password}@127.0.0.1:${hub.port}/`);
+  });
+
+  after(async () => {
+    if (conn) conn.close();
+    process.exit = realExit;
+    if (hub) await hub.stop();
+    if (dir) fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('adds values, reads ranges, figures and days, and the state follows', async () => {
+    const ts = new TimeSeries(-1);
+    const root = new Model({ name: 'series', store: ts });
+    await new Promise((resolve, reject) => spinalCore.store(conn, root, '/__users__/admin/ts', () => resolve(), reject));
+    let bound = 0;
+    ts.bind(() => bound++, false);
+    const d0 = Math.floor(Date.now() / DAY) * DAY - 2 * DAY;
+    const values = [];
+    for (let i = 0; i < 3000; i++) values.push({ date: d0 + i * 60000, value: Math.round(Math.sin(i / 50) * 1000) / 10 });
+    await ts.add(values.slice(0, 1500));
+    await ts.add(values.slice(1500));
+    await ts.insert(NaN, d0 + 30); // a NaN value is kept
+    assert.ok(await until(() => ts.count === 3001, 10000), `state count ${ts.count}`);
+    assert.ok(bound > 0, 'a bind on the node sees the values added');
+    assert.equal(ts.lastDate, values[2999].date);
+    assert.equal(ts.lastValue, values[2999].value);
+
+    // pages of 1000, start excluded for the next ones
+    const all = [];
+    let page = await ts.range(0, Date.now() + DAY, { limit: 1000 });
+    all.push(...page.values);
+    while (page.more) {
+      page = await ts.range(all[all.length - 1].date, Date.now() + DAY, { limit: 1000, startExcluded: true });
+      all.push(...page.values);
+    }
+    assert.equal(all.length, 3001);
+    assert.ok(Number.isNaN(all[1].value) && all[1].date === d0 + 30);
+    const gen = [];
+    for await (const v of ts.rangeGen(d0 + 40, d0 + 120000, true)) gen.push(v);
+    assert.deepEqual(gen.map((v) => v.date), [d0 + 30, d0 + 60000, d0 + 120000], 'the last value before start');
+
+    // figures as 2.x SpinalServiceTimeseries computes them
+    const sub = values.filter((v) => v.date >= d0 + DAY && v.date <= d0 + DAY + 3600000);
+    let integral = 0;
+    for (let i = 1; i < sub.length; i++) integral += ((sub[i - 1].value + sub[i].value) / 2) * (sub[i].date - sub[i - 1].date);
+    const full = sub[sub.length - 1].date - sub[0].date;
+    let mean = 0;
+    for (let i = 1; i < sub.length; i++) mean += (((sub[i - 1].value + sub[i].value) / 2) * (sub[i].date - sub[i - 1].date)) / full;
+    const f = await ts.figures(d0 + DAY, d0 + DAY + 3600000, ['mean', 'integral', 'max', 'min', 'sum', 'count']);
+    assert.equal(f.count, sub.length);
+    assert.equal(f.sum, sub.reduce((a, b) => a + b.value, 0));
+    assert.equal(f.max, sub.reduce((a, b) => (a < b.value ? b.value : a), sub[0].value));
+    assert.equal(f.min, sub.reduce((a, b) => (a > b.value ? b.value : a), sub[0].value));
+    assert.ok(Math.abs(f.integral - integral) <= 1e-9 * Math.abs(integral));
+    assert.ok(Math.abs(f.mean - mean) <= 1e-9 * Math.max(1, Math.abs(mean)));
+
+    // the days with values
+    const days = await ts.days(0, Date.now() + DAY);
+    assert.deepEqual(days, [
+      { day: d0, count: 1441 },
+      { day: d0 + DAY, count: 1440 },
+      { day: d0 + 2 * DAY, count: 120 },
+    ]);
+
+    // the retention: 0 keeps nothing
+    ts.setMaxDay(0);
+    assert.ok(await until(() => ts.count === 0, 10000), `state count after maxDay 0: ${ts.count}`);
+    assert.equal((await ts.range(0, Date.now() + DAY)).values.length, 0);
+  });
+});

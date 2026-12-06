@@ -16,6 +16,7 @@ declare global {
         type Str = InstanceType<typeof _ModelProcessManager.spinal.Str>;
         type Vec = InstanceType<typeof _ModelProcessManager.spinal.Vec>;
         type Choice = InstanceType<typeof _ModelProcessManager.spinal.Choice>;
+        type TimeSeries = InstanceType<typeof _ModelProcessManager.spinal.TimeSeries>;
         type TypedArray_Int32 = InstanceType<typeof _ModelProcessManager.spinal.TypedArray_Int32>;
         type TypedArray_Float64 = InstanceType<typeof _ModelProcessManager.spinal.TypedArray_Float64>;
         type Path = InstanceType<typeof _ModelProcessManager.spinal.Path>;

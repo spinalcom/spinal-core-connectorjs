@@ -53,7 +53,7 @@ exports.__esModule = true;
 exports.binaryToText = exports.CommandWriter = exports.encodeValue = void 0;
 var CODE = { s: 1, S: 2, U: 3, E: 4, l: 5, L: 6, r: 7, R: 8, T: 9, h: 10, N: 11 };
 // arguments of the text commands, in order : n a number, s a word (as for the hub)
-var ARGS = { C: 'ns', N: 'ns', L: 'ns', U: 'ns', R: 'ns', T: 'ns', l: 'nn', r: 'nn', h: 'nnss', H: 'nns', s: 's', S: 'n', E: '' };
+var ARGS = { V: 'ns', Q: 'nns', G: 'nns', C: 'ns', N: 'ns', L: 'ns', U: 'ns', R: 'ns', T: 'ns', l: 'nn', r: 'nn', h: 'nnss', H: 'nns', s: 's', S: 'n', E: '' };
 /**
  * encodeURI, which throws on half of a surrogate pair (an emoji cut in two) : the half is sent as U+FFFD.
  * A throw here stopped every change after it, for good. The text of a Str in a request.
@@ -436,12 +436,55 @@ function textCommands(text, write) {
 }
 /** a command of textCommands in binary */
 function binaryCommand(out, cmd) {
-    var e_5, _a, e_6, _b;
+    var e_5, _a, e_6, _b, e_7, _c;
     var letter = cmd[0];
     if (letter === 'C') {
         out.u8(18);
         out.uv(cmd[1]);
         out.str(cmd[3]);
+        return;
+    }
+    if (letter === 'V' || letter === 'Q' || letter === 'G') {
+        // time series (SpinalHub docs/feature-timeseries.md): V 24 id n (date value)xn, Q 25 cb id start end flags limit,
+        // G 26 cb id start end letters
+        if (letter === 'V') {
+            var pairs = cmd[2] === '' ? [] : String(cmd[2]).split(',');
+            out.u8(24);
+            out.uv(cmd[1]);
+            out.uv(pairs.length);
+            try {
+                for (var pairs_1 = __values(pairs), pairs_1_1 = pairs_1.next(); !pairs_1_1.done; pairs_1_1 = pairs_1.next()) {
+                    var p = pairs_1_1.value;
+                    var k = p.indexOf(':');
+                    if (k < 0)
+                        throw new Error('bad value in command V');
+                    out.f64(Number(p.slice(0, k)));
+                    out.f64(Number(p.slice(k + 1)));
+                }
+            }
+            catch (e_5_1) { e_5 = { error: e_5_1 }; }
+            finally {
+                try {
+                    if (pairs_1_1 && !pairs_1_1.done && (_a = pairs_1["return"])) _a.call(pairs_1);
+                }
+                finally { if (e_5) throw e_5.error; }
+            }
+            return;
+        }
+        var parts = String(cmd[3]).split(',');
+        if (parts.length !== (letter === 'Q' ? 4 : 3))
+            throw new Error("bad arguments in command ".concat(letter));
+        out.u8(letter === 'Q' ? 25 : 26);
+        out.uv(cmd[1]);
+        out.uv(cmd[2]);
+        out.f64(Number(parts[0]));
+        out.f64(Number(parts[1]));
+        if (letter === 'Q') {
+            out.uv(Number(parts[2]));
+            out.uv(Number(parts[3]));
+        }
+        else
+            out.str(parts[2]);
         return;
     }
     if (letter === 'H') {
@@ -477,12 +520,12 @@ function binaryCommand(out, cmd) {
                 hash(m[4]);
             }
         }
-        catch (e_5_1) { e_5 = { error: e_5_1 }; }
+        catch (e_6_1) { e_6 = { error: e_6_1 }; }
         finally {
             try {
-                if (branches_1_1 && !branches_1_1.done && (_a = branches_1["return"])) _a.call(branches_1);
+                if (branches_1_1 && !branches_1_1.done && (_b = branches_1["return"])) _b.call(branches_1);
             }
-            finally { if (e_5) throw e_5.error; }
+            finally { if (e_6) throw e_6.error; }
         }
         if (chunks.length === 0)
             return;
@@ -496,12 +539,12 @@ function binaryCommand(out, cmd) {
                 hash(m[4]);
             }
         }
-        catch (e_6_1) { e_6 = { error: e_6_1 }; }
+        catch (e_7_1) { e_7 = { error: e_7_1 }; }
         finally {
             try {
-                if (chunks_1_1 && !chunks_1_1.done && (_b = chunks_1["return"])) _b.call(chunks_1);
+                if (chunks_1_1 && !chunks_1_1.done && (_c = chunks_1["return"])) _c.call(chunks_1);
             }
-            finally { if (e_6) throw e_6.error; }
+            finally { if (e_7) throw e_7.error; }
         }
         return;
     }

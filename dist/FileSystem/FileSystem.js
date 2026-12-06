@@ -180,6 +180,18 @@ var FileSystem = /** @class */ (function () {
         this._hub = new HubConnection_1.HubConnection(this, userid, password);
         this.make_channel_loop();
     }
+    /** the answer to a range of a time series (also called by the JavaScript answers) */
+    FileSystem._ts_values = function (cb, more, values) {
+        var f = FileSystem._series_callbacks.get(cb);
+        if (f === undefined)
+            return;
+        FileSystem._series_callbacks["delete"](cb);
+        FileSystem._safely(function () { return f(values, more, false); });
+    };
+    /** the answer to the figures of a time series (also called by the JavaScript answers) */
+    FileSystem._ts_figures = function (cb, values) {
+        FileSystem._ts_values(cb, false, values);
+    };
     /**
      * the page is not on the origin of the hub (a cordova app, an absolute url_com) : a header would need a CORS
      * preflight, which the hubs before 4.2.14 refuse, the connector goes in the URL
@@ -716,6 +728,8 @@ var FileSystem = /** @class */ (function () {
                         if (_this._hub)
                             (_b = (_a = _this._hub).resyncSameChunks) === null || _b === void 0 ? void 0 : _b.call(_a, cb, chunks);
                     },
+                    seriesValues: function (cb, more, values) { return FileSystem._ts_values(cb, more, values); },
+                    seriesFigures: function (cb, values) { return FileSystem._ts_figures(cb, values); },
                     seq: function (id, n) {
                         var _a, _b;
                         if (fromPush && _this._hub)
@@ -770,6 +784,13 @@ var FileSystem = /** @class */ (function () {
         if (!withCallbacks)
             return;
         var _loop_2 = function (nbCb, servId, error) {
+            // a range / figures command refused (a wrong id, a node that is no time series)
+            var series = FileSystem._series_callbacks.get(nbCb);
+            if (series !== undefined) {
+                FileSystem._series_callbacks["delete"](nbCb);
+                FileSystem._safely(function () { return series([], false, true); });
+                return "continue";
+            }
             var callback = FileSystem._callbacks[nbCb];
             if (typeof callback !== 'function')
                 return "continue";
@@ -1494,6 +1515,8 @@ var FileSystem = /** @class */ (function () {
      * @memberof FileSystem
      */
     FileSystem._callbacks = {};
+    /** the range / figures commands of time series waiting for their answer (SpinalHub docs/feature-timeseries.md) */
+    FileSystem._series_callbacks = new Map();
     /**
      * @static
      * @type {[string, SpinalLoadCallBack<Model>][]}

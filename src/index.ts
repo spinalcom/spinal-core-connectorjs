@@ -67,6 +67,7 @@ export * from './Models/Str';
 export * from './Models/TypedArray';
 export * from './Models/TypedArray_Float64';
 export * from './Models/TypedArray_Int32';
+export * from './Models/TimeSeries';
 export * from './Models/Val';
 export * from './Models/Vec';
 export * from './Processes/BindProcess';

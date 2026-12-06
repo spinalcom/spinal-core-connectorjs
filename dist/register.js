@@ -44,6 +44,7 @@ var Obj_1 = require("./Models/Obj");
 var Str_1 = require("./Models/Str");
 var TypedArray_Float64_1 = require("./Models/TypedArray_Float64");
 var TypedArray_Int32_1 = require("./Models/TypedArray_Int32");
+var TimeSeries_1 = require("./Models/TimeSeries");
 var Val_1 = require("./Models/Val");
 var Vec_1 = require("./Models/Vec");
 var BindProcess_1 = require("./Processes/BindProcess");
@@ -96,6 +97,9 @@ ModelProcessManager_1.ModelProcessManager.register_models(Choice_1.Choice, 'Choi
 globalThis.TypedArray_Int32 = TypedArray_Int32_1.TypedArray_Int32;
 ModelProcessManager_1.ModelProcessManager.spinal.TypedArray_Int32 = TypedArray_Int32_1.TypedArray_Int32;
 ModelProcessManager_1.ModelProcessManager.register_models(TypedArray_Int32_1.TypedArray_Int32, 'TypedArray_Int32');
+globalThis.TimeSeries = TimeSeries_1.TimeSeries;
+ModelProcessManager_1.ModelProcessManager.spinal.TimeSeries = TimeSeries_1.TimeSeries;
+ModelProcessManager_1.ModelProcessManager.register_models(TimeSeries_1.TimeSeries, 'TimeSeries');
 globalThis.TypedArray_Float64 = TypedArray_Float64_1.TypedArray_Float64;
 ModelProcessManager_1.ModelProcessManager.spinal.TypedArray_Float64 = TypedArray_Float64_1.TypedArray_Float64;
 ModelProcessManager_1.ModelProcessManager.register_models(TypedArray_Float64_1.TypedArray_Float64, 'TypedArray_Float64');

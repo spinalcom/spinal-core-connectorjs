@@ -63,6 +63,10 @@ export interface AnswerTarget {
   same?(cb: number, ids: number[]): void;
   /** load if different (H): the chunks [list, start, count] of the load cb the hub has the same (SpinalHub 4.5.0) */
   sameChunks?(cb: number, chunks: number[][]): void;
+  /** range of a time series (Q): date, value, date, value... (SpinalHub docs/feature-timeseries.md) */
+  seriesValues?(cb: number, more: boolean, values: number[]): void;
+  /** figures of a time series (G), in the order of the letters asked */
+  seriesFigures?(cb: number, values: number[]): void;
 }
 
 export const BINARY_CONTENT_TYPE = 'application/x-spinal-answer';
@@ -208,6 +212,14 @@ export function applyBinary(data: Uint8Array, target: AnswerTarget): number {
     if (pos >= end) fail('cut');
     return data[pos++];
   };
+  const f64s = (n: number): number[] => {
+    if (n > (end - pos) / 8) fail('cut');
+    const view = new DataView(data.buffer, data.byteOffset + pos, n * 8);
+    const out: number[] = new Array(n);
+    for (let i = 0; i < n; i++) out[i] = view.getFloat64(8 * i, true);
+    pos += n * 8;
+    return out;
+  };
   const bytes = (): Uint8Array => {
     const n = uv();
     if (n > end - pos) fail('string past the end');
@@ -349,6 +361,19 @@ export function applyBinary(data: Uint8Array, target: AnswerTarget): number {
         if (target.sameChunks) target.sameChunks(cb, chunks);
         break;
       }
+      case 18: {
+        const cb = uv();
+        const more = u8() !== 0;
+        const values = f64s(2 * uv());
+        if (target.seriesValues) target.seriesValues(cb, more, values);
+        break;
+      }
+      case 19: {
+        const cb = uv();
+        const values = f64s(uv());
+        if (target.seriesFigures) target.seriesFigures(cb, values);
+        break;
+      }
       default:
         fail(`unknown operation ${op}`);
     }
@@ -390,6 +415,21 @@ export function applyJson(doc: any, target: AnswerTarget): number {
       throw new AnswerError('JSON answer: h');
     }
     if (target.same) target.same(h[0], h[1]);
+  }
+  // NaN and the infinities come as strings
+  const numbers = (x: any): number[] | null =>
+    x instanceof Array && x.every((v) => typeof v === 'number' || v === 'NaN' || v === 'Infinity' || v === '-Infinity')
+      ? x.map(Number)
+      : null;
+  for (const t of list('tv')) {
+    const values = t instanceof Array ? numbers(t[2]) : null;
+    if (!isId(t[0]) || values === null) throw new AnswerError('JSON answer: tv');
+    if (target.seriesValues) target.seriesValues(t[0], !!t[1], values);
+  }
+  for (const t of list('tf')) {
+    const values = t instanceof Array ? numbers(t[1]) : null;
+    if (!isId(t[0]) || values === null) throw new AnswerError('JSON answer: tf');
+    if (target.seriesFigures) target.seriesFigures(t[0], values);
   }
   for (const h of list('hk')) {
     const chunk = (c: any): boolean => c instanceof Array && c.length === 3 && c.every(isId);

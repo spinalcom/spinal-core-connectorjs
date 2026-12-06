@@ -226,6 +226,12 @@ export declare class FileSystem {
     static _callbacks: {
         [id: number]: SpinalLoadCallBack<Model>;
     };
+    /** the range / figures commands of time series waiting for their answer (SpinalHub docs/feature-timeseries.md) */
+    static _series_callbacks: Map<number, (values: number[], more: boolean, error: boolean) => void>;
+    /** the answer to a range of a time series (also called by the JavaScript answers) */
+    static _ts_values(cb: number, more: boolean, values: number[]): void;
+    /** the answer to the figures of a time series (also called by the JavaScript answers) */
+    static _ts_figures(cb: number, values: number[]): void;
     /**
      * @static
      * @type {[string, SpinalLoadCallBack<Model>][]}

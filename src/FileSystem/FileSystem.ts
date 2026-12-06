@@ -275,6 +275,21 @@ export class FileSystem {
    * @memberof FileSystem
    */
   public static _callbacks: { [id: number]: SpinalLoadCallBack<Model> } = {};
+  /** the range / figures commands of time series waiting for their answer (SpinalHub docs/feature-timeseries.md) */
+  public static _series_callbacks: Map<number, (values: number[], more: boolean, error: boolean) => void> = new Map();
+
+  /** the answer to a range of a time series (also called by the JavaScript answers) */
+  static _ts_values(cb: number, more: boolean, values: number[]): void {
+    const f = FileSystem._series_callbacks.get(cb);
+    if (f === undefined) return;
+    FileSystem._series_callbacks.delete(cb);
+    FileSystem._safely(() => f(values, more, false));
+  }
+
+  /** the answer to the figures of a time series (also called by the JavaScript answers) */
+  static _ts_figures(cb: number, values: number[]): void {
+    FileSystem._ts_values(cb, false, values);
+  }
   /**
    * @static
    * @type {[string, SpinalLoadCallBack<Model>][]}
@@ -1137,6 +1152,8 @@ export class FileSystem {
           sameChunks: (cb, chunks) => {
             if (this._hub) this._hub.resyncSameChunks?.(cb, chunks);
           },
+          seriesValues: (cb, more, values) => FileSystem._ts_values(cb, more, values),
+          seriesFigures: (cb, values) => FileSystem._ts_figures(cb, values),
           seq: (id, n) => {
             if (fromPush && this._hub) this._hub.notePushed?.(id);
             if (order === undefined) return;
@@ -1165,6 +1182,13 @@ export class FileSystem {
     for (const { cb, _obj } of created) FileSystem._safely(() => cb(_obj));
     if (!withCallbacks) return;
     for (const [nbCb, servId, error] of _c) {
+      // a range / figures command refused (a wrong id, a node that is no time series)
+      const series = FileSystem._series_callbacks.get(nbCb);
+      if (series !== undefined) {
+        FileSystem._series_callbacks.delete(nbCb);
+        FileSystem._safely(() => series([], false, true));
+        continue;
+      }
       const callback = FileSystem._callbacks[nbCb];
       if (typeof callback !== 'function') continue;
       if (servId != 0 && typeof FileSystem._models.get(servId) === 'undefined') {

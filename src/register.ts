@@ -43,6 +43,7 @@ import { Obj } from './Models/Obj';
 import { Str } from './Models/Str';
 import { TypedArray_Float64 } from './Models/TypedArray_Float64';
 import { TypedArray_Int32 } from './Models/TypedArray_Int32';
+import { TimeSeries } from './Models/TimeSeries';
 import { Val } from './Models/Val';
 import { Vec } from './Models/Vec';
 import { BindProcess } from './Processes/BindProcess';
@@ -98,6 +99,9 @@ ModelProcessManager.register_models(Choice, 'Choice');
 (<any>globalThis).TypedArray_Int32 = TypedArray_Int32;
 ModelProcessManager.spinal.TypedArray_Int32 = TypedArray_Int32;
 ModelProcessManager.register_models(TypedArray_Int32, 'TypedArray_Int32');
+(<any>globalThis).TimeSeries = TimeSeries;
+ModelProcessManager.spinal.TimeSeries = TimeSeries;
+ModelProcessManager.register_models(TimeSeries, 'TimeSeries');
 (<any>globalThis).TypedArray_Float64 = TypedArray_Float64;
 ModelProcessManager.spinal.TypedArray_Float64 = TypedArray_Float64;
 ModelProcessManager.register_models(TypedArray_Float64, 'TypedArray_Float64');
@@ -166,6 +170,7 @@ declare global {
     export type Choice = InstanceType<
       typeof _ModelProcessManager.spinal.Choice
     >;
+    export type TimeSeries = InstanceType<typeof _ModelProcessManager.spinal.TimeSeries>;
     export type TypedArray_Int32 = InstanceType<
       typeof _ModelProcessManager.spinal.TypedArray_Int32
     >;

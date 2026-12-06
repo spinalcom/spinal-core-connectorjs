@@ -93,6 +93,7 @@ __exportStar(require("./Models/Str"), exports);
 __exportStar(require("./Models/TypedArray"), exports);
 __exportStar(require("./Models/TypedArray_Float64"), exports);
 __exportStar(require("./Models/TypedArray_Int32"), exports);
+__exportStar(require("./Models/TimeSeries"), exports);
 __exportStar(require("./Models/Val"), exports);
 __exportStar(require("./Models/Vec"), exports);
 __exportStar(require("./Processes/BindProcess"), exports);

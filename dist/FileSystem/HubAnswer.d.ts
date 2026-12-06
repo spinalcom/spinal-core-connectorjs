@@ -38,6 +38,10 @@ export interface AnswerTarget {
     same?(cb: number, ids: number[]): void;
     /** load if different (H): the chunks [list, start, count] of the load cb the hub has the same (SpinalHub 4.5.0) */
     sameChunks?(cb: number, chunks: number[][]): void;
+    /** range of a time series (Q): date, value, date, value... (SpinalHub docs/feature-timeseries.md) */
+    seriesValues?(cb: number, more: boolean, values: number[]): void;
+    /** figures of a time series (G), in the order of the letters asked */
+    seriesFigures?(cb: number, values: number[]): void;
 }
 export declare const BINARY_CONTENT_TYPE = "application/x-spinal-answer";
 export declare const JSON_CONTENT_TYPE = "application/json";

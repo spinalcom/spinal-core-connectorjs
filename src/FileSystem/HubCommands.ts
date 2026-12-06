@@ -36,7 +36,7 @@ export type RequestFormat = 'binary' | 'json' | 'text';
 
 const CODE = { s: 1, S: 2, U: 3, E: 4, l: 5, L: 6, r: 7, R: 8, T: 9, h: 10, N: 11 } as const;
 // arguments of the text commands, in order : n a number, s a word (as for the hub)
-const ARGS: { [letter: string]: string } = { C: 'ns', N: 'ns', L: 'ns', U: 'ns', R: 'ns', T: 'ns', l: 'nn', r: 'nn', h: 'nnss', H: 'nns', s: 's', S: 'n', E: '' };
+const ARGS: { [letter: string]: string } = { V: 'ns', Q: 'nns', G: 'nns', C: 'ns', N: 'ns', L: 'ns', U: 'ns', R: 'ns', T: 'ns', l: 'nn', r: 'nn', h: 'nnss', H: 'nns', s: 's', S: 'n', E: '' };
 
 /**
  * encodeURI, which throws on half of a surrogate pair (an emoji cut in two) : the half is sent as U+FFFD.
@@ -354,6 +354,35 @@ function binaryCommand(out: Bytes, cmd: any[]): void {
     out.u8(18);
     out.uv(cmd[1]);
     out.str(cmd[3]);
+    return;
+  }
+  if (letter === 'V' || letter === 'Q' || letter === 'G') {
+    // time series (SpinalHub docs/feature-timeseries.md): V 24 id n (date value)xn, Q 25 cb id start end flags limit,
+    // G 26 cb id start end letters
+    if (letter === 'V') {
+      const pairs = cmd[2] === '' ? [] : String(cmd[2]).split(',');
+      out.u8(24);
+      out.uv(cmd[1]);
+      out.uv(pairs.length);
+      for (const p of pairs) {
+        const k = p.indexOf(':');
+        if (k < 0) throw new Error('bad value in command V');
+        out.f64(Number(p.slice(0, k)));
+        out.f64(Number(p.slice(k + 1)));
+      }
+      return;
+    }
+    const parts = String(cmd[3]).split(',');
+    if (parts.length !== (letter === 'Q' ? 4 : 3)) throw new Error(`bad arguments in command ${letter}`);
+    out.u8(letter === 'Q' ? 25 : 26);
+    out.uv(cmd[1]);
+    out.uv(cmd[2]);
+    out.f64(Number(parts[0]));
+    out.f64(Number(parts[1]));
+    if (letter === 'Q') {
+      out.uv(Number(parts[2]));
+      out.uv(Number(parts[3]));
+    } else out.str(parts[2]);
     return;
   }
   if (letter === 'H') {
