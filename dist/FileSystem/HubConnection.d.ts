@@ -51,6 +51,7 @@ export declare class HubConnection {
     private readonly recentChanges;
     private readonly localChanges;
     private tick;
+    private check;
     /** the order of the changes of the hub (4.4.0): pushes older than a local change not answered yet are kept aside */
     readonly order: ChangeOrder;
     /** while resyncing: the changes up to this tick were taken by the hub (a request that left after them answered) */
@@ -94,6 +95,10 @@ export declare class HubConnection {
     rejectedByHub(session: unknown, error: any): void;
     /** the version of the hub, from the PowerBy header of an answer ("SpinalHub v4.3.0") */
     noteHubVersion(powerBy: unknown): void;
+    /** the answer to a load if different (H): the branches the hub has the same */
+    resyncSame(cb: number, ids: number[]): void;
+    /** a value pushed by the hub (another client changed it) */
+    notePushed(id: number): void;
     /** no request leaves anymore and the long poll never resolves */
     close(): void;
     /**

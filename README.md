@@ -225,6 +225,16 @@ replaced the change on the screen, and the hub, which kept the change, never sen
 value until the next change of the item. With SpinalHub 4.4.0, in binary or JSON, the hub says the order of the changes
 and of the values it sends: a value older than a change of the program not answered yet is dropped. Nothing to set.
 
+After a restart of the hub, the program loads back every model it holds, in full. A check mode prepares loading back
+only what changed: the program sends the hash of what it holds, the hub (SpinalHub 4.4.0 with resync hashes) says what
+it has the same, the models are still loaded in full, and the program checks that nothing the hub said was the same
+changed. It logs what would have been saved and any difference the hashes missed, which must stay at 0.
+
+```js
+FileSystem.resync_hashes = 'check'; // or SPINAL_RESYNC_HASHES=check in the environment (Node)
+FileSystem.resync_hashes = 'off';   // the default
+```
+
 ## Models in memory
 
 A program keeps every model it loaded from the hub. Since 2.5.27 it can keep

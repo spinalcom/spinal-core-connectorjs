@@ -53,7 +53,7 @@ exports.__esModule = true;
 exports.binaryToText = exports.CommandWriter = exports.encodeValue = void 0;
 var CODE = { s: 1, S: 2, U: 3, E: 4, l: 5, L: 6, r: 7, R: 8, T: 9, h: 10, N: 11 };
 // arguments of the text commands, in order : n a number, s a word (as for the hub)
-var ARGS = { C: 'ns', N: 'ns', L: 'ns', U: 'ns', R: 'ns', T: 'ns', l: 'nn', r: 'nn', h: 'nnss', s: 's', S: 'n', E: '' };
+var ARGS = { C: 'ns', N: 'ns', L: 'ns', U: 'ns', R: 'ns', T: 'ns', l: 'nn', r: 'nn', h: 'nnss', H: 'nns', s: 's', S: 'n', E: '' };
 /**
  * encodeURI, which throws on half of a surrogate pair (an emoji cut in two) : the half is sent as U+FFFD.
  * A throw here stopped every change after it, for good. The text of a Str in a request.
@@ -381,6 +381,29 @@ function binaryCommand(out, cmd) {
         out.u8(18);
         out.uv(cmd[1]);
         out.str(cmd[3]);
+        return;
+    }
+    if (letter === 'H') {
+        // load if different (SpinalHub docs/feature-resync-hashes.md): mode, then each branch id and its 16 bytes
+        var parts = String(cmd[3]).split(',');
+        out.u8(19);
+        out.uv(cmd[1]);
+        out.uv(cmd[2]);
+        out.str(parts[0]);
+        out.uv(parts.length - 1);
+        for (var i = 1; i < parts.length; i++) {
+            var _a = __read(parts[i].split(':'), 2), id = _a[0], hex = _a[1];
+            if (!/^\d{1,16}$/.test(id) || !/^[0-9a-f]{32}$/.test(hex))
+                throw new Error('bad branch in command H');
+            out.uv(Number(id));
+            for (var w = 0; w < 4; w++) {
+                var word = parseInt(hex.slice(8 * w, 8 * w + 8), 16);
+                out.u8(word & 0xff);
+                out.u8((word >>> 8) & 0xff);
+                out.u8((word >>> 16) & 0xff);
+                out.u8((word >>> 24) & 0xff);
+            }
+        }
         return;
     }
     out.u8(CODE[letter]);

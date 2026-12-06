@@ -213,6 +213,25 @@ export class FileSystem {
    */
   public static resync_batch_size: number = 1000;
   /**
+   * the resync hashes (SpinalHub 4.4.0, docs/feature-resync-hashes.md). 'check': the models are loaded back in full
+   * as with 'off', each with the hashes of its branches; the hub says which branches it has the same, and once the
+   * load is applied the connector checks those were unchanged, then logs what loading only the others would have
+   * saved and any miss (getStatus().lastResync.check). In Node, the environment variable SPINAL_RESYNC_HASHES sets it.
+   * @static
+   * @type {('off' | 'check')}
+   * @default 'off'
+   * @memberof FileSystem
+   */
+  public static resync_hashes: 'off' | 'check' = readResyncHashes();
+  /**
+   * the resync hashes: a hash is sent for the root and for every model holding at least this many models
+   * @static
+   * @type {number}
+   * @default 32
+   * @memberof FileSystem
+   */
+  public static resync_hash_branch: number = 32;
+  /**
    * ms : the models a program changed during the last replay_window before the
    * hub restarted are sent again, a restarting hub drops the changes it
    * acknowledged during its last seconds. 0 disables it.
@@ -370,6 +389,8 @@ export class FileSystem {
   public _session_num: number = -2;
   /** the version of the hub [major, minor, patch], from the PowerBy header of its answers, null until known */
   public _hub_version: number[] | null = null;
+  /** the features the hub names in PowerBy, in parentheses after its version ("SpinalHub v4.4.0 (resync-hashes)") */
+  public _hub_features: string[] = [];
   public _num_inst: number;
   static _in_mk_chan_eval = false;
   _axiosInst: AxiosInstance;
@@ -451,6 +472,11 @@ export class FileSystem {
   /** the hub sends the data of the loads through the long poll when asked (SpinalHub 4.4.0) */
   _hub_loads_in_channel(): boolean {
     return FileSystem.load_channel && this._hub_reads_commands();
+  }
+
+  /** the hub answers the load if different (H) with the branches it has the same */
+  _hub_has_resync_hashes(): boolean {
+    return this._hub_features.includes('resync-hashes');
   }
 
   _hub_reads_session_header(): boolean {
@@ -1081,7 +1107,11 @@ export class FileSystem {
             (FileSystem as any)._timeout_send_func();
           },
           poll: () => undefined,
+          same: (cb, ids) => {
+            if (this._hub) this._hub.resyncSame?.(cb, ids);
+          },
           seq: (id, n) => {
+            if (fromPush && this._hub) this._hub.notePushed?.(id);
             if (order === undefined) return;
             if (fromPush) order.pushed(id, n, FileSystem._models.get(id));
             else order.changeAnswered(id, n);
@@ -1599,4 +1629,10 @@ function connectorVersion(): string {
 
 function share_command(server_id: number, share_type: number, targetName: string, file_name: string): string {
   return `h ${server_id} ${share_type} ${encodeURI(targetName)} ${encodeURI(file_name)} `;
+}
+
+/** FileSystem.resync_hashes from SPINAL_RESYNC_HASHES (Node), 'off' otherwise */
+function readResyncHashes(): 'off' | 'check' {
+  const env = typeof process !== 'undefined' && process.env ? process.env.SPINAL_RESYNC_HASHES : undefined;
+  return env === 'check' ? 'check' : 'off';
 }

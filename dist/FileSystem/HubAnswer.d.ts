@@ -34,6 +34,8 @@ export interface AnswerTarget {
     seq?(id: number, order: number): void;
     /** the model the values of id set: by default model(id); something standing for it to keep them aside or drop them */
     values?(id: number): any;
+    /** load if different (H): the branches of the load cb whose hash the hub has the same (SpinalHub 4.4.0) */
+    same?(cb: number, ids: number[]): void;
 }
 export declare const BINARY_CONTENT_TYPE = "application/x-spinal-answer";
 export declare const JSON_CONTENT_TYPE = "application/json";

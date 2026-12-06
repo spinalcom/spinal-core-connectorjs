@@ -112,6 +112,7 @@ var waitTimeout_1 = require("../Utils/waitTimeout");
 var FileSystem_1 = require("./FileSystem");
 var HubAnswer_1 = require("./HubAnswer");
 var ChangeOrder_1 = require("./ChangeOrder");
+var ResyncCheck_1 = require("./ResyncCheck");
 /** a model changed locally that waits for a next request */
 var waitsToBeSent = function (model) { return FileSystem_1.FileSystem._objects_to_send.has(model.model_id); };
 // values of FileSystem._session_num before the hub gave a session
@@ -183,6 +184,8 @@ var HubConnection = /** @class */ (function () {
         // the models changed locally while resyncing, with the tick of their change
         this.localChanges = new Map();
         this.tick = 0;
+        // FileSystem.resync_hashes 'check', while resyncing: the models loaded back compared with what the hub had the same
+        this.check = null;
         /** the order of the changes of the hub (4.4.0): pushes older than a local change not answered yet are kept aside */
         this.order = new ChangeOrder_1.ChangeOrder(waitsToBeSent);
         /** while resyncing: the changes up to this tick were taken by the hub (a request that left after them answered) */
@@ -266,8 +269,21 @@ var HubConnection = /** @class */ (function () {
         if (typeof powerBy !== 'string')
             return;
         var match = /(\d+)\.(\d+)\.(\d+)/.exec(powerBy);
-        if (match)
+        if (match) {
             this.fs._hub_version = [Number(match[1]), Number(match[2]), Number(match[3])];
+            var features = /\(([^)]*)\)/.exec(powerBy.slice(match.index));
+            this.fs._hub_features = features ? features[1].split(/[\s,]+/).filter(Boolean) : [];
+        }
+    };
+    /** the answer to a load if different (H): the branches the hub has the same */
+    HubConnection.prototype.resyncSame = function (cb, ids) {
+        if (this.check)
+            this.check.same(cb, ids);
+    };
+    /** a value pushed by the hub (another client changed it) */
+    HubConnection.prototype.notePushed = function (id) {
+        if (this.check)
+            this.check.pushedValue(id);
     };
     /** no request leaves anymore and the long poll never resolves */
     HubConnection.prototype.close = function () {
@@ -490,6 +506,8 @@ var HubConnection = /** @class */ (function () {
         }
         if (this.resyncing)
             this.localChanges.set(model, ++this.tick);
+        if (this.check)
+            this.check.localChange(model);
     };
     HubConnection.prototype.applyResponse = function (responseText, protectFrom) {
         var e_2, _a;
@@ -813,7 +831,7 @@ var HubConnection = /** @class */ (function () {
      */
     HubConnection.prototype.resync = function (generation) {
         return __awaiter(this, void 0, void 0, function () {
-            var startedAt, roots, missing, loggedAt, _loop_2, this_2, i, state_2, types, _a, _b, _c, type, type, gone;
+            var startedAt, roots, check, missing, loggedAt, _loop_2, this_2, i, state_2, checked, types, _a, _b, _c, type, type, log, gone;
             var e_6, _d;
             return __generator(this, function (_e) {
                 switch (_e.label) {
@@ -824,6 +842,10 @@ var HubConnection = /** @class */ (function () {
                         this.setState('resyncing');
                         roots = collectRoots();
                         console.log("[hub] loading back ".concat(roots.length, " models to follow their changes again..."));
+                        check = FileSystem_1.FileSystem.resync_hashes === 'check' ? new ResyncCheck_1.ResyncCheck(FileSystem_1.FileSystem.resync_hash_branch) : null;
+                        if (check && !this.fs._hub_has_resync_hashes())
+                            console.log('[hub] resync check: the hub has no resync hashes, loads in full only');
+                        this.check = check && this.fs._hub_has_resync_hashes() ? check : null;
                         missing = [];
                         loggedAt = startedAt;
                         _loop_2 = function (i) {
@@ -862,8 +884,13 @@ var HubConnection = /** @class */ (function () {
                         i += FileSystem_1.FileSystem.resync_batch_size;
                         return [3 /*break*/, 1];
                     case 4:
-                        if (generation !== this.generation || this.closed)
+                        if (generation !== this.generation || this.closed) {
+                            if (this.check === check)
+                                this.check = null;
                             return [2 /*return*/];
+                        }
+                        checked = this.check;
+                        this.check = null;
                         types = {};
                         try {
                             for (_a = __values(FileSystem_1.FileSystem._type_callbacks), _b = _a.next(); !_b.done; _b = _a.next()) {
@@ -884,12 +911,11 @@ var HubConnection = /** @class */ (function () {
                             FileSystem_1.FileSystem._send_data_to_hub_debounced();
                         this.resyncing = false;
                         this.localChanges.clear();
-                        this.lastResync = {
-                            at: Date.now(),
-                            durationMs: Date.now() - startedAt,
-                            reloaded: roots.length,
-                            missing: missing.length
-                        };
+                        this.lastResync = __assign({ at: Date.now(), durationMs: Date.now() - startedAt, reloaded: roots.length, missing: missing.length }, (checked ? { check: checked.result } : {}));
+                        if (checked) {
+                            log = checked.result.misses > 0 ? console.warn : console.log;
+                            log("[hub] resync check: ".concat(checked.summary()));
+                        }
                         if (this.state === 'resyncing')
                             this.setState('connected');
                         gone = missing.length
@@ -904,15 +930,20 @@ var HubConnection = /** @class */ (function () {
     };
     /** resolves, for each id, with false when the hub does not know it anymore */
     HubConnection.prototype.loadBack = function (ids) {
+        var _this = this;
         var commands = '';
         var loaded = ids.map(function (id) {
             return new Promise(function (resolve) {
                 var nb = FileSystem_1.FileSystem._nb_callbacks++;
+                var check = _this.check;
                 FileSystem_1.FileSystem._callbacks[nb] = function (model, isError) {
                     delete FileSystem_1.FileSystem._callbacks[nb];
+                    if (check)
+                        safely(function () { return check.loaded(nb); }, 'checking the resync hashes');
                     resolve(!isError && model != null);
                 };
-                commands += "l ".concat(nb, " ").concat(id, " ");
+                var model = check ? FileSystem_1.FileSystem._models.get(id) : undefined;
+                commands += check && model ? check.command(nb, model) : "l ".concat(nb, " ").concat(id, " ");
             });
         });
         this.pendingLoads += commands;

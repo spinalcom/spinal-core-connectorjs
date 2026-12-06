@@ -31,5 +31,34 @@ export interface IConnectionStatus {
         reloaded: number;
         /** models in memory the hub does not know anymore */
         missing: number;
+        /** FileSystem.resync_hashes 'check': what loading only the branches that differ would have done */
+        check?: IResyncCheck;
     } | null;
+}
+/**
+ * The check of the resync hashes (FileSystem.resync_hashes = 'check'): the models are loaded back in full, as without
+ * it, and compared with what the hub said it had the same.
+ */
+export interface IResyncCheck {
+    /** models walked (the roots loaded back and everything they hold) */
+    models: number;
+    /** of them, those the hub had the same: they would not have been sent */
+    wouldSkip: number;
+    /** branch hashes sent */
+    branches: number;
+    /** ms spent hashing */
+    hashMs: number;
+    /** models the hub had the same that the full load changed: the hash missed a difference (must stay 0) */
+    misses: number;
+    /** the same, but another client changed them meanwhile (pushed): not a fault */
+    changedByOthers: number;
+    /** the same, but this program changed them meanwhile: not a fault */
+    changedHere: number;
+    /** loads without the answer of the hub (a hub without the hashes, or answers in JavaScript) */
+    noVerdict: number;
+    /** the first misses: id, type */
+    examples: {
+        id: number;
+        type: string;
+    }[];
 }

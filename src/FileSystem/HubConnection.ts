@@ -34,6 +34,7 @@ import { FileSystem } from './FileSystem';
 import type { CommandWriter } from './HubCommands';
 import { readAnswer, type HubAnswer } from './HubAnswer';
 import { ChangeOrder } from './ChangeOrder';
+import { ResyncCheck } from './ResyncCheck';
 
 /** a model changed locally that waits for a next request */
 const waitsToBeSent = (model: Model): boolean => FileSystem._objects_to_send.has(model.model_id);
@@ -128,6 +129,8 @@ export class HubConnection {
   // the models changed locally while resyncing, with the tick of their change
   private readonly localChanges = new Map<Model, number>();
   private tick = 0;
+  // FileSystem.resync_hashes 'check', while resyncing: the models loaded back compared with what the hub had the same
+  private check: ResyncCheck | null = null;
   /** the order of the changes of the hub (4.4.0): pushes older than a local change not answered yet are kept aside */
   readonly order = new ChangeOrder(waitsToBeSent);
   /** while resyncing: the changes up to this tick were taken by the hub (a request that left after them answered) */
@@ -233,7 +236,21 @@ export class HubConnection {
   noteHubVersion(powerBy: unknown): void {
     if (typeof powerBy !== 'string') return;
     const match = /(\d+)\.(\d+)\.(\d+)/.exec(powerBy);
-    if (match) this.fs._hub_version = [Number(match[1]), Number(match[2]), Number(match[3])];
+    if (match) {
+      this.fs._hub_version = [Number(match[1]), Number(match[2]), Number(match[3])];
+      const features = /\(([^)]*)\)/.exec(powerBy.slice(match.index));
+      this.fs._hub_features = features ? features[1].split(/[\s,]+/).filter(Boolean) : [];
+    }
+  }
+
+  /** the answer to a load if different (H): the branches the hub has the same */
+  resyncSame(cb: number, ids: number[]): void {
+    if (this.check) this.check.same(cb, ids);
+  }
+
+  /** a value pushed by the hub (another client changed it) */
+  notePushed(id: number): void {
+    if (this.check) this.check.pushedValue(id);
   }
 
   /** no request leaves anymore and the long poll never resolves */
@@ -394,6 +411,7 @@ export class HubConnection {
       }
     }
     if (this.resyncing) this.localChanges.set(model, ++this.tick);
+    if (this.check) this.check.localChange(model);
   }
 
   private applyResponse(responseText: HubAnswer, protectFrom?: number): void {
@@ -671,6 +689,9 @@ export class HubConnection {
     this.setState('resyncing');
     const roots = collectRoots();
     console.log(`[hub] loading back ${roots.length} models to follow their changes again...`);
+    const check = FileSystem.resync_hashes === 'check' ? new ResyncCheck(FileSystem.resync_hash_branch) : null;
+    if (check && !this.fs._hub_has_resync_hashes()) console.log('[hub] resync check: the hub has no resync hashes, loads in full only');
+    this.check = check && this.fs._hub_has_resync_hashes() ? check : null;
 
     const missing: number[] = [];
     let loggedAt = startedAt;
@@ -685,7 +706,12 @@ export class HubConnection {
         console.log(`[hub] loaded back ${i + batch.length}/${roots.length} models`);
       }
     }
-    if (generation !== this.generation || this.closed) return;
+    if (generation !== this.generation || this.closed) {
+      if (this.check === check) this.check = null;
+      return;
+    }
+    const checked = this.check;
+    this.check = null;
 
     // the subscriptions to every model of a type belong to the session too
     const types: { [type: string]: boolean } = {};
@@ -700,7 +726,12 @@ export class HubConnection {
       durationMs: Date.now() - startedAt,
       reloaded: roots.length,
       missing: missing.length,
+      ...(checked ? { check: checked.result } : {}),
     };
+    if (checked) {
+      const log = checked.result.misses > 0 ? console.warn : console.log;
+      log(`[hub] resync check: ${checked.summary()}`);
+    }
     if (this.state === 'resyncing') this.setState('connected');
     const gone = missing.length
       ? `, ${missing.length} no longer exist on the hub (${missing.slice(0, 5).join(', ')}${missing.length > 5 ? ', ...' : ''})`
@@ -718,11 +749,14 @@ export class HubConnection {
       (id) =>
         new Promise<boolean>((resolve) => {
           const nb = FileSystem._nb_callbacks++;
+          const check = this.check;
           FileSystem._callbacks[nb] = (model: Model, isError?: boolean | string): void => {
             delete FileSystem._callbacks[nb];
+            if (check) safely(() => check.loaded(nb), 'checking the resync hashes');
             resolve(!isError && model != null);
           };
-          commands += `l ${nb} ${id} `;
+          const model = check ? FileSystem._models.get(id) : undefined;
+          commands += check && model ? check.command(nb, model) : `l ${nb} ${id} `;
         })
     );
     this.pendingLoads += commands;

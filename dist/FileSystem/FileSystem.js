@@ -148,6 +148,8 @@ var FileSystem = /** @class */ (function () {
         this._session_num = -2;
         /** the version of the hub [major, minor, patch], from the PowerBy header of its answers, null until known */
         this._hub_version = null;
+        /** the features the hub names in PowerBy, in parentheses after its version ("SpinalHub v4.4.0 (resync-hashes)") */
+        this._hub_features = [];
         this._protocol = protocol ? protocol : 'http:';
         this._url = url;
         this._port = port;
@@ -199,6 +201,10 @@ var FileSystem = /** @class */ (function () {
     /** the hub sends the data of the loads through the long poll when asked (SpinalHub 4.4.0) */
     FileSystem.prototype._hub_loads_in_channel = function () {
         return FileSystem.load_channel && this._hub_reads_commands();
+    };
+    /** the hub answers the load if different (H) with the branches it has the same */
+    FileSystem.prototype._hub_has_resync_hashes = function () {
+        return this._hub_features.includes('resync-hashes');
     };
     FileSystem.prototype._hub_reads_session_header = function () {
         var v = this._hub_version;
@@ -634,6 +640,7 @@ var FileSystem = /** @class */ (function () {
      */
     FileSystem.prototype._eval_hub_answer = function (responseText, withCallbacks, afterEval, fromPush) {
         var e_3, _a, e_4, _b;
+        var _this = this;
         if (fromPush === void 0) { fromPush = false; }
         if (!responseText)
             return;
@@ -692,7 +699,15 @@ var FileSystem = /** @class */ (function () {
                         FileSystem._timeout_send_func();
                     },
                     poll: function () { return undefined; },
+                    same: function (cb, ids) {
+                        var _a, _b;
+                        if (_this._hub)
+                            (_b = (_a = _this._hub).resyncSame) === null || _b === void 0 ? void 0 : _b.call(_a, cb, ids);
+                    },
                     seq: function (id, n) {
+                        var _a, _b;
+                        if (fromPush && _this._hub)
+                            (_b = (_a = _this._hub).notePushed) === null || _b === void 0 ? void 0 : _b.call(_a, id);
                         if (order === undefined)
                             return;
                         if (fromPush)
@@ -1408,6 +1423,25 @@ var FileSystem = /** @class */ (function () {
      */
     FileSystem.resync_batch_size = 1000;
     /**
+     * the resync hashes (SpinalHub 4.4.0, docs/feature-resync-hashes.md). 'check': the models are loaded back in full
+     * as with 'off', each with the hashes of its branches; the hub says which branches it has the same, and once the
+     * load is applied the connector checks those were unchanged, then logs what loading only the others would have
+     * saved and any miss (getStatus().lastResync.check). In Node, the environment variable SPINAL_RESYNC_HASHES sets it.
+     * @static
+     * @type {('off' | 'check')}
+     * @default 'off'
+     * @memberof FileSystem
+     */
+    FileSystem.resync_hashes = readResyncHashes();
+    /**
+     * the resync hashes: a hash is sent for the root and for every model holding at least this many models
+     * @static
+     * @type {number}
+     * @default 32
+     * @memberof FileSystem
+     */
+    FileSystem.resync_hash_branch = 32;
+    /**
      * ms : the models a program changed during the last replay_window before the
      * hub restarted are sent again, a restarting hub drops the changes it
      * acknowledged during its last seconds. 0 disables it.
@@ -1605,5 +1639,10 @@ function connectorVersion() {
 }
 function share_command(server_id, share_type, targetName, file_name) {
     return "h ".concat(server_id, " ").concat(share_type, " ").concat(encodeURI(targetName), " ").concat(encodeURI(file_name), " ");
+}
+/** FileSystem.resync_hashes from SPINAL_RESYNC_HASHES (Node), 'off' otherwise */
+function readResyncHashes() {
+    var env = typeof process !== 'undefined' && process.env ? process.env.SPINAL_RESYNC_HASHES : undefined;
+    return env === 'check' ? 'check' : 'off';
 }
 //# sourceMappingURL=FileSystem.js.map

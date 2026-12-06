@@ -59,6 +59,8 @@ export interface AnswerTarget {
   seq?(id: number, order: number): void;
   /** the model the values of id set: by default model(id); something standing for it to keep them aside or drop them */
   values?(id: number): any;
+  /** load if different (H): the branches of the load cb whose hash the hub has the same (SpinalHub 4.4.0) */
+  same?(cb: number, ids: number[]): void;
 }
 
 export const BINARY_CONTENT_TYPE = 'application/x-spinal-answer';
@@ -331,6 +333,13 @@ export function applyBinary(data: Uint8Array, target: AnswerTarget): number {
         if (target.seq) target.seq(id, order);
         break;
       }
+      case 16: {
+        const cb = uv();
+        const ids: number[] = [];
+        for (let n = uv(); n > 0; n--) ids.push(uv());
+        if (target.same) target.same(cb, ids);
+        break;
+      }
       default:
         fail(`unknown operation ${op}`);
     }
@@ -366,6 +375,12 @@ export function applyJson(doc: any, target: AnswerTarget): number {
   for (const q of list('q')) {
     if (!(q instanceof Array) || !isId(q[0]) || !isId(q[1])) throw new AnswerError('JSON answer: q');
     if (target.seq) target.seq(q[0], q[1]);
+  }
+  for (const h of list('h')) {
+    if (!(h instanceof Array) || !isId(h[0]) || !(h[1] instanceof Array) || !h[1].every(isId)) {
+      throw new AnswerError('JSON answer: h');
+    }
+    if (target.same) target.same(h[0], h[1]);
   }
   const models = list('m');
   for (const e of models) {
