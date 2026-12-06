@@ -8,6 +8,7 @@ import type { IResyncCheck } from '../interfaces/IConnectionStatus';
  * proves they are right before they are used.
  */
 export declare class ResyncCheck {
+    readonly mode: 'check' | 'on';
     private readonly walk;
     private readonly loads;
     private readonly verdicts;
@@ -15,7 +16,8 @@ export declare class ResyncCheck {
     private readonly pushed;
     private readonly tmp;
     readonly result: IResyncCheck;
-    constructor(minBranch: number);
+    /** mode 'on': the hub does not send the branches it has the same (nothing to compare, only counted) */
+    constructor(minBranch: number, mode?: 'check' | 'on');
     /** the command loading root back with its hashes, for the callback cb */
     command(cb: number, root: Model): string;
     /** the answer of the hub: the branches of cb it has the same */

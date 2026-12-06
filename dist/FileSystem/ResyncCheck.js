@@ -44,7 +44,10 @@ var ResyncHash_1 = require("./ResyncHash");
  * proves they are right before they are used.
  */
 var ResyncCheck = /** @class */ (function () {
-    function ResyncCheck(minBranch) {
+    /** mode 'on': the hub does not send the branches it has the same (nothing to compare, only counted) */
+    function ResyncCheck(minBranch, mode) {
+        if (mode === void 0) { mode = 'check'; }
+        this.mode = mode;
         // by callback: the range of the root in walk.models and its branches
         this.loads = new Map();
         this.verdicts = new Map();
@@ -52,6 +55,7 @@ var ResyncCheck = /** @class */ (function () {
         this.pushed = new Set();
         this.tmp = new Uint32Array(4);
         this.result = {
+            mode: 'check',
             models: 0,
             wouldSkip: 0,
             branches: 0,
@@ -63,6 +67,7 @@ var ResyncCheck = /** @class */ (function () {
             examples: []
         };
         this.walk = new ResyncHash_1.BranchWalk(minBranch);
+        this.result.mode = mode;
     }
     /** the command loading root back with its hashes, for the callback cb */
     ResyncCheck.prototype.command = function (cb, root) {
@@ -77,7 +82,7 @@ var ResyncCheck = /** @class */ (function () {
         var branches = index === start ? walk.branches.slice(first) : [{ index: index, end: index + 1 }];
         if (index === start)
             this.loads.set(cb, { start: start, end: end, branches: branches });
-        var text = "H ".concat(cb, " ").concat(root._server_id, " check");
+        var text = "H ".concat(cb, " ").concat(root._server_id, " ").concat(this.mode);
         try {
             for (var branches_1 = __values(branches), branches_1_1 = branches_1.next(); !branches_1_1.done; branches_1_1 = branches_1.next()) {
                 var b = branches_1_1.value;
@@ -138,6 +143,9 @@ var ResyncCheck = /** @class */ (function () {
             if (around.length === 0 || !around[around.length - 1].skipped || walk.opaque[i])
                 continue;
             this.result.wouldSkip++;
+            // not sent: unchanged unless changed here or pushed since (no comparison)
+            if (this.mode === 'on')
+                continue;
             var model = walk.models[i];
             var now = (0, ResyncHash_1.ownHash)(model, this.tmp);
             if (now === undefined || (0, ResyncHash_1.sameHash)(now, walk.ownOf(i)))
@@ -158,6 +166,12 @@ var ResyncCheck = /** @class */ (function () {
     ResyncCheck.prototype.summary = function () {
         var r = this.result;
         var pct = r.models > 0 ? ((100 * r.wouldSkip) / r.models).toFixed(1) : '0';
+        if (r.mode === 'on') {
+            var on = "".concat(r.models, " models, ").concat(r.wouldSkip, " (").concat(pct, "%) not sent by the hub (the same), ").concat(r.branches, " hashes sent, ").concat(r.hashMs, " ms hashing");
+            if (r.noVerdict)
+                on += ", ".concat(r.noVerdict, " loads without the answer of the hub");
+            return on;
+        }
         var line = "".concat(r.models, " models, ").concat(r.wouldSkip, " (").concat(pct, "%) would not have been sent, ").concat(r.branches, " hashes sent, ").concat(r.hashMs, " ms hashing, ").concat(r.misses, " misses");
         if (r.changedByOthers)
             line += ", ".concat(r.changedByOthers, " changed by other clients meanwhile");

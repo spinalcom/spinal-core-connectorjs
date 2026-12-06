@@ -43,6 +43,7 @@ export class ResyncCheck {
   private readonly pushed = new Set<number>();
   private readonly tmp = new Uint32Array(4);
   readonly result: IResyncCheck = {
+    mode: 'check',
     models: 0,
     wouldSkip: 0,
     branches: 0,
@@ -54,8 +55,10 @@ export class ResyncCheck {
     examples: [],
   };
 
-  constructor(minBranch: number) {
+  /** mode 'on': the hub does not send the branches it has the same (nothing to compare, only counted) */
+  constructor(minBranch: number, readonly mode: 'check' | 'on' = 'check') {
     this.walk = new BranchWalk(minBranch);
+    this.result.mode = mode;
   }
 
   /** the command loading root back with its hashes, for the callback cb */
@@ -69,7 +72,7 @@ export class ResyncCheck {
     // a root another root holds was walked with it: its own hash only, not checked
     const branches = index === start ? walk.branches.slice(first) : [{ index, end: index + 1 }];
     if (index === start) this.loads.set(cb, { start, end, branches });
-    let text = `H ${cb} ${root._server_id} check`;
+    let text = `H ${cb} ${root._server_id} ${this.mode}`;
     for (const b of branches) text += `,${walk.models[b.index]._server_id}:${hashHex(walk.hashOf(b.index))}`;
     this.result.branches += branches.length;
     this.result.models += end - start;
@@ -119,6 +122,8 @@ export class ResyncCheck {
       }
       if (around.length === 0 || !around[around.length - 1].skipped || walk.opaque[i]) continue;
       this.result.wouldSkip++;
+      // not sent: unchanged unless changed here or pushed since (no comparison)
+      if (this.mode === 'on') continue;
       const model = walk.models[i];
       const now = ownHash(model, this.tmp);
       if (now === undefined || sameHash(now, walk.ownOf(i))) continue;
@@ -136,6 +141,11 @@ export class ResyncCheck {
   summary(): string {
     const r = this.result;
     const pct = r.models > 0 ? ((100 * r.wouldSkip) / r.models).toFixed(1) : '0';
+    if (r.mode === 'on') {
+      let on = `${r.models} models, ${r.wouldSkip} (${pct}%) not sent by the hub (the same), ${r.branches} hashes sent, ${r.hashMs} ms hashing`;
+      if (r.noVerdict) on += `, ${r.noVerdict} loads without the answer of the hub`;
+      return on;
+    }
     let line = `${r.models} models, ${r.wouldSkip} (${pct}%) would not have been sent, ${r.branches} hashes sent, ${r.hashMs} ms hashing, ${r.misses} misses`;
     if (r.changedByOthers) line += `, ${r.changedByOthers} changed by other clients meanwhile`;
     if (r.changedHere) line += `, ${r.changedHere} changed here meanwhile`;

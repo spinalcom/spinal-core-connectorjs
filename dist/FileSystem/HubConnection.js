@@ -831,7 +831,7 @@ var HubConnection = /** @class */ (function () {
      */
     HubConnection.prototype.resync = function (generation) {
         return __awaiter(this, void 0, void 0, function () {
-            var startedAt, roots, check, missing, loggedAt, _loop_2, this_2, i, state_2, checked, types, _a, _b, _c, type, type, log, gone;
+            var startedAt, roots, mode, check, missing, loggedAt, _loop_2, this_2, i, state_2, checked, types, _a, _b, _c, type, type, log, gone;
             var e_6, _d;
             return __generator(this, function (_e) {
                 switch (_e.label) {
@@ -842,9 +842,10 @@ var HubConnection = /** @class */ (function () {
                         this.setState('resyncing');
                         roots = collectRoots();
                         console.log("[hub] loading back ".concat(roots.length, " models to follow their changes again..."));
-                        check = FileSystem_1.FileSystem.resync_hashes === 'check' ? new ResyncCheck_1.ResyncCheck(FileSystem_1.FileSystem.resync_hash_branch) : null;
+                        mode = FileSystem_1.FileSystem.resync_hashes;
+                        check = mode !== 'off' ? new ResyncCheck_1.ResyncCheck(FileSystem_1.FileSystem.resync_hash_branch, mode) : null;
                         if (check && !this.fs._hub_has_resync_hashes())
-                            console.log('[hub] resync check: the hub has no resync hashes, loads in full only');
+                            console.log("[hub] resync ".concat(mode === 'on' ? 'hashes' : 'check', ": the hub has no resync hashes, loads in full only"));
                         this.check = check && this.fs._hub_has_resync_hashes() ? check : null;
                         missing = [];
                         loggedAt = startedAt;
@@ -914,7 +915,7 @@ var HubConnection = /** @class */ (function () {
                         this.lastResync = __assign({ at: Date.now(), durationMs: Date.now() - startedAt, reloaded: roots.length, missing: missing.length }, (checked ? { check: checked.result } : {}));
                         if (checked) {
                             log = checked.result.misses > 0 ? console.warn : console.log;
-                            log("[hub] resync check: ".concat(checked.summary()));
+                            log("[hub] resync ".concat(checked.mode === 'on' ? 'hashes' : 'check', ": ").concat(checked.summary()));
                         }
                         if (this.state === 'resyncing')
                             this.setState('connected');

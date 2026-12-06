@@ -689,8 +689,9 @@ export class HubConnection {
     this.setState('resyncing');
     const roots = collectRoots();
     console.log(`[hub] loading back ${roots.length} models to follow their changes again...`);
-    const check = FileSystem.resync_hashes === 'check' ? new ResyncCheck(FileSystem.resync_hash_branch) : null;
-    if (check && !this.fs._hub_has_resync_hashes()) console.log('[hub] resync check: the hub has no resync hashes, loads in full only');
+    const mode = FileSystem.resync_hashes;
+    const check = mode !== 'off' ? new ResyncCheck(FileSystem.resync_hash_branch, mode) : null;
+    if (check && !this.fs._hub_has_resync_hashes()) console.log(`[hub] resync ${mode === 'on' ? 'hashes' : 'check'}: the hub has no resync hashes, loads in full only`);
     this.check = check && this.fs._hub_has_resync_hashes() ? check : null;
 
     const missing: number[] = [];
@@ -730,7 +731,7 @@ export class HubConnection {
     };
     if (checked) {
       const log = checked.result.misses > 0 ? console.warn : console.log;
-      log(`[hub] resync check: ${checked.summary()}`);
+      log(`[hub] resync ${checked.mode === 'on' ? 'hashes' : 'check'}: ${checked.summary()}`);
     }
     if (this.state === 'resyncing') this.setState('connected');
     const gone = missing.length

@@ -171,13 +171,15 @@ export declare class FileSystem {
      * the resync hashes (SpinalHub 4.4.0, docs/feature-resync-hashes.md). 'check': the models are loaded back in full
      * as with 'off', each with the hashes of its branches; the hub says which branches it has the same, and once the
      * load is applied the connector checks those were unchanged, then logs what loading only the others would have
-     * saved and any miss (getStatus().lastResync.check). In Node, the environment variable SPINAL_RESYNC_HASHES sets it.
+     * saved and any miss (getStatus().lastResync.check). 'on': the hub does not send the branches it has the same, it
+     * only follows them (it sends their later changes); a hub without the hashes loads in full. In Node, the
+     * environment variable SPINAL_RESYNC_HASHES sets it.
      * @static
-     * @type {('off' | 'check')}
+     * @type {('off' | 'check' | 'on')}
      * @default 'off'
      * @memberof FileSystem
      */
-    static resync_hashes: 'off' | 'check';
+    static resync_hashes: 'off' | 'check' | 'on';
     /**
      * the resync hashes: a hash is sent for the root and for every model holding at least this many models
      * @static

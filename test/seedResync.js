@@ -60,6 +60,6 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     await sleep(50);
   }
   await sleep(300);
-  console.log(JSON.stringify({ name5: nodes[5].name._server_id, value7: nodes[7].value._server_id, s: root.s._server_id }));
+  console.log(JSON.stringify({ name5: nodes[5].name._server_id, value7: nodes[7].value._server_id, name10: nodes[10].name._server_id, s: root.s._server_id }));
   process.exit(0);
 })();

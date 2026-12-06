@@ -29,87 +29,15 @@
 
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { execFile, spawn } = require('child_process');
+const { execFile } = require('child_process');
 const fs = require('fs');
-const http = require('http');
-const net = require('net');
 const os = require('os');
 const path = require('path');
 const { spinalCore, FileSystem } = require('..');
 // the format of the requests (binary by default): SPINAL_REQUEST_FORMAT=json|text
 if (process.env.SPINAL_REQUEST_FORMAT) FileSystem.request_format = process.env.SPINAL_REQUEST_FORMAT;
 
-const hubBinary = process.env.SPINALHUB_BIN;
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const until = async (condition, ms) => {
-  const start = Date.now();
-  while (!condition()) {
-    if (Date.now() - start > ms) return false;
-    await sleep(50);
-  }
-  return true;
-};
-const freePort = () =>
-  new Promise((resolve) => {
-    const server = net.createServer().listen(0, '127.0.0.1', () => {
-      const { port } = server.address();
-      server.close(() => resolve(port));
-    });
-  });
-const canConnect = (port) =>
-  new Promise((resolve) => {
-    const socket = net.connect(port, '127.0.0.1');
-    socket.once('connect', () => (socket.destroy(), resolve(true)));
-    socket.once('error', () => resolve(false));
-  });
-
-class Hub {
-  constructor(dir, port, binaryPort) {
-    Object.assign(this, { dir, port, binaryPort, password: Math.random().toString(36).slice(2, 14), proc: null });
-  }
-  async start(env = {}) {
-    fs.mkdirSync(path.join(this.dir, 'memory'), { recursive: true });
-    fs.mkdirSync(path.join(this.dir, 'html'), { recursive: true });
-    this.proc = spawn(hubBinary, ['-b', 'html', '--db-file', 'memory/dump.db', '--db-dir', 'memory/data.db',
-      '-p', String(this.port), '-q', String(this.binaryPort), '-t', '2', '-x', this.password,
-      '-w', `${this.password}-root`, '-r', `${this.password}-user`, '-d', '*/2 * * * * *'],
-      { cwd: this.dir, stdio: 'ignore', env: { ...process.env, ...env } });
-    const startedAt = Date.now();
-    while (!(await canConnect(this.port))) {
-      if (this.proc.exitCode !== null) throw new Error('the hub exited at start');
-      if (Date.now() - startedAt > 20000) throw new Error('the hub did not start');
-      await sleep(50);
-    }
-  }
-  async stop() {
-    const proc = this.proc;
-    this.proc = null;
-    if (!proc || proc.exitCode !== null || proc.signalCode !== null) return;
-    const exited = new Promise((resolve) => proc.once('exit', resolve));
-    proc.kill('SIGTERM');
-    const killer = setTimeout(() => proc.kill('SIGKILL'), 20000);
-    await exited;
-    clearTimeout(killer);
-  }
-  post(body) {
-    return new Promise((resolve, reject) => {
-      const req = http.request({ host: '127.0.0.1', port: this.port, method: 'POST', path: '/sceen/_', agent: false }, (res) => {
-        let data = '';
-        res.on('data', (chunk) => (data += chunk));
-        res.on('end', () => resolve(data));
-      });
-      req.on('error', reject);
-      req.end(body);
-    });
-  }
-  /** another program changes models */
-  async change(commands) {
-    const session = (await this.post(`U 168 ${this.password} S 0 E `)).match(/_session_num = '([^']+)'/)[1];
-    return this.post(`s ${session} ${commands}E `);
-  }
-}
-
-const skip = hubBinary && fs.existsSync(hubBinary) ? false : 'set SPINALHUB_BIN to a spinalhub binary to run these tests';
+const { Hub, skip, sleep, until, freePort } = require('./realHub');
 
 describe('resync hashes, check mode', { skip, timeout: 240000 }, () => {
   let dir, hub, conn, root, ids;

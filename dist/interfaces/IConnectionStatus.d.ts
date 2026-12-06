@@ -36,19 +36,20 @@ export interface IConnectionStatus {
     } | null;
 }
 /**
- * The check of the resync hashes (FileSystem.resync_hashes = 'check'): the models are loaded back in full, as without
- * it, and compared with what the hub said it had the same.
+ * The resync hashes (FileSystem.resync_hashes). 'check': the models are loaded back in full, as without them, and
+ * compared with what the hub said it had the same. 'on': the hub did not send the branches it had the same.
  */
 export interface IResyncCheck {
+    mode: 'check' | 'on';
     /** models walked (the roots loaded back and everything they hold) */
     models: number;
-    /** of them, those the hub had the same: they would not have been sent */
+    /** of them, those the hub had the same: not sent ('on'), or would not have been ('check') */
     wouldSkip: number;
     /** branch hashes sent */
     branches: number;
     /** ms spent hashing */
     hashMs: number;
-    /** models the hub had the same that the full load changed: the hash missed a difference (must stay 0) */
+    /** 'check': models the hub had the same that the full load changed, the hash missed a difference (must stay 0) */
     misses: number;
     /** the same, but another client changed them meanwhile (pushed): not a fault */
     changedByOthers: number;
