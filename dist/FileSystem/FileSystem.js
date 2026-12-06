@@ -192,6 +192,10 @@ var FileSystem = /** @class */ (function () {
     FileSystem._ts_figures = function (cb, values) {
         FileSystem._ts_values(cb, false, values);
     };
+    /** the answer to a range of a text series: (date or ms, text) flat (also called by the JavaScript answers) */
+    FileSystem._ts_texts = function (cb, more, values) {
+        FileSystem._ts_values(cb, more, values);
+    };
     /**
      * the page is not on the origin of the hub (a cordova app, an absolute url_com) : a header would need a CORS
      * preflight, which the hubs before 4.2.14 refuse, the connector goes in the URL
@@ -730,6 +734,7 @@ var FileSystem = /** @class */ (function () {
                     },
                     seriesValues: function (cb, more, values) { return FileSystem._ts_values(cb, more, values); },
                     seriesFigures: function (cb, values) { return FileSystem._ts_figures(cb, values); },
+                    seriesTexts: function (cb, more, values) { return FileSystem._ts_texts(cb, more, values); },
                     seq: function (id, n) {
                         var _a, _b;
                         if (fromPush && _this._hub)

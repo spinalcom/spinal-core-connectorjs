@@ -276,10 +276,10 @@ export class FileSystem {
    */
   public static _callbacks: { [id: number]: SpinalLoadCallBack<Model> } = {};
   /** the range / figures commands of time series waiting for their answer (SpinalHub docs/feature-timeseries.md) */
-  public static _series_callbacks: Map<number, (values: number[], more: boolean, error: boolean) => void> = new Map();
+  public static _series_callbacks: Map<number, (values: any[], more: boolean, error: boolean) => void> = new Map();
 
   /** the answer to a range of a time series (also called by the JavaScript answers) */
-  static _ts_values(cb: number, more: boolean, values: number[]): void {
+  static _ts_values(cb: number, more: boolean, values: (number | string)[]): void {
     const f = FileSystem._series_callbacks.get(cb);
     if (f === undefined) return;
     FileSystem._series_callbacks.delete(cb);
@@ -289,6 +289,11 @@ export class FileSystem {
   /** the answer to the figures of a time series (also called by the JavaScript answers) */
   static _ts_figures(cb: number, values: number[]): void {
     FileSystem._ts_values(cb, false, values);
+  }
+
+  /** the answer to a range of a text series: (date or ms, text) flat (also called by the JavaScript answers) */
+  static _ts_texts(cb: number, more: boolean, values: (number | string)[]): void {
+    FileSystem._ts_values(cb, more, values);
   }
   /**
    * @static
@@ -1154,6 +1159,7 @@ export class FileSystem {
           },
           seriesValues: (cb, more, values) => FileSystem._ts_values(cb, more, values),
           seriesFigures: (cb, values) => FileSystem._ts_figures(cb, values),
+          seriesTexts: (cb, more, values) => FileSystem._ts_texts(cb, more, values),
           seq: (id, n) => {
             if (fromPush && this._hub) this._hub.notePushed?.(id);
             if (order === undefined) return;

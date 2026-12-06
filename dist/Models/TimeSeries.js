@@ -116,6 +116,8 @@ exports.__esModule = true;
 exports.TimeSeries = void 0;
 var FileSystem_1 = require("../FileSystem/FileSystem");
 var Model_1 = require("./Model");
+var KIND_LETTER = { number: 'n', boolean: 'b', text: 's' };
+var LETTER_KIND = { n: 'number', b: 'boolean', s: 'text' };
 var LETTER = {
     mean: 'm',
     meanPositive: 'p',
@@ -132,29 +134,37 @@ var ADD_BATCH = 20000;
 /**
  * A time series kept by the hub (SpinalHub 4.5.0, feature "timeseries"): the hub holds the values, this model only
  * its state (retention, count, first date, last date and value), updated by the hub at each round where values were
- * added: bind it to see them. The values are read with range / figures, added with add / insert.
+ * added: bind it to see them. The values are read with range / figures / durations, added with add / insert.
+ *
+ * The values are numbers, booleans or texts (`kind`, set at creation: `new TimeSeries(-1, 'text')`); booleans and
+ * texts need a hub naming "timeseries-types".
  */
 var TimeSeries = /** @class */ (function (_super) {
     __extends(TimeSeries, _super);
-    function TimeSeries(maxDay) {
+    function TimeSeries(maxDay, kind) {
         if (maxDay === void 0) { maxDay = -1; }
+        if (kind === void 0) { kind = 'number'; }
         var _this = _super.call(this) || this;
         /** 0 keeps nothing, < 0 everything, n the last n UTC days (as spinal-model-timeseries 1.x) */
         _this.maxDay = -1;
+        _this.kind = 'number';
         _this.count = 0;
         _this.firstDate = NaN;
         _this.lastDate = NaN;
+        /** NaN when empty (a text series: '') */
         _this.lastValue = NaN;
         _this._pending = [];
         _this._flushTimer = null;
         _this._flushWaiters = [];
         _this.maxDay = maxDay;
+        _this.kind = kind;
         return _this;
     }
     /** the state as an object */
     TimeSeries.prototype.get = function () {
         return {
             maxDay: this.maxDay,
+            kind: this.kind,
             count: this.count,
             firstDate: this.firstDate,
             lastDate: this.lastDate,
@@ -177,7 +187,10 @@ var TimeSeries = /** @class */ (function (_super) {
         if (date === void 0) { date = Date.now(); }
         return this.add([{ date: toMs(date), value: value }]);
     };
-    /** adds values; resolves once they are queued for the hub (sent with the next request) */
+    /**
+     * adds values; resolves once they are queued for the hub (sent with the next request). A text series takes texts
+     * (anything else as its text), a boolean series true / false (a number: true but 0), a number series numbers
+     */
     TimeSeries.prototype.add = function (values) {
         var e_1, _a;
         var _this = this;
@@ -186,7 +199,13 @@ var TimeSeries = /** @class */ (function (_super) {
                 var v = values_1_1.value;
                 if (isNaN(v.date))
                     continue;
-                this._pending.push(v.date, v.value);
+                var value = v.value;
+                if (this.kind === 'text')
+                    this._pending.push(v.date, encodeURIComponent(String(value)));
+                else if (this.kind === 'boolean')
+                    this._pending.push(v.date, typeof value === 'number' && isNaN(value) ? NaN : value ? 1 : 0);
+                else
+                    this._pending.push(v.date, Number(value));
             }
         }
         catch (e_1_1) { e_1 = { error: e_1_1 }; }
@@ -217,9 +236,36 @@ var TimeSeries = /** @class */ (function (_super) {
                     case 1:
                         flat = _a.sent();
                         values = [];
-                        for (i = 0; i + 1 < flat.values.length; i += 2)
-                            values.push({ date: flat.values[i], value: flat.values[i + 1] });
+                        for (i = 0; i + 1 < flat.values.length; i += 2) {
+                            values.push({ date: flat.values[i], value: this._valueOf(flat.values[i + 1]) });
+                        }
                         return [2 /*return*/, { values: values, more: flat.more }];
+                }
+            });
+        });
+    };
+    /**
+     * how long each value held from start to end (ms), sorted by value: the value before start counts from start, the
+     * last one up to end, or now if it is earlier. For states (modes, alarms, booleans): how long each lasted
+     */
+    TimeSeries.prototype.durations = function (start, end) {
+        if (end === void 0) { end = Date.now(); }
+        return __awaiter(this, void 0, void 0, function () {
+            var flat, out, i;
+            return __generator(this, function (_a) {
+                switch (_a.label) {
+                    case 0: return [4 /*yield*/, this._ask('Q', "".concat(toMs(start), ",").concat(toMs(end), ",8,0"), true)];
+                    case 1:
+                        flat = _a.sent();
+                        out = [];
+                        for (i = 0; i + 1 < flat.values.length; i += 2) {
+                            // texts: (ms, text); the others: (value, ms)
+                            if (this.kind === 'text')
+                                out.push({ value: flat.values[i + 1], duration: flat.values[i] });
+                            else
+                                out.push({ value: this._valueOf(flat.values[i]), duration: flat.values[i + 1] });
+                        }
+                        return [2 /*return*/, out];
                 }
             });
         });
@@ -278,7 +324,7 @@ var TimeSeries = /** @class */ (function (_super) {
             });
         });
     };
-    /** the figures of the range, computed by the hub (the formulas of 1.x SpinalServiceTimeseries) */
+    /** the figures of the range, computed by the hub (the formulas of 1.x SpinalServiceTimeseries); a text series: count */
     TimeSeries.prototype.figures = function (start, end, which) {
         return __awaiter(this, void 0, void 0, function () {
             var letters, got, out;
@@ -326,36 +372,59 @@ var TimeSeries = /** @class */ (function (_super) {
         });
     };
     // ---------------------------------------------------------------- the hub
-    /** the state the hub sends: maxDay,count,firstDate,lastDate,lastValue */
+    /** the state the hub sends: maxDay,count,firstDate,lastDate,lastValue,kind (the last text URL-encoded) */
     TimeSeries.prototype._set = function (value) {
         var _a;
+        var _b;
         if (typeof value !== 'string')
             return false;
-        var p = value.split(',').map(Number);
+        var p = value.split(',');
         if (p.length < 5)
             return false;
-        var changed = p[0] !== this.maxDay || p[1] !== this.count || !same(p[2], this.firstDate) || !same(p[3], this.lastDate) || !same(p[4], this.lastValue);
-        _a = __read(p, 5), this.maxDay = _a[0], this.count = _a[1], this.firstDate = _a[2], this.lastDate = _a[3], this.lastValue = _a[4];
+        var kind = (_b = LETTER_KIND[p[5]]) !== null && _b !== void 0 ? _b : this.kind;
+        var n = p.slice(0, 4).map(Number);
+        var last = kind === 'text'
+            ? safeDecode(p[4])
+            : kind === 'boolean' && p[4] !== 'NaN'
+                ? Number(p[4]) !== 0
+                : Number(p[4]);
+        var changed = n[0] !== this.maxDay ||
+            kind !== this.kind ||
+            n[1] !== this.count ||
+            !same(n[2], this.firstDate) ||
+            !same(n[3], this.lastDate) ||
+            !same(last, this.lastValue);
+        _a = __read(n, 4), this.maxDay = _a[0], this.count = _a[1], this.firstDate = _a[2], this.lastDate = _a[3];
+        this.kind = kind;
+        this.lastValue = last;
         return changed;
     };
-    /** what the program changes: the retention only */
+    /** what the program changes: the retention, and the kind (kept by the hub once the series has values) */
     TimeSeries.prototype._get_fs_data = function (out) {
         FileSystem_1.FileSystem.set_server_id_if_necessary(out, this);
+        var text = this.kind === 'number' ? String(this.maxDay) : "".concat(this.maxDay, ",").concat(KIND_LETTER[this.kind]);
         if (out.w)
-            out.w.raw(this._server_id, String(this.maxDay));
+            out.w.raw(this._server_id, text);
         else
-            out.mod += "C ".concat(this._server_id, " ").concat(this.maxDay, " ");
+            out.mod += "C ".concat(this._server_id, " ").concat(text, " ");
     };
     TimeSeries.prototype._get_state = function () {
-        return "".concat(this.maxDay, ",").concat(this.count, ",").concat(this.firstDate, ",").concat(this.lastDate, ",").concat(this.lastValue);
+        var last = this.kind === 'text' ? encodeURIComponent(String(this.lastValue)) : Number(this.lastValue);
+        return "".concat(this.maxDay, ",").concat(this.count, ",").concat(this.firstDate, ",").concat(this.lastDate, ",").concat(last, ",").concat(KIND_LETTER[this.kind]);
     };
     TimeSeries.prototype._set_state = function (str) {
         this._set(str);
     };
     TimeSeries.prototype.deep_copy = function () {
-        var res = new TimeSeries(this.maxDay);
+        var res = new TimeSeries(this.maxDay, this.kind);
         res._set(this._get_state());
         return res;
+    };
+    /** a value of an answer, as the kind gives it */
+    TimeSeries.prototype._valueOf = function (v) {
+        if (this.kind === 'boolean' && typeof v === 'number' && !isNaN(v))
+            return (v !== 0);
+        return v;
     };
     TimeSeries.prototype._hubId = function () {
         var id = this._server_id;
@@ -392,7 +461,7 @@ var TimeSeries = /** @class */ (function (_super) {
     };
     TimeSeries.prototype._flush = function () {
         return __awaiter(this, void 0, void 0, function () {
-            var fs, waiters, id, part, words, i, error_1, waiters_1, waiters_1_1, w;
+            var fs, waiters, id, letter, part, words, i, error_1, waiters_1, waiters_1_1, w;
             var e_3, _a;
             return __generator(this, function (_b) {
                 switch (_b.label) {
@@ -407,12 +476,16 @@ var TimeSeries = /** @class */ (function (_super) {
                         return [4 /*yield*/, this._ready(fs)];
                     case 2:
                         id = _b.sent();
+                        if (this.kind !== 'number' && !fs._hub_has('timeseries-types')) {
+                            throw new Error('the hub has no booleans or texts in its time series (feature timeseries-types)');
+                        }
+                        letter = this.kind === 'text' ? 'W' : 'V';
                         while (this._pending.length > 0) {
                             part = this._pending.splice(0, 2 * ADD_BATCH);
                             words = [];
                             for (i = 0; i + 1 < part.length; i += 2)
                                 words.push("".concat(part[i], ":").concat(part[i + 1]));
-                            fs.send("V ".concat(id, " ").concat(words.join(','), " "));
+                            fs.send("".concat(letter, " ").concat(id, " ").concat(words.join(','), " "));
                         }
                         return [3 /*break*/, 4];
                     case 3:
@@ -438,7 +511,8 @@ var TimeSeries = /** @class */ (function (_super) {
             });
         });
     };
-    TimeSeries.prototype._ask = function (letter, args) {
+    TimeSeries.prototype._ask = function (letter, args, types) {
+        if (types === void 0) { types = false; }
         return __awaiter(this, void 0, void 0, function () {
             var fs, id;
             return __generator(this, function (_a) {
@@ -453,6 +527,9 @@ var TimeSeries = /** @class */ (function (_super) {
                         fs = hubOf();
                         if (!fs._hub_has('timeseries'))
                             throw new Error('the hub has no time series (SpinalHub 4.5.0 with timeseries)');
+                        if ((types || this.kind !== 'number') && !fs._hub_has('timeseries-types')) {
+                            throw new Error('the hub has no booleans, texts or durations in its time series (feature timeseries-types)');
+                        }
                         return [4 /*yield*/, this._ready(fs)];
                     case 3:
                         id = _a.sent();
@@ -489,7 +566,15 @@ function toMs(d) {
     return typeof d === 'number' ? d : new Date(d).getTime();
 }
 function same(a, b) {
-    return a === b || (isNaN(a) && isNaN(b));
+    return a === b || (typeof a === 'number' && typeof b === 'number' && isNaN(a) && isNaN(b));
+}
+function safeDecode(t) {
+    try {
+        return decodeURIComponent(t);
+    }
+    catch (error) {
+        return t;
+    }
 }
 function hubOf() {
     var fs = FileSystem_1.FileSystem.get_inst();

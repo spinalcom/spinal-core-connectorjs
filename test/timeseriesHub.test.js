@@ -114,4 +114,40 @@ describe('time series, with a real hub', { skip, timeout: 120000 }, () => {
     assert.ok(await until(() => ts.count === 0, 10000), `state count after maxDay 0: ${ts.count}`);
     assert.equal((await ts.range(0, Date.now() + DAY)).values.length, 0);
   });
+
+  it('keeps texts and booleans, and the time each value held', async () => {
+    const texts = new TimeSeries(-1, 'text');
+    const flags = new TimeSeries(-1, 'boolean');
+    await new Promise((resolve, reject) =>
+      spinalCore.store(conn, new Model({ texts, flags }), '/__users__/admin/kinds', () => resolve(), reject)
+    );
+    const t0 = Date.now() - 100000;
+    const words = ['heat', 'cool, fan 2', 'heat', 'défaut: 100% ? & \'x\''];
+    await texts.add(words.map((value, i) => ({ date: t0 + [0, 10000, 15000, 20000][i], value })));
+    assert.ok(await until(() => texts.count === 4, 10000), `text count ${texts.count}`);
+    assert.equal(texts.lastValue, words[3]);
+    assert.equal(texts.kind, 'text');
+    const page = await texts.range(t0, Date.now());
+    assert.deepEqual(page.values.map((v) => v.value), words);
+    assert.deepEqual(await texts.durations(t0, t0 + 20000), [
+      { value: 'cool, fan 2', duration: 5000 },
+      { value: 'heat', duration: 15000 },
+    ]);
+    assert.deepEqual(await texts.figures(t0, Date.now(), ['count']), { count: 4 });
+    await assert.rejects(texts.figures(t0, Date.now(), ['mean']));
+
+    await flags.add([
+      { date: t0, value: true },
+      { date: t0 + 10000, value: false },
+      { date: t0 + 40000, value: true },
+    ]);
+    assert.ok(await until(() => flags.count === 3, 10000), `boolean count ${flags.count}`);
+    assert.equal(flags.lastValue, true);
+    assert.deepEqual((await flags.range(t0, Date.now())).values.map((v) => v.value), [true, false, true]);
+    assert.deepEqual(await flags.durations(t0, t0 + 60000), [
+      { value: false, duration: 30000 },
+      { value: true, duration: 30000 },
+    ]);
+    assert.equal((await flags.figures(t0, t0 + 40000, ['sum'])).sum, 2);
+  });
 });

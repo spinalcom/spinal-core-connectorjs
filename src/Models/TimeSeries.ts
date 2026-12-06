@@ -26,17 +26,31 @@ import { FileSystem } from '../FileSystem/FileSystem';
 import type { IFsData } from '../interfaces/IFsData';
 import { Model } from './Model';
 
-/** a date (ms since 1970) and its value */
-export interface TimeSeriesValue {
+/** the values of a series: numbers, booleans or texts (set when it is created) */
+export type TimeSeriesKind = 'number' | 'boolean' | 'text';
+/** the value type of each kind */
+export type TimeSeriesValueOf<K extends TimeSeriesKind> = K extends 'text' ? string : K extends 'boolean' ? boolean : number;
+
+/** a date (ms since 1970) and its value (a boolean series: NaN when unknown) */
+export interface TimeSeriesValue<V = number> {
   date: number;
-  value: number;
+  value: V;
 }
 
 /** a page of a range: the values, and whether the range has more after them */
-export interface TimeSeriesPage {
-  values: TimeSeriesValue[];
+export interface TimeSeriesPage<V = number> {
+  values: TimeSeriesValue<V>[];
   more: boolean;
 }
+
+/** how long a value held over a range (ms) */
+export interface TimeSeriesDuration<V = number> {
+  value: V;
+  duration: number;
+}
+
+const KIND_LETTER: { [k in TimeSeriesKind]: string } = { number: 'n', boolean: 'b', text: 's' };
+const LETTER_KIND: { [l: string]: TimeSeriesKind } = { n: 'number', b: 'boolean', s: 'text' };
 
 /** the figures the hub computes on a range (SpinalHub docs/feature-timeseries.md) */
 export type TimeSeriesFigure = 'mean' | 'meanPositive' | 'integral' | 'max' | 'min' | 'sum' | 'count';
@@ -58,31 +72,45 @@ const ADD_BATCH = 20000;
 /**
  * A time series kept by the hub (SpinalHub 4.5.0, feature "timeseries"): the hub holds the values, this model only
  * its state (retention, count, first date, last date and value), updated by the hub at each round where values were
- * added: bind it to see them. The values are read with range / figures, added with add / insert.
+ * added: bind it to see them. The values are read with range / figures / durations, added with add / insert.
+ *
+ * The values are numbers, booleans or texts (`kind`, set at creation: `new TimeSeries(-1, 'text')`); booleans and
+ * texts need a hub naming "timeseries-types".
  */
-export class TimeSeries extends Model {
+export class TimeSeries<V extends number | boolean | string = number> extends Model {
   public static _constructorName: string = 'TimeSeries';
 
   /** 0 keeps nothing, < 0 everything, n the last n UTC days (as spinal-model-timeseries 1.x) */
   public maxDay: number = -1;
+  public kind: TimeSeriesKind = 'number';
   public count: number = 0;
   public firstDate: number = NaN;
   public lastDate: number = NaN;
-  public lastValue: number = NaN;
+  /** NaN when empty (a text series: '') */
+  public lastValue: V | number = NaN;
 
-  private _pending: number[] = [];
+  private _pending: (number | string)[] = [];
   private _flushTimer: ReturnType<typeof setTimeout> | null = null;
   private _flushWaiters: (() => void)[] = [];
 
-  public constructor(maxDay: number = -1) {
+  public constructor(maxDay: number = -1, kind: TimeSeriesKind = 'number') {
     super();
     this.maxDay = maxDay;
+    this.kind = kind;
   }
 
   /** the state as an object */
-  public get(): { maxDay: number; count: number; firstDate: number; lastDate: number; lastValue: number } {
+  public get(): {
+    maxDay: number;
+    kind: TimeSeriesKind;
+    count: number;
+    firstDate: number;
+    lastDate: number;
+    lastValue: V | number;
+  } {
     return {
       maxDay: this.maxDay,
+      kind: this.kind,
       count: this.count,
       firstDate: this.firstDate,
       lastDate: this.lastDate,
@@ -91,7 +119,7 @@ export class TimeSeries extends Model {
   }
 
   /** the last value, as 1.x getCurrent gave it ({NaN, NaN} when empty) */
-  public current(): TimeSeriesValue {
+  public current(): TimeSeriesValue<V | number> {
     return { date: this.lastDate, value: this.lastValue };
   }
 
@@ -103,15 +131,21 @@ export class TimeSeries extends Model {
   }
 
   /** adds a value at a date (ms, default now); a date the series has gets the new value */
-  public insert(value: number, date: number | string | Date = Date.now()): Promise<void> {
+  public insert(value: V, date: number | string | Date = Date.now()): Promise<void> {
     return this.add([{ date: toMs(date), value }]);
   }
 
-  /** adds values; resolves once they are queued for the hub (sent with the next request) */
-  public add(values: TimeSeriesValue[]): Promise<void> {
+  /**
+   * adds values; resolves once they are queued for the hub (sent with the next request). A text series takes texts
+   * (anything else as its text), a boolean series true / false (a number: true but 0), a number series numbers
+   */
+  public add(values: TimeSeriesValue<V>[]): Promise<void> {
     for (const v of values) {
       if (isNaN(v.date)) continue;
-      this._pending.push(v.date, v.value);
+      const value: any = v.value;
+      if (this.kind === 'text') this._pending.push(v.date, encodeURIComponent(String(value)));
+      else if (this.kind === 'boolean') this._pending.push(v.date, typeof value === 'number' && isNaN(value) ? NaN : value ? 1 : 0);
+      else this._pending.push(v.date, Number(value));
     }
     return new Promise((resolve) => {
       this._flushWaiters.push(resolve);
@@ -124,12 +158,32 @@ export class TimeSeries extends Model {
     start: number | string | Date = 0,
     end: number | string | Date = Date.now(),
     options: { lastBeforeStart?: boolean; limit?: number; startExcluded?: boolean } = {}
-  ): Promise<TimeSeriesPage> {
+  ): Promise<TimeSeriesPage<V>> {
     const flags = (options.lastBeforeStart ? 1 : 0) | (options.startExcluded ? 2 : 0);
     const flat = await this._ask('Q', `${toMs(start)},${toMs(end)},${flags},${options.limit || 0}`);
-    const values: TimeSeriesValue[] = [];
-    for (let i = 0; i + 1 < flat.values.length; i += 2) values.push({ date: flat.values[i], value: flat.values[i + 1] });
+    const values: TimeSeriesValue<V>[] = [];
+    for (let i = 0; i + 1 < flat.values.length; i += 2) {
+      values.push({ date: flat.values[i], value: this._valueOf(flat.values[i + 1]) });
+    }
     return { values, more: flat.more };
+  }
+
+  /**
+   * how long each value held from start to end (ms), sorted by value: the value before start counts from start, the
+   * last one up to end, or now if it is earlier. For states (modes, alarms, booleans): how long each lasted
+   */
+  public async durations(
+    start: number | string | Date,
+    end: number | string | Date = Date.now()
+  ): Promise<TimeSeriesDuration<V>[]> {
+    const flat = await this._ask('Q', `${toMs(start)},${toMs(end)},8,0`, true);
+    const out: TimeSeriesDuration<V>[] = [];
+    for (let i = 0; i + 1 < flat.values.length; i += 2) {
+      // texts: (ms, text); the others: (value, ms)
+      if (this.kind === 'text') out.push({ value: <V>flat.values[i + 1], duration: flat.values[i] });
+      else out.push({ value: this._valueOf(flat.values[i]), duration: flat.values[i + 1] });
+    }
+    return out;
   }
 
   /** every value from start to end included, page after page */
@@ -137,7 +191,7 @@ export class TimeSeries extends Model {
     start: number | string | Date = 0,
     end: number | string | Date = Date.now(),
     lastBeforeStart: boolean = false
-  ): AsyncIterableIterator<TimeSeriesValue> {
+  ): AsyncIterableIterator<TimeSeriesValue<V>> {
     let page = await this.range(start, end, { lastBeforeStart });
     for (;;) {
       for (const v of page.values) yield v;
@@ -146,7 +200,7 @@ export class TimeSeries extends Model {
     }
   }
 
-  /** the figures of the range, computed by the hub (the formulas of 1.x SpinalServiceTimeseries) */
+  /** the figures of the range, computed by the hub (the formulas of 1.x SpinalServiceTimeseries); a text series: count */
   public async figures<F extends TimeSeriesFigure>(
     start: number | string | Date,
     end: number | string | Date,
@@ -178,36 +232,59 @@ export class TimeSeries extends Model {
 
   // ---------------------------------------------------------------- the hub
 
-  /** the state the hub sends: maxDay,count,firstDate,lastDate,lastValue */
+  /** the state the hub sends: maxDay,count,firstDate,lastDate,lastValue,kind (the last text URL-encoded) */
   protected _set(value: any): boolean {
     if (typeof value !== 'string') return false;
-    const p = value.split(',').map(Number);
+    const p = value.split(',');
     if (p.length < 5) return false;
+    const kind = LETTER_KIND[p[5]] ?? this.kind;
+    const n = p.slice(0, 4).map(Number);
+    const last: any =
+      kind === 'text'
+        ? safeDecode(p[4])
+        : kind === 'boolean' && p[4] !== 'NaN'
+        ? Number(p[4]) !== 0
+        : Number(p[4]);
     const changed =
-      p[0] !== this.maxDay || p[1] !== this.count || !same(p[2], this.firstDate) || !same(p[3], this.lastDate) || !same(p[4], this.lastValue);
-    [this.maxDay, this.count, this.firstDate, this.lastDate, this.lastValue] = p;
+      n[0] !== this.maxDay ||
+      kind !== this.kind ||
+      n[1] !== this.count ||
+      !same(n[2], this.firstDate) ||
+      !same(n[3], this.lastDate) ||
+      !same(last, this.lastValue);
+    [this.maxDay, this.count, this.firstDate, this.lastDate] = n;
+    this.kind = kind;
+    this.lastValue = last;
     return changed;
   }
 
-  /** what the program changes: the retention only */
+  /** what the program changes: the retention, and the kind (kept by the hub once the series has values) */
   public _get_fs_data(out: IFsData): void {
     FileSystem.set_server_id_if_necessary(out, this);
-    if (out.w) out.w.raw(this._server_id, String(this.maxDay));
-    else out.mod += `C ${this._server_id} ${this.maxDay} `;
+    const text = this.kind === 'number' ? String(this.maxDay) : `${this.maxDay},${KIND_LETTER[this.kind]}`;
+    if (out.w) out.w.raw(this._server_id, text);
+    else out.mod += `C ${this._server_id} ${text} `;
   }
 
   protected _get_state(): string {
-    return `${this.maxDay},${this.count},${this.firstDate},${this.lastDate},${this.lastValue}`;
+    const last = this.kind === 'text' ? encodeURIComponent(String(this.lastValue)) : Number(this.lastValue);
+    return `${this.maxDay},${this.count},${this.firstDate},${this.lastDate},${last},${KIND_LETTER[this.kind]}`;
   }
 
   public _set_state(str: string): void {
     this._set(str);
   }
 
-  public deep_copy(): TimeSeries {
-    const res = new TimeSeries(this.maxDay);
+  public deep_copy(): TimeSeries<V> {
+    const res = new TimeSeries<V>(this.maxDay, this.kind);
     res._set(this._get_state());
     return res;
+  }
+
+  /** a value of an answer, as the kind gives it */
+  private _valueOf(v: number | string): V {
+    if (this.kind === 'boolean' && typeof v === 'number' && !isNaN(v)) return <V>(v !== 0);
+    return <V>v;
   }
 
   private _hubId(): number | undefined {
@@ -237,11 +314,15 @@ export class TimeSeries extends Model {
     this._flushWaiters = [];
     try {
       const id = await this._ready(fs);
+      if (this.kind !== 'number' && !fs._hub_has('timeseries-types')) {
+        throw new Error('the hub has no booleans or texts in its time series (feature timeseries-types)');
+      }
+      const letter = this.kind === 'text' ? 'W' : 'V';
       while (this._pending.length > 0) {
         const part = this._pending.splice(0, 2 * ADD_BATCH);
         const words: string[] = [];
         for (let i = 0; i + 1 < part.length; i += 2) words.push(`${part[i]}:${part[i + 1]}`);
-        fs.send(`V ${id} ${words.join(',')} `);
+        fs.send(`${letter} ${id} ${words.join(',')} `);
       }
     } catch (error) {
       console.error('[hub] values of a time series not sent:', error);
@@ -249,10 +330,13 @@ export class TimeSeries extends Model {
     for (const w of waiters) w();
   }
 
-  private async _ask(letter: 'Q' | 'G', args: string): Promise<{ values: number[]; more: boolean }> {
+  private async _ask(letter: 'Q' | 'G', args: string, types: boolean = false): Promise<{ values: any[]; more: boolean }> {
     if (this._pending.length > 0 || this._flushTimer !== null) await this._flushNow();
     const fs = hubOf();
     if (!fs._hub_has('timeseries')) throw new Error('the hub has no time series (SpinalHub 4.5.0 with timeseries)');
+    if ((types || this.kind !== 'number') && !fs._hub_has('timeseries-types')) {
+      throw new Error('the hub has no booleans, texts or durations in its time series (feature timeseries-types)');
+    }
     const id = await this._ready(fs);
     return new Promise((resolve, reject) => {
       const cb = FileSystem._nb_callbacks++;
@@ -280,8 +364,16 @@ function toMs(d: number | string | Date): number {
   return typeof d === 'number' ? d : new Date(d).getTime();
 }
 
-function same(a: number, b: number): boolean {
-  return a === b || (isNaN(a) && isNaN(b));
+function same(a: any, b: any): boolean {
+  return a === b || (typeof a === 'number' && typeof b === 'number' && isNaN(a) && isNaN(b));
+}
+
+function safeDecode(t: string): string {
+  try {
+    return decodeURIComponent(t);
+  } catch (error) {
+    return t;
+  }
 }
 
 function hubOf(): FileSystem {

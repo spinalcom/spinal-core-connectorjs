@@ -400,6 +400,18 @@ function applyBinary(data, target) {
                     target.seriesFigures(cb, values);
                 break;
             }
+            case 20: {
+                var cb = uv();
+                var more = u8() !== 0;
+                var values = [];
+                for (var n = uv(); n > 0; n--) {
+                    values.push(f64s(1)[0]);
+                    values.push(str());
+                }
+                if (target.seriesTexts)
+                    target.seriesTexts(cb, more, values);
+                break;
+            }
             default:
                 fail("unknown operation ".concat(op));
         }
@@ -413,7 +425,7 @@ var isId = function (x) { return typeof x === 'number' && x >= 0 && x === Math.f
  * value, the callbacks, the poll. Returns the number of values of a model not in memory (skipped). Throws AnswerError on a malformed answer.
  */
 function applyJson(doc, target) {
-    var e_1, _a, e_2, _b, e_3, _c, e_4, _d, e_5, _e, e_6, _f, e_7, _g, e_8, _h, e_9, _j;
+    var e_1, _a, e_2, _b, e_3, _c, e_4, _d, e_5, _e, e_6, _f, e_7, _g, e_8, _h, e_9, _j, e_10, _k;
     if (doc === null || typeof doc !== 'object' || doc.v !== 1) {
         throw new AnswerError(doc && doc.malformed ? "malformed JSON answer: ".concat(doc.malformed) : 'unknown version of a JSON answer');
     }
@@ -432,8 +444,8 @@ function applyJson(doc, target) {
         return v;
     };
     try {
-        for (var _k = __values(list('t')), _l = _k.next(); !_l.done; _l = _k.next()) {
-            var t = _l.value;
+        for (var _l = __values(list('t')), _m = _l.next(); !_m.done; _m = _l.next()) {
+            var t = _m.value;
             if (!(t instanceof Array) || !isId(t[0]) || !isId(t[1]))
                 throw new AnswerError('JSON answer: t');
             target.tmpId(t[0], t[1]);
@@ -442,13 +454,13 @@ function applyJson(doc, target) {
     catch (e_1_1) { e_1 = { error: e_1_1 }; }
     finally {
         try {
-            if (_l && !_l.done && (_a = _k["return"])) _a.call(_k);
+            if (_m && !_m.done && (_a = _l["return"])) _a.call(_l);
         }
         finally { if (e_1) throw e_1.error; }
     }
     try {
-        for (var _m = __values(list('q')), _o = _m.next(); !_o.done; _o = _m.next()) {
-            var q = _o.value;
+        for (var _o = __values(list('q')), _p = _o.next(); !_p.done; _p = _o.next()) {
+            var q = _p.value;
             if (!(q instanceof Array) || !isId(q[0]) || !isId(q[1]))
                 throw new AnswerError('JSON answer: q');
             if (target.seq)
@@ -458,13 +470,13 @@ function applyJson(doc, target) {
     catch (e_2_1) { e_2 = { error: e_2_1 }; }
     finally {
         try {
-            if (_o && !_o.done && (_b = _m["return"])) _b.call(_m);
+            if (_p && !_p.done && (_b = _o["return"])) _b.call(_o);
         }
         finally { if (e_2) throw e_2.error; }
     }
     try {
-        for (var _p = __values(list('h')), _q = _p.next(); !_q.done; _q = _p.next()) {
-            var h = _q.value;
+        for (var _q = __values(list('h')), _r = _q.next(); !_r.done; _r = _q.next()) {
+            var h = _r.value;
             if (!(h instanceof Array) || !isId(h[0]) || !(h[1] instanceof Array) || !h[1].every(isId)) {
                 throw new AnswerError('JSON answer: h');
             }
@@ -475,7 +487,7 @@ function applyJson(doc, target) {
     catch (e_3_1) { e_3 = { error: e_3_1 }; }
     finally {
         try {
-            if (_q && !_q.done && (_c = _p["return"])) _c.call(_p);
+            if (_r && !_r.done && (_c = _q["return"])) _c.call(_q);
         }
         finally { if (e_3) throw e_3.error; }
     }
@@ -486,8 +498,8 @@ function applyJson(doc, target) {
             : null;
     };
     try {
-        for (var _r = __values(list('tv')), _s = _r.next(); !_s.done; _s = _r.next()) {
-            var t = _s.value;
+        for (var _s = __values(list('tv')), _t = _s.next(); !_t.done; _t = _s.next()) {
+            var t = _t.value;
             var values = t instanceof Array ? numbers(t[2]) : null;
             if (!isId(t[0]) || values === null)
                 throw new AnswerError('JSON answer: tv');
@@ -498,13 +510,34 @@ function applyJson(doc, target) {
     catch (e_4_1) { e_4 = { error: e_4_1 }; }
     finally {
         try {
-            if (_s && !_s.done && (_d = _r["return"])) _d.call(_r);
+            if (_t && !_t.done && (_d = _s["return"])) _d.call(_s);
         }
         finally { if (e_4) throw e_4.error; }
     }
     try {
-        for (var _t = __values(list('tf')), _u = _t.next(); !_u.done; _u = _t.next()) {
-            var t = _u.value;
+        for (var _u = __values(list('tt')), _v = _u.next(); !_v.done; _v = _u.next()) {
+            var t = _v.value;
+            var flat = t instanceof Array && t[2] instanceof Array ? t[2] : null;
+            var ok = flat !== null &&
+                flat.length % 2 === 0 &&
+                flat.every(function (v, i) { return (i % 2 === 0 ? numbers([v]) !== null : typeof v === 'string'); });
+            if (!isId(t[0]) || !ok)
+                throw new AnswerError('JSON answer: tt');
+            var values = flat.map(function (v, i) { return (i % 2 === 0 ? Number(v) : v); });
+            if (target.seriesTexts)
+                target.seriesTexts(t[0], !!t[1], values);
+        }
+    }
+    catch (e_5_1) { e_5 = { error: e_5_1 }; }
+    finally {
+        try {
+            if (_v && !_v.done && (_e = _u["return"])) _e.call(_u);
+        }
+        finally { if (e_5) throw e_5.error; }
+    }
+    try {
+        for (var _w = __values(list('tf')), _x = _w.next(); !_x.done; _x = _w.next()) {
+            var t = _x.value;
             var values = t instanceof Array ? numbers(t[1]) : null;
             if (!isId(t[0]) || values === null)
                 throw new AnswerError('JSON answer: tf');
@@ -512,16 +545,16 @@ function applyJson(doc, target) {
                 target.seriesFigures(t[0], values);
         }
     }
-    catch (e_5_1) { e_5 = { error: e_5_1 }; }
+    catch (e_6_1) { e_6 = { error: e_6_1 }; }
     finally {
         try {
-            if (_u && !_u.done && (_e = _t["return"])) _e.call(_t);
+            if (_x && !_x.done && (_f = _w["return"])) _f.call(_w);
         }
-        finally { if (e_5) throw e_5.error; }
+        finally { if (e_6) throw e_6.error; }
     }
     try {
-        for (var _v = __values(list('hk')), _w = _v.next(); !_w.done; _w = _v.next()) {
-            var h = _w.value;
+        for (var _y = __values(list('hk')), _z = _y.next(); !_z.done; _z = _y.next()) {
+            var h = _z.value;
             var chunk = function (c) { return c instanceof Array && c.length === 3 && c.every(isId); };
             if (!(h instanceof Array) || !isId(h[0]) || !(h[1] instanceof Array) || !h[1].every(chunk)) {
                 throw new AnswerError('JSON answer: hk');
@@ -530,12 +563,12 @@ function applyJson(doc, target) {
                 target.sameChunks(h[0], h[1]);
         }
     }
-    catch (e_6_1) { e_6 = { error: e_6_1 }; }
+    catch (e_7_1) { e_7 = { error: e_7_1 }; }
     finally {
         try {
-            if (_w && !_w.done && (_f = _v["return"])) _f.call(_v);
+            if (_z && !_z.done && (_g = _y["return"])) _g.call(_y);
         }
-        finally { if (e_6) throw e_6.error; }
+        finally { if (e_7) throw e_7.error; }
     }
     var models = list('m');
     try {
@@ -548,12 +581,12 @@ function applyJson(doc, target) {
                 target.create(e[0], e[1]);
         }
     }
-    catch (e_7_1) { e_7 = { error: e_7_1 }; }
+    catch (e_8_1) { e_8 = { error: e_8_1 }; }
     finally {
         try {
-            if (models_1_1 && !models_1_1.done && (_g = models_1["return"])) _g.call(models_1);
+            if (models_1_1 && !models_1_1.done && (_h = models_1["return"])) _h.call(models_1);
         }
-        finally { if (e_7) throw e_7.error; }
+        finally { if (e_8) throw e_8.error; }
     }
     try {
         for (var models_2 = __values(models), models_2_1 = models_2.next(); !models_2_1.done; models_2_1 = models_2.next()) {
@@ -605,27 +638,27 @@ function applyJson(doc, target) {
             }
         }
     }
-    catch (e_8_1) { e_8 = { error: e_8_1 }; }
+    catch (e_9_1) { e_9 = { error: e_9_1 }; }
     finally {
         try {
-            if (models_2_1 && !models_2_1.done && (_h = models_2["return"])) _h.call(models_2);
+            if (models_2_1 && !models_2_1.done && (_j = models_2["return"])) _j.call(models_2);
         }
-        finally { if (e_8) throw e_8.error; }
+        finally { if (e_9) throw e_9.error; }
     }
     try {
-        for (var _x = __values(list('c')), _y = _x.next(); !_y.done; _y = _x.next()) {
-            var c = _y.value;
+        for (var _0 = __values(list('c')), _1 = _0.next(); !_1.done; _1 = _0.next()) {
+            var c = _1.value;
             if (!(c instanceof Array) || !isId(c[0]) || !isId(c[1]))
                 throw new AnswerError('JSON answer: c');
             target.callback(c[0], c[1], !!c[2]);
         }
     }
-    catch (e_9_1) { e_9 = { error: e_9_1 }; }
+    catch (e_10_1) { e_10 = { error: e_10_1 }; }
     finally {
         try {
-            if (_y && !_y.done && (_j = _x["return"])) _j.call(_x);
+            if (_1 && !_1.done && (_k = _0["return"])) _k.call(_0);
         }
-        finally { if (e_9) throw e_9.error; }
+        finally { if (e_10) throw e_10.error; }
     }
     if (doc.p !== undefined)
         target.poll(doc.p);

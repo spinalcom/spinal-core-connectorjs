@@ -42,6 +42,8 @@ export interface AnswerTarget {
     seriesValues?(cb: number, more: boolean, values: number[]): void;
     /** figures of a time series (G), in the order of the letters asked */
     seriesFigures?(cb: number, values: number[]): void;
+    /** range of a text series: (date or ms, text) pairs flat */
+    seriesTexts?(cb: number, more: boolean, values: (number | string)[]): void;
 }
 export declare const BINARY_CONTENT_TYPE = "application/x-spinal-answer";
 export declare const JSON_CONTENT_TYPE = "application/json";

@@ -67,6 +67,8 @@ export interface AnswerTarget {
   seriesValues?(cb: number, more: boolean, values: number[]): void;
   /** figures of a time series (G), in the order of the letters asked */
   seriesFigures?(cb: number, values: number[]): void;
+  /** range of a text series: (date or ms, text) pairs flat */
+  seriesTexts?(cb: number, more: boolean, values: (number | string)[]): void;
 }
 
 export const BINARY_CONTENT_TYPE = 'application/x-spinal-answer';
@@ -374,6 +376,17 @@ export function applyBinary(data: Uint8Array, target: AnswerTarget): number {
         if (target.seriesFigures) target.seriesFigures(cb, values);
         break;
       }
+      case 20: {
+        const cb = uv();
+        const more = u8() !== 0;
+        const values: (number | string)[] = [];
+        for (let n = uv(); n > 0; n--) {
+          values.push(f64s(1)[0]);
+          values.push(str());
+        }
+        if (target.seriesTexts) target.seriesTexts(cb, more, values);
+        break;
+      }
       default:
         fail(`unknown operation ${op}`);
     }
@@ -425,6 +438,16 @@ export function applyJson(doc: any, target: AnswerTarget): number {
     const values = t instanceof Array ? numbers(t[2]) : null;
     if (!isId(t[0]) || values === null) throw new AnswerError('JSON answer: tv');
     if (target.seriesValues) target.seriesValues(t[0], !!t[1], values);
+  }
+  for (const t of list('tt')) {
+    const flat = t instanceof Array && t[2] instanceof Array ? t[2] : null;
+    const ok =
+      flat !== null &&
+      flat.length % 2 === 0 &&
+      flat.every((v: any, i: number) => (i % 2 === 0 ? numbers([v]) !== null : typeof v === 'string'));
+    if (!isId(t[0]) || !ok) throw new AnswerError('JSON answer: tt');
+    const values = flat.map((v: any, i: number) => (i % 2 === 0 ? Number(v) : v));
+    if (target.seriesTexts) target.seriesTexts(t[0], !!t[1], values);
   }
   for (const t of list('tf')) {
     const values = t instanceof Array ? numbers(t[1]) : null;
