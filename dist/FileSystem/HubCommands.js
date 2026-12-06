@@ -159,8 +159,16 @@ var Bytes = /** @class */ (function () {
  * in the text. Written once, sent to each hub taking the batch with its session (body).
  */
 var CommandWriter = /** @class */ (function () {
-    function CommandWriter(format) {
+    /**
+     * listOps: every hub taking the batch appends to a list and removes from it (A, X); addOp: adds to a value (I)
+     * (SpinalHub 4.5.0, docs/feature-merge-ops.md)
+     */
+    function CommandWriter(format, listOps, addOp) {
+        if (listOps === void 0) { listOps = false; }
+        if (addOp === void 0) { addOp = false; }
         this.format = format;
+        this.listOps = listOps;
+        this.addOp = addOp;
         this.cre = new Bytes();
         this.mod = new Bytes();
         this.creJ = [];
@@ -169,6 +177,10 @@ var CommandWriter = /** @class */ (function () {
         this.names = {};
         this.named = 0;
         this.jsonSize = 0;
+        // the whole value each A, X and I stands for, in the text (C id value), in the order written: a batch sent again
+        // (toText) writes it instead, as a write of the whole value is harmless when run twice and an append is not
+        this.fallbacks = [];
+        this.jsonFallbacks = new Map();
     }
     /** bytes written so far (an estimate in JSON) : the budget of the batch */
     CommandWriter.prototype.size = function () {
@@ -274,6 +286,49 @@ var CommandWriter = /** @class */ (function () {
             this.mod.uv(children[i]);
         }
     };
+    /**
+     * A id items (append) or X id items (remove the first occurrence of each); whole: the items of the list now, given
+     * with the first op of a list (null for the next ones: the whole list is written once)
+     */
+    CommandWriter.prototype.listOp = function (op, id, items, whole) {
+        var e_2, _a;
+        var fallback = whole === null ? '' : "C ".concat(id, " ").concat(whole.join(','), " ");
+        if (this.format === 'json') {
+            var cmd = [op, id, items];
+            this.jsonFallbacks.set(cmd, fallback);
+            return this.json(this.modJ, cmd, 24 + 16 * items.length);
+        }
+        this.mod.u8(op === 'A' ? 21 : 22);
+        this.mod.uv(id);
+        this.mod.uv(items.length);
+        try {
+            for (var items_2 = __values(items), items_2_1 = items_2.next(); !items_2_1.done; items_2_1 = items_2.next()) {
+                var item = items_2_1.value;
+                this.mod.uv(item);
+            }
+        }
+        catch (e_2_1) { e_2 = { error: e_2_1 }; }
+        finally {
+            try {
+                if (items_2_1 && !items_2_1.done && (_a = items_2["return"])) _a.call(items_2);
+            }
+            finally { if (e_2) throw e_2.error; }
+        }
+        this.fallbacks.push(fallback);
+    };
+    /** I id n: n added to the value on the hub; value: the value now */
+    CommandWriter.prototype.add = function (id, n, value) {
+        var fallback = "C ".concat(id, " ").concat(String(value), " ");
+        if (this.format === 'json') {
+            var cmd = ['I', id, n];
+            this.jsonFallbacks.set(cmd, fallback);
+            return this.json(this.modJ, cmd, 30);
+        }
+        this.mod.u8(23);
+        this.mod.uv(id);
+        this.mod.f64(n);
+        this.fallbacks.push(fallback);
+    };
     /** C id text, the data as in the text (typed arrays, other models) */
     CommandWriter.prototype.raw = function (id, text) {
         if (this.format === 'json')
@@ -288,7 +343,7 @@ var CommandWriter = /** @class */ (function () {
      * "12abc"...) : the request goes in text, and the hub refuses it as before.
      */
     CommandWriter.prototype.body = function (session, commands) {
-        var e_2, _a, e_3, _b;
+        var e_3, _a, e_4, _b;
         try {
             if (this.format === 'json') {
                 var doc_1 = [1, ['s', session]];
@@ -298,12 +353,12 @@ var CommandWriter = /** @class */ (function () {
                         doc_1.push(c);
                     }
                 }
-                catch (e_2_1) { e_2 = { error: e_2_1 }; }
+                catch (e_3_1) { e_3 = { error: e_3_1 }; }
                 finally {
                     try {
                         if (_d && !_d.done && (_a = _c["return"])) _a.call(_c);
                     }
-                    finally { if (e_2) throw e_2.error; }
+                    finally { if (e_3) throw e_3.error; }
                 }
                 try {
                     for (var _e = __values(this.modJ), _f = _e.next(); !_f.done; _f = _e.next()) {
@@ -311,12 +366,12 @@ var CommandWriter = /** @class */ (function () {
                         doc_1.push(c);
                     }
                 }
-                catch (e_3_1) { e_3 = { error: e_3_1 }; }
+                catch (e_4_1) { e_4 = { error: e_4_1 }; }
                 finally {
                     try {
                         if (_f && !_f.done && (_b = _e["return"])) _b.call(_e);
                     }
-                    finally { if (e_3) throw e_3.error; }
+                    finally { if (e_4) throw e_4.error; }
                 }
                 textCommands(commands, function (cmd) { return doc_1.push(cmd); });
                 doc_1.push(['E']);
@@ -338,9 +393,14 @@ var CommandWriter = /** @class */ (function () {
     };
     /** the creations and changes in the text (cre + mod) : a batch to send again is text */
     CommandWriter.prototype.toText = function () {
-        if (this.format === 'json')
-            return this.creJ.concat(this.modJ).map(jsonToText).join('');
-        return binaryToText(this.cre.view()) + binaryToText(this.mod.view());
+        var _this = this;
+        if (this.format === 'json') {
+            return this.creJ
+                .concat(this.modJ)
+                .map(function (cmd) { var _a; return (_a = _this.jsonFallbacks.get(cmd)) !== null && _a !== void 0 ? _a : jsonToText(cmd); })
+                .join('');
+        }
+        return binaryToText(this.cre.view()) + binaryToText(this.mod.view(), this.fallbacks);
     };
     return CommandWriter;
 }());
@@ -376,6 +436,7 @@ function textCommands(text, write) {
 }
 /** a command of textCommands in binary */
 function binaryCommand(out, cmd) {
+    var e_5, _a, e_6, _b;
     var letter = cmd[0];
     if (letter === 'C') {
         out.u8(18);
@@ -384,18 +445,18 @@ function binaryCommand(out, cmd) {
         return;
     }
     if (letter === 'H') {
-        // load if different (SpinalHub docs/feature-resync-hashes.md): mode, then each branch id and its 16 bytes
+        // load if different (SpinalHub docs/feature-resync-hashes.md): mode, then each branch id and its 16 bytes; with
+        // chunks (list@start+count, SpinalHub 4.5.0), code 20: the branches, then the chunks
         var parts = String(cmd[3]).split(',');
-        out.u8(19);
-        out.uv(cmd[1]);
-        out.uv(cmd[2]);
-        out.str(parts[0]);
-        out.uv(parts.length - 1);
+        var branches = [];
+        var chunks = [];
         for (var i = 1; i < parts.length; i++) {
-            var _a = __read(parts[i].split(':'), 2), id = _a[0], hex = _a[1];
-            if (!/^\d{1,16}$/.test(id) || !/^[0-9a-f]{32}$/.test(hex))
+            var m = /^(\d{1,16})(?:@(\d{1,10})\+(\d{1,10}))?:([0-9a-f]{32})$/.exec(parts[i]);
+            if (m === null)
                 throw new Error('bad branch in command H');
-            out.uv(Number(id));
+            (m[2] === undefined ? branches : chunks).push(m);
+        }
+        var hash = function (hex) {
             for (var w = 0; w < 4; w++) {
                 var word = parseInt(hex.slice(8 * w, 8 * w + 8), 16);
                 out.u8(word & 0xff);
@@ -403,6 +464,44 @@ function binaryCommand(out, cmd) {
                 out.u8((word >>> 16) & 0xff);
                 out.u8((word >>> 24) & 0xff);
             }
+        };
+        out.u8(chunks.length > 0 ? 20 : 19);
+        out.uv(cmd[1]);
+        out.uv(cmd[2]);
+        out.str(parts[0]);
+        out.uv(branches.length);
+        try {
+            for (var branches_1 = __values(branches), branches_1_1 = branches_1.next(); !branches_1_1.done; branches_1_1 = branches_1.next()) {
+                var m = branches_1_1.value;
+                out.uv(Number(m[1]));
+                hash(m[4]);
+            }
+        }
+        catch (e_5_1) { e_5 = { error: e_5_1 }; }
+        finally {
+            try {
+                if (branches_1_1 && !branches_1_1.done && (_a = branches_1["return"])) _a.call(branches_1);
+            }
+            finally { if (e_5) throw e_5.error; }
+        }
+        if (chunks.length === 0)
+            return;
+        out.uv(chunks.length);
+        try {
+            for (var chunks_1 = __values(chunks), chunks_1_1 = chunks_1.next(); !chunks_1_1.done; chunks_1_1 = chunks_1.next()) {
+                var m = chunks_1_1.value;
+                out.uv(Number(m[1]));
+                out.uv(Number(m[2]));
+                out.uv(Number(m[3]));
+                hash(m[4]);
+            }
+        }
+        catch (e_6_1) { e_6 = { error: e_6_1 }; }
+        finally {
+            try {
+                if (chunks_1_1 && !chunks_1_1.done && (_b = chunks_1["return"])) _b.call(chunks_1);
+            }
+            finally { if (e_6) throw e_6.error; }
         }
         return;
     }
@@ -443,8 +542,12 @@ function jsonToText(cmd) {
             return "C ".concat(id, " ").concat(value, " ");
     }
 }
-/** the commands a CommandWriter wrote, in the text */
-function binaryToText(data) {
+/**
+ * the commands a CommandWriter wrote, in the text; fallbacks: the whole values an A, X or I stands for, in order
+ * (without them, the commands as they are)
+ */
+function binaryToText(data, fallbacks) {
+    var next = 0;
     var pos = 0;
     var names = [];
     var view = new DataView(data.buffer, data.byteOffset, data.byteLength);
@@ -520,6 +623,20 @@ function binaryToText(data) {
             case 18:
                 out.push("C ".concat(id, " ").concat(str(), " "));
                 break;
+            case 21:
+            case 22: {
+                var items = [];
+                for (var n = uv(); n > 0; n--)
+                    items.push(uv());
+                out.push(fallbacks ? fallbacks[next++] : "".concat(code === 21 ? 'A' : 'X', " ").concat(id, " ").concat(items.join(','), " "));
+                break;
+            }
+            case 23: {
+                var n = view.getFloat64(pos, true);
+                pos += 8;
+                out.push(fallbacks ? fallbacks[next++] : "I ".concat(id, " ").concat(String(n), " "));
+                break;
+            }
             default:
                 throw new Error("binaryToText: command ".concat(code, " not written by a CommandWriter"));
         }

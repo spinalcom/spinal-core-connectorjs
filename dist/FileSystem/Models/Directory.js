@@ -169,6 +169,8 @@ var Directory = /** @class */ (function (_super) {
      * @memberof Directory
      */
     Directory._constructorName = 'Directory';
+    /** written whole: the hub keeps the names of a folder unique (SpinalHub Directory::_set_by) */
+    Directory._whole_lists_only = true;
     return Directory;
 }(Lst_1.Lst));
 exports.Directory = Directory;

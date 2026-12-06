@@ -145,8 +145,20 @@ export class CommandWriter {
   private names: { [name: string]: number } = {};
   private named = 0;
   private jsonSize = 0;
+  // the whole value each A, X and I stands for, in the text (C id value), in the order written: a batch sent again
+  // (toText) writes it instead, as a write of the whole value is harmless when run twice and an append is not
+  private fallbacks: string[] = [];
+  private jsonFallbacks = new Map<any[], string>();
 
-  constructor(readonly format: 'binary' | 'json') {}
+  /**
+   * listOps: every hub taking the batch appends to a list and removes from it (A, X); addOp: adds to a value (I)
+   * (SpinalHub 4.5.0, docs/feature-merge-ops.md)
+   */
+  constructor(
+    readonly format: 'binary' | 'json',
+    readonly listOps = false,
+    readonly addOp = false
+  ) {}
 
   /** bytes written so far (an estimate in JSON) : the budget of the batch */
   size(): number {
@@ -233,6 +245,36 @@ export class CommandWriter {
       this.mod.uv(children[i]);
     }
   }
+  /**
+   * A id items (append) or X id items (remove the first occurrence of each); whole: the items of the list now, given
+   * with the first op of a list (null for the next ones: the whole list is written once)
+   */
+  listOp(op: 'A' | 'X', id: number, items: number[], whole: number[] | null): void {
+    const fallback = whole === null ? '' : `C ${id} ${whole.join(',')} `;
+    if (this.format === 'json') {
+      const cmd = [op, id, items];
+      this.jsonFallbacks.set(cmd, fallback);
+      return this.json(this.modJ, cmd, 24 + 16 * items.length);
+    }
+    this.mod.u8(op === 'A' ? 21 : 22);
+    this.mod.uv(id);
+    this.mod.uv(items.length);
+    for (const item of items) this.mod.uv(item);
+    this.fallbacks.push(fallback);
+  }
+  /** I id n: n added to the value on the hub; value: the value now */
+  add(id: number, n: number, value: number): void {
+    const fallback = `C ${id} ${String(value)} `;
+    if (this.format === 'json') {
+      const cmd = ['I', id, n];
+      this.jsonFallbacks.set(cmd, fallback);
+      return this.json(this.modJ, cmd, 30);
+    }
+    this.mod.u8(23);
+    this.mod.uv(id);
+    this.mod.f64(n);
+    this.fallbacks.push(fallback);
+  }
   /** C id text, the data as in the text (typed arrays, other models) */
   raw(id: number, text: string): void {
     if (this.format === 'json') return this.json(this.modJ, ['C', id, 'X', text], 16 + text.length);
@@ -272,8 +314,13 @@ export class CommandWriter {
 
   /** the creations and changes in the text (cre + mod) : a batch to send again is text */
   toText(): string {
-    if (this.format === 'json') return this.creJ.concat(this.modJ).map(jsonToText).join('');
-    return binaryToText(this.cre.view()) + binaryToText(this.mod.view());
+    if (this.format === 'json') {
+      return this.creJ
+        .concat(this.modJ)
+        .map((cmd) => this.jsonFallbacks.get(cmd) ?? jsonToText(cmd))
+        .join('');
+    }
+    return binaryToText(this.cre.view()) + binaryToText(this.mod.view(), this.fallbacks);
   }
 }
 
@@ -310,17 +357,17 @@ function binaryCommand(out: Bytes, cmd: any[]): void {
     return;
   }
   if (letter === 'H') {
-    // load if different (SpinalHub docs/feature-resync-hashes.md): mode, then each branch id and its 16 bytes
+    // load if different (SpinalHub docs/feature-resync-hashes.md): mode, then each branch id and its 16 bytes; with
+    // chunks (list@start+count, SpinalHub 4.5.0), code 20: the branches, then the chunks
     const parts = String(cmd[3]).split(',');
-    out.u8(19);
-    out.uv(cmd[1]);
-    out.uv(cmd[2]);
-    out.str(parts[0]);
-    out.uv(parts.length - 1);
+    const branches: string[][] = [];
+    const chunks: string[][] = [];
     for (let i = 1; i < parts.length; i++) {
-      const [id, hex] = parts[i].split(':');
-      if (!/^\d{1,16}$/.test(id) || !/^[0-9a-f]{32}$/.test(hex)) throw new Error('bad branch in command H');
-      out.uv(Number(id));
+      const m = /^(\d{1,16})(?:@(\d{1,10})\+(\d{1,10}))?:([0-9a-f]{32})$/.exec(parts[i]);
+      if (m === null) throw new Error('bad branch in command H');
+      (m[2] === undefined ? branches : chunks).push(m);
+    }
+    const hash = (hex: string): void => {
       for (let w = 0; w < 4; w++) {
         const word = parseInt(hex.slice(8 * w, 8 * w + 8), 16);
         out.u8(word & 0xff);
@@ -328,6 +375,23 @@ function binaryCommand(out: Bytes, cmd: any[]): void {
         out.u8((word >>> 16) & 0xff);
         out.u8((word >>> 24) & 0xff);
       }
+    };
+    out.u8(chunks.length > 0 ? 20 : 19);
+    out.uv(cmd[1]);
+    out.uv(cmd[2]);
+    out.str(parts[0]);
+    out.uv(branches.length);
+    for (const m of branches) {
+      out.uv(Number(m[1]));
+      hash(m[4]);
+    }
+    if (chunks.length === 0) return;
+    out.uv(chunks.length);
+    for (const m of chunks) {
+      out.uv(Number(m[1]));
+      out.uv(Number(m[2]));
+      out.uv(Number(m[3]));
+      hash(m[4]);
     }
     return;
   }
@@ -366,8 +430,12 @@ function jsonToText(cmd: any[]): string {
   }
 }
 
-/** the commands a CommandWriter wrote, in the text */
-export function binaryToText(data: Uint8Array): string {
+/**
+ * the commands a CommandWriter wrote, in the text; fallbacks: the whole values an A, X or I stands for, in order
+ * (without them, the commands as they are)
+ */
+export function binaryToText(data: Uint8Array, fallbacks?: string[]): string {
+  let next = 0;
   let pos = 0;
   const names: string[] = [];
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
@@ -439,6 +507,19 @@ export function binaryToText(data: Uint8Array): string {
       case 18:
         out.push(`C ${id} ${str()} `);
         break;
+      case 21:
+      case 22: {
+        const items: number[] = [];
+        for (let n = uv(); n > 0; n--) items.push(uv());
+        out.push(fallbacks ? fallbacks[next++] : `${code === 21 ? 'A' : 'X'} ${id} ${items.join(',')} `);
+        break;
+      }
+      case 23: {
+        const n = view.getFloat64(pos, true);
+        pos += 8;
+        out.push(fallbacks ? fallbacks[next++] : `I ${id} ${String(n)} `);
+        break;
+      }
       default:
         throw new Error(`binaryToText: command ${code} not written by a CommandWriter`);
     }

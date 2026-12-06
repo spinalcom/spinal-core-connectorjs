@@ -374,6 +374,15 @@ export declare class FileSystem {
      */
     static send_model_limit: number;
     /**
+     * A local push / remove on a list, and an add on a Val, go to the hub as such (SpinalHub 4.5.0, docs/feature-merge-ops.md):
+     * two programs appending to the same list at once keep both items, two adding 1 to a value give 2. Off: the
+     * whole list or value is written, as before (the last writer wins). Only with binary or JSON requests, and hubs
+     * naming 'list-ops' / 'add'.
+     * @static
+     * @default true
+     */
+    static merge_ops: boolean;
+    /**
      * length (in characters, the commands are ascii) a request sending data aims at. Once reached, the
      * changed models left wait for the next request, and so do the new models of a container : created first,
      * the container is written once they all have their id. A bigger request takes longer to send, to run and
@@ -411,6 +420,11 @@ export declare class FileSystem {
     _hub_loads_in_channel(): boolean;
     /** the hub answers the load if different (H) with the branches it has the same */
     _hub_has_resync_hashes(): boolean;
+    /**
+     * the hub names this feature in PowerBy: 'resync-chunks' (H with chunks of lists), 'list-ops' (A and X: append to a
+     * list, remove from it), 'add' (I: add to a value), SpinalHub 4.5.0
+     */
+    _hub_has(feature: string): boolean;
     _hub_reads_session_header(): boolean;
     /**
      * How a request of /sceen/_ gives its session : the X-Spinal-Session header, and the s= parameter for the hubs

@@ -36,6 +36,8 @@ export interface AnswerTarget {
     values?(id: number): any;
     /** load if different (H): the branches of the load cb whose hash the hub has the same (SpinalHub 4.4.0) */
     same?(cb: number, ids: number[]): void;
+    /** load if different (H): the chunks [list, start, count] of the load cb the hub has the same (SpinalHub 4.5.0) */
+    sameChunks?(cb: number, chunks: number[][]): void;
 }
 export declare const BINARY_CONTENT_TYPE = "application/x-spinal-answer";
 export declare const JSON_CONTENT_TYPE = "application/json";

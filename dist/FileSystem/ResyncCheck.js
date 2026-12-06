@@ -33,6 +33,22 @@ var __values = (this && this.__values) || function(o) {
     };
     throw new TypeError(s ? "Object is not iterable." : "Symbol.iterator is not defined.");
 };
+var __read = (this && this.__read) || function (o, n) {
+    var m = typeof Symbol === "function" && o[Symbol.iterator];
+    if (!m) return o;
+    var i = m.call(o), r, ar = [], e;
+    try {
+        while ((n === void 0 || n-- > 0) && !(r = i.next()).done) ar.push(r.value);
+    }
+    catch (error) { e = { error: error }; }
+    finally {
+        try {
+            if (r && !r.done && (m = i["return"])) m.call(i);
+        }
+        finally { if (e) throw e.error; }
+    }
+    return ar;
+};
 exports.__esModule = true;
 exports.ResyncCheck = void 0;
 var ResyncHash_1 = require("./ResyncHash");
@@ -44,12 +60,17 @@ var ResyncHash_1 = require("./ResyncHash");
  * proves they are right before they are used.
  */
 var ResyncCheck = /** @class */ (function () {
-    /** mode 'on': the hub does not send the branches it has the same (nothing to compare, only counted) */
-    function ResyncCheck(minBranch, mode) {
+    /**
+     * mode 'on': the hub does not send the branches it has the same (nothing to compare, only counted). chunks: the hub
+     * hashes chunks of lists (SpinalHub 4.5.0, "resync-chunks"), the wide lists are sent in chunks
+     */
+    function ResyncCheck(minBranch, mode, chunks) {
         if (mode === void 0) { mode = 'check'; }
+        if (chunks === void 0) { chunks = false; }
         this.mode = mode;
         // by callback: the range of the root in walk.models and its branches
         this.loads = new Map();
+        // by callback: the branches (their id) and chunks (list@start+count) the hub has the same
         this.verdicts = new Map();
         this.changedHere = new Set();
         this.pushed = new Set();
@@ -66,7 +87,7 @@ var ResyncCheck = /** @class */ (function () {
             noVerdict: 0,
             examples: []
         };
-        this.walk = new ResyncHash_1.BranchWalk(minBranch);
+        this.walk = new ResyncHash_1.BranchWalk(minBranch, chunks);
         this.result.mode = mode;
     }
     /** the command loading root back with its hashes, for the callback cb */
@@ -86,7 +107,7 @@ var ResyncCheck = /** @class */ (function () {
         try {
             for (var branches_1 = __values(branches), branches_1_1 = branches_1.next(); !branches_1_1.done; branches_1_1 = branches_1.next()) {
                 var b = branches_1_1.value;
-                text += ",".concat(walk.models[b.index]._server_id, ":").concat((0, ResyncHash_1.hashHex)(walk.hashOf(b.index)));
+                text += ",".concat(this.key(b), ":").concat((0, ResyncHash_1.hashHex)(b.hash !== undefined ? b.hash : walk.hashOf(b.index)));
             }
         }
         catch (e_1_1) { e_1 = { error: e_1_1 }; }
@@ -101,9 +122,54 @@ var ResyncCheck = /** @class */ (function () {
         this.result.hashMs += Date.now() - startedAt;
         return "".concat(text, " ");
     };
+    /** how the hub names a branch: its id, or list@start+count for a chunk */
+    ResyncCheck.prototype.key = function (b) {
+        var walk = this.walk;
+        if (b.list === undefined)
+            return String(walk.models[b.index]._server_id);
+        return "".concat(walk.models[b.list]._server_id, "@").concat(b.start, "+").concat(b.count);
+    };
+    ResyncCheck.prototype.verdict = function (cb) {
+        var v = this.verdicts.get(cb);
+        if (v === undefined)
+            this.verdicts.set(cb, (v = new Set()));
+        return v;
+    };
     /** the answer of the hub: the branches of cb it has the same */
     ResyncCheck.prototype.same = function (cb, ids) {
-        this.verdicts.set(cb, ids);
+        var e_2, _a;
+        var v = this.verdict(cb);
+        try {
+            for (var ids_1 = __values(ids), ids_1_1 = ids_1.next(); !ids_1_1.done; ids_1_1 = ids_1.next()) {
+                var id = ids_1_1.value;
+                v.add(String(id));
+            }
+        }
+        catch (e_2_1) { e_2 = { error: e_2_1 }; }
+        finally {
+            try {
+                if (ids_1_1 && !ids_1_1.done && (_a = ids_1["return"])) _a.call(ids_1);
+            }
+            finally { if (e_2) throw e_2.error; }
+        }
+    };
+    /** the answer of the hub: the chunks of cb it has the same, [list, start, count] (after same, in the same answer) */
+    ResyncCheck.prototype.sameChunks = function (cb, chunks) {
+        var e_3, _a;
+        var v = this.verdict(cb);
+        try {
+            for (var chunks_1 = __values(chunks), chunks_1_1 = chunks_1.next(); !chunks_1_1.done; chunks_1_1 = chunks_1.next()) {
+                var _b = __read(chunks_1_1.value, 3), list = _b[0], start = _b[1], count = _b[2];
+                v.add("".concat(list, "@").concat(start, "+").concat(count));
+            }
+        }
+        catch (e_3_1) { e_3 = { error: e_3_1 }; }
+        finally {
+            try {
+                if (chunks_1_1 && !chunks_1_1.done && (_a = chunks_1["return"])) _a.call(chunks_1);
+            }
+            finally { if (e_3) throw e_3.error; }
+        }
     };
     /** a local change meanwhile */
     ResyncCheck.prototype.localChange = function (model) {
@@ -116,16 +182,15 @@ var ResyncCheck = /** @class */ (function () {
     /** the load of cb is applied: the models of the branches the hub had the same must be unchanged */
     ResyncCheck.prototype.loaded = function (cb) {
         var load = this.loads.get(cb);
-        var ids = this.verdicts.get(cb);
+        var same = this.verdicts.get(cb);
         this.loads["delete"](cb);
         this.verdicts["delete"](cb);
         if (load === undefined)
             return;
-        if (ids === undefined) {
+        if (same === undefined) {
             this.result.noVerdict++;
             return;
         }
-        var same = new Set(ids);
         var walk = this.walk;
         // the branches nest (walked depth first): a model is in the innermost one around it, skipped if it or one around it
         // is the same
@@ -137,7 +202,7 @@ var ResyncCheck = /** @class */ (function () {
                 around.pop();
             while (k < branches.length && branches[k].index === i) {
                 var outer = around.length > 0 && around[around.length - 1].skipped;
-                around.push({ end: branches[k].end, skipped: outer || same.has(walk.models[i]._server_id) });
+                around.push({ end: branches[k].end, skipped: outer || same.has(this.key(branches[k])) });
                 k++;
             }
             if (around.length === 0 || !around[around.length - 1].skipped || walk.opaque[i])

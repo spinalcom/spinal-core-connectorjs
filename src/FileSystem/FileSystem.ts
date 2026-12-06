@@ -431,6 +431,16 @@ export class FileSystem {
    * @memberof FileSystem
    */
   static send_model_limit = Infinity;
+
+  /**
+   * A local push / remove on a list, and an add on a Val, go to the hub as such (SpinalHub 4.5.0, docs/feature-merge-ops.md):
+   * two programs appending to the same list at once keep both items, two adding 1 to a value give 2. Off: the
+   * whole list or value is written, as before (the last writer wins). Only with binary or JSON requests, and hubs
+   * naming 'list-ops' / 'add'.
+   * @static
+   * @default true
+   */
+  static merge_ops = true;
   /**
    * length (in characters, the commands are ascii) a request sending data aims at. Once reached, the
    * changed models left wait for the next request, and so do the new models of a container : created first,
@@ -479,6 +489,14 @@ export class FileSystem {
   /** the hub answers the load if different (H) with the branches it has the same */
   _hub_has_resync_hashes(): boolean {
     return this._hub_features.includes('resync-hashes');
+  }
+
+  /**
+   * the hub names this feature in PowerBy: 'resync-chunks' (H with chunks of lists), 'list-ops' (A and X: append to a
+   * list, remove from it), 'add' (I: add to a value), SpinalHub 4.5.0
+   */
+  _hub_has(feature: string): boolean {
+    return this._hub_features.includes(feature);
   }
 
   _hub_reads_session_header(): boolean {
@@ -989,7 +1007,11 @@ export class FileSystem {
     const format = FileSystem.request_format;
     const writer =
       format !== 'text' && takers.length > 0 && takers.every((inst) => inst._hub.writesCommands())
-        ? new CommandWriter(format)
+        ? new CommandWriter(
+            format,
+            FileSystem.merge_ops && takers.every((inst) => inst._hub_has('list-ops')),
+            FileSystem.merge_ops && takers.every((inst) => inst._hub_has('add'))
+          )
         : undefined;
     let changes =
       takers.length > 0 && FileSystem._objects_to_send.size > 0
@@ -1111,6 +1133,9 @@ export class FileSystem {
           poll: () => undefined,
           same: (cb, ids) => {
             if (this._hub) this._hub.resyncSame?.(cb, ids);
+          },
+          sameChunks: (cb, chunks) => {
+            if (this._hub) this._hub.resyncSameChunks?.(cb, chunks);
           },
           seq: (id, n) => {
             if (fromPush && this._hub) this._hub.notePushed?.(id);

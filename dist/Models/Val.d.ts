@@ -1,3 +1,4 @@
+import type { IFsData } from '../interfaces/IFsData';
 import { Obj } from './Obj';
 /**
  * representation of a number
@@ -34,6 +35,12 @@ export declare class Val extends Obj<number> {
      * @memberof Val
      */
     add(v: number): void;
+    /**
+     * what add() added since the value was last written; undefined: nothing; null: the value was set meanwhile, it is
+     * written whole
+     */
+    _added?: number | null;
+    _get_fs_data(out: IFsData): void;
     /**
      * we do not take _set from Obj because we want a conversion if value is not a number
      * @protected

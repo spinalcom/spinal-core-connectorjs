@@ -18,6 +18,8 @@ export declare function encodeValue(str: string): string;
  */
 export declare class CommandWriter {
     readonly format: 'binary' | 'json';
+    readonly listOps: boolean;
+    readonly addOp: boolean;
     private cre;
     private mod;
     private creJ;
@@ -25,7 +27,13 @@ export declare class CommandWriter {
     private names;
     private named;
     private jsonSize;
-    constructor(format: 'binary' | 'json');
+    private fallbacks;
+    private jsonFallbacks;
+    /**
+     * listOps: every hub taking the batch appends to a list and removes from it (A, X); addOp: adds to a value (I)
+     * (SpinalHub 4.5.0, docs/feature-merge-ops.md)
+     */
+    constructor(format: 'binary' | 'json', listOps?: boolean, addOp?: boolean);
     /** bytes written so far (an estimate in JSON) : the budget of the batch */
     size(): number;
     private json;
@@ -39,6 +47,13 @@ export declare class CommandWriter {
     ptr(id: number, target: number): void;
     list(id: number, items: number[]): void;
     attrs(id: number, keys: string[], children: number[]): void;
+    /**
+     * A id items (append) or X id items (remove the first occurrence of each); whole: the items of the list now, given
+     * with the first op of a list (null for the next ones: the whole list is written once)
+     */
+    listOp(op: 'A' | 'X', id: number, items: number[], whole: number[] | null): void;
+    /** I id n: n added to the value on the hub; value: the value now */
+    add(id: number, n: number, value: number): void;
     /** C id text, the data as in the text (typed arrays, other models) */
     raw(id: number, text: string): void;
     /**
@@ -50,5 +65,8 @@ export declare class CommandWriter {
     /** the creations and changes in the text (cre + mod) : a batch to send again is text */
     toText(): string;
 }
-/** the commands a CommandWriter wrote, in the text */
-export declare function binaryToText(data: Uint8Array): string;
+/**
+ * the commands a CommandWriter wrote, in the text; fallbacks: the whole values an A, X or I stands for, in order
+ * (without them, the commands as they are)
+ */
+export declare function binaryToText(data: Uint8Array, fallbacks?: string[]): string;

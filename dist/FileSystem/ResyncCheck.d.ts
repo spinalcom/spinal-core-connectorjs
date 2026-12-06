@@ -16,12 +16,20 @@ export declare class ResyncCheck {
     private readonly pushed;
     private readonly tmp;
     readonly result: IResyncCheck;
-    /** mode 'on': the hub does not send the branches it has the same (nothing to compare, only counted) */
-    constructor(minBranch: number, mode?: 'check' | 'on');
+    /**
+     * mode 'on': the hub does not send the branches it has the same (nothing to compare, only counted). chunks: the hub
+     * hashes chunks of lists (SpinalHub 4.5.0, "resync-chunks"), the wide lists are sent in chunks
+     */
+    constructor(minBranch: number, mode?: 'check' | 'on', chunks?: boolean);
     /** the command loading root back with its hashes, for the callback cb */
     command(cb: number, root: Model): string;
+    /** how the hub names a branch: its id, or list@start+count for a chunk */
+    private key;
+    private verdict;
     /** the answer of the hub: the branches of cb it has the same */
     same(cb: number, ids: number[]): void;
+    /** the answer of the hub: the chunks of cb it has the same, [list, start, count] (after same, in the same answer) */
+    sameChunks(cb: number, chunks: number[][]): void;
     /** a local change meanwhile */
     localChange(model: Model): void;
     /** a value another client changed, pushed meanwhile */

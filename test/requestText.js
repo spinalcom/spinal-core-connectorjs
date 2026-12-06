@@ -79,6 +79,21 @@ function binaryText(buf) {
         break;
       }
       case 18: { const id = uv(); out.push(`C ${id} ${str()} `); break; }
+      // SpinalHub 4.5.0 (docs/feature-merge-ops.md): append to a list, remove from it, add to a value
+      case 21:
+      case 22: {
+        const id = uv();
+        const items = [];
+        for (let n = uv(); n > 0; n--) items.push(uv());
+        out.push(`${code === 21 ? 'A' : 'X'} ${id} ${items.join(',')} `);
+        break;
+      }
+      case 23: {
+        const id = uv();
+        out.push(`I ${id} ${String(Buffer.from(buf.subarray(pos, pos + 8)).readDoubleLE(0))} `);
+        pos += 8;
+        break;
+      }
       default:
         throw new Error(`unknown command ${code} in a binary request`);
     }
@@ -93,6 +108,7 @@ function jsonText(text) {
     .slice(1)
     .map((cmd) => {
       const [letter, ...args] = cmd;
+      if ((letter === 'A' || letter === 'X') && Array.isArray(args[1])) return `${letter} ${args[0]} ${args[1].join(',')} `;
       if (letter !== 'C') return [letter, ...args].join(' ') + ' ';
       const [id, kind, v] = args;
       const data =

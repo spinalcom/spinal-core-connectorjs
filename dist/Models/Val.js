@@ -39,6 +39,7 @@ var __extends = (this && this.__extends) || (function () {
 })();
 exports.__esModule = true;
 exports.Val = void 0;
+var FileSystem_1 = require("../FileSystem/FileSystem");
 var Obj_1 = require("./Obj");
 /**
  * representation of a number
@@ -88,8 +89,22 @@ var Val = /** @class */ (function (_super) {
     Val.prototype.add = function (v) {
         if (v) {
             this._data += v;
+            // what this program added since the value was last written: sent as an add to the hubs that take it (SpinalHub
+            // 4.5.0, docs/feature-merge-ops.md), two programs adding 1 at once then give 2
+            if (this._added !== null)
+                this._added = (this._added || 0) + v;
             this._signal_change();
         }
+    };
+    Val.prototype._get_fs_data = function (out) {
+        var known = this._server_id != null;
+        var added = this._added;
+        this._added = undefined;
+        if (out.w && out.w.addOp && known && typeof added === 'number' && added !== 0 && isFinite(added)) {
+            out.w.add(this._server_id, added, this._data);
+            return;
+        }
+        _super.prototype._get_fs_data.call(this, out);
     };
     /**
      * we do not take _set from Obj because we want a conversion if value is not a number
@@ -111,6 +126,13 @@ var Val = /** @class */ (function (_super) {
             n = value;
         else
             throw new Error("Don't know how to transform ".concat(value, " to a Val"));
+        if (!FileSystem_1.FileSystem._sig_server) {
+            // a value of the hub: what was added here since the last write (not sent yet) stays added
+            if (typeof this._added === 'number')
+                n += this._added;
+        }
+        else
+            this._added = null;
         if (this._data !== n) {
             this._data = n;
             return true;

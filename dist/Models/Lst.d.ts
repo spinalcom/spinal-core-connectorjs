@@ -24,6 +24,16 @@ export declare class Lst<T extends Model = any> extends Model {
      */
     length: number;
     /**
+     * the pushes and removes made here since the list was last written, sent as such to the hubs that take them
+     * (SpinalHub 4.5.0, docs/feature-merge-ops.md); undefined: none; null: another change, the whole list is written
+     */
+    _merge_ops?: {
+        op: 'A' | 'X';
+        item: Model;
+    }[] | null;
+    /** a list of this class is always written whole (a Directory: the hub keeps its names unique) */
+    static _whole_lists_only: boolean;
+    /**
      * Creates an instance of Lst.
      * @param {*} [data]
      * @memberof Lst
@@ -74,6 +84,10 @@ export declare class Lst<T extends Model = any> extends Model {
      * @memberof Lst
      */
     push(value: any, force?: boolean): void;
+    /** a push or a remove made here (not one the hub sends) */
+    private _merge_op;
+    /** another change made here: the whole list is written */
+    private _merge_off;
     /**
      * @return {*}  {T}
      * @memberof Lst
@@ -99,6 +113,8 @@ export declare class Lst<T extends Model = any> extends Model {
      * @memberof Lst
      */
     remove(item: T | ReturnType<T['get']>): void;
+    /** removes the item at index: sent as a remove of that item (merge ops) */
+    private _remove_at;
     /**
      * @param {T} item
      * @memberof Lst
@@ -244,6 +260,11 @@ export declare class Lst<T extends Model = any> extends Model {
      * @memberof Lst
      */
     _get_fs_data(out: IFsData): void;
+    /**
+     * the pushes and removes in commands: a remove of an item pushed since cancels that push, a remove of an item the
+     * hub never had (no id) is dropped, the consecutive ones of the same kind go in one command
+     */
+    private static _merged;
     /**
      * @protected
      * @return {*}  {string}

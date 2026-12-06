@@ -18,6 +18,8 @@ export declare class Directory<T extends Model = any> extends Lst<File | TiffFil
      * @memberof Directory
      */
     static _constructorName: string;
+    /** written whole: the hub keeps the names of a folder unique (SpinalHub Directory::_set_by) */
+    static _whole_lists_only: boolean;
     constructor();
     /**
      * @return {*}  {*}

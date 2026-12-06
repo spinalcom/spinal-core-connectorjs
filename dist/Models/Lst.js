@@ -64,6 +64,17 @@ var __generator = (this && this.__generator) || function (thisArg, body) {
         if (op[0] & 5) throw op[1]; return { value: op[0] ? op[1] : void 0, done: true };
     }
 };
+var __values = (this && this.__values) || function(o) {
+    var s = typeof Symbol === "function" && Symbol.iterator, m = s && o[s], i = 0;
+    if (m) return m.call(o);
+    if (o && typeof o.length === "number") return {
+        next: function () {
+            if (o && i >= o.length) o = void 0;
+            return { value: o && o[i++], done: !o };
+        }
+    };
+    throw new TypeError(s ? "Object is not iterable." : "Symbol.iterator is not defined.");
+};
 exports.__esModule = true;
 exports.Lst = void 0;
 var FileSystem_1 = require("../FileSystem/FileSystem");
@@ -194,7 +205,21 @@ var Lst = /** @class */ (function (_super) {
             value._parents = ModelArrays_1.ModelArrays.withParent(value._parents, this, this[this.length - 1]);
         }
         this[this.length++] = value;
+        this._merge_op('A', value);
         this._signal_change();
+    };
+    /** a push or a remove made here (not one the hub sends) */
+    Lst.prototype._merge_op = function (op, item) {
+        if (!FileSystem_1.FileSystem._sig_server || this._merge_ops === null)
+            return;
+        if (this._merge_ops === undefined)
+            this._merge_ops = [];
+        this._merge_ops.push({ op: op, item: item });
+    };
+    /** another change made here: the whole list is written */
+    Lst.prototype._merge_off = function () {
+        if (FileSystem_1.FileSystem._sig_server)
+            this._merge_ops = null;
     };
     /**
      * @return {*}  {T}
@@ -205,6 +230,7 @@ var Lst = /** @class */ (function (_super) {
             return;
         if (this.length <= 0)
             return;
+        this._merge_off();
         var res = this[--this.length];
         this.rem_attr(this.length.toString(10));
         return res;
@@ -236,6 +262,7 @@ var Lst = /** @class */ (function (_super) {
         if (value._parents.indexOf(this) < 0) {
             value._parents = ModelArrays_1.ModelArrays.withParent(value._parents, this, this[0]);
         }
+        this._merge_off();
         if (this.length) {
             for (var i = this.length - 1; i >= 0; i--) {
                 this[i + 1] = this[i];
@@ -264,18 +291,26 @@ var Lst = /** @class */ (function (_super) {
      * @memberof Lst
      */
     Lst.prototype.remove = function (item) {
-        var index = this.indexOf(item);
-        if (index >= 0)
-            this.splice(index, 1);
+        this._remove_at(this.indexOf(item));
+    };
+    /** removes the item at index: sent as a remove of that item (merge ops) */
+    Lst.prototype._remove_at = function (index) {
+        if (index < 0)
+            return;
+        var removed = this[index];
+        var ops = this._merge_ops;
+        this.splice(index, 1);
+        if (ops === null || !FileSystem_1.FileSystem._sig_server)
+            return;
+        this._merge_ops = ops;
+        this._merge_op('X', removed);
     };
     /**
      * @param {T} item
      * @memberof Lst
      */
     Lst.prototype.remove_ref = function (item) {
-        var index = this.indexOf_ref(item);
-        if (index >= 0)
-            this.splice(index, 1);
+        this._remove_at(this.indexOf_ref(item));
     };
     /**
      * @param {SpinalFilterFunction<T>} f
@@ -442,6 +477,7 @@ var Lst = /** @class */ (function (_super) {
         if (n === void 0) { n = 1; }
         if (this._static_size_check(false))
             return;
+        this._merge_off();
         var end = Math.min(index + n, this.length);
         for (var i = index; i < end; i++)
             this.rem_attr(i.toString(10));
@@ -480,6 +516,7 @@ var Lst = /** @class */ (function (_super) {
      */
     Lst.prototype.set_or_push = function (index, val) {
         if (index < this.length) {
+            this._merge_off();
             return this.mod_attr(index.toString(), val);
         }
         if (index === this.length) {
@@ -539,6 +576,7 @@ var Lst = /** @class */ (function (_super) {
      * @memberof Lst
      */
     Lst.prototype._set = function (value) {
+        this._merge_off();
         var change = Number(this.length != value.length);
         var s = this.static_length();
         if (s >= 0 && change) {
@@ -582,6 +620,12 @@ var Lst = /** @class */ (function (_super) {
      * @memberof Lst
      */
     Lst.prototype._get_fs_data = function (out) {
+        var e_1, _a, e_2, _b;
+        var _this = this;
+        // the hub has the list already: the pushes and removes made since apply to it; a new list is written whole
+        var known = this._server_id != null;
+        if (!known)
+            this._merge_ops = null;
         FileSystem_1.FileSystem.set_server_id_if_necessary(out, this);
         var res = [];
         for (var i = 0; i < this.length; i++) {
@@ -593,10 +637,97 @@ var Lst = /** @class */ (function (_super) {
             }
             res.push(obj._server_id);
         }
-        if (out.w)
-            out.w.list(this._server_id, res);
+        var ops = this._merge_ops;
+        var w = out.w;
+        if (w && w.listOps && known && ops && ops.length > 0 && !this.constructor._whole_lists_only) {
+            var merged = Lst._merged(ops);
+            try {
+                for (var merged_1 = __values(merged), merged_1_1 = merged_1.next(); !merged_1_1.done; merged_1_1 = merged_1.next()) {
+                    var group = merged_1_1.value;
+                    try {
+                        for (var _c = (e_2 = void 0, __values(group.items)), _d = _c.next(); !_d.done; _d = _c.next()) {
+                            var item = _d.value;
+                            if (!FileSystem_1.FileSystem._register(out, item)) {
+                                out.later.push(this);
+                                return;
+                            }
+                        }
+                    }
+                    catch (e_2_1) { e_2 = { error: e_2_1 }; }
+                    finally {
+                        try {
+                            if (_d && !_d.done && (_b = _c["return"])) _b.call(_c);
+                        }
+                        finally { if (e_2) throw e_2.error; }
+                    }
+                }
+            }
+            catch (e_1_1) { e_1 = { error: e_1_1 }; }
+            finally {
+                try {
+                    if (merged_1_1 && !merged_1_1.done && (_a = merged_1["return"])) _a.call(merged_1);
+                }
+                finally { if (e_1) throw e_1.error; }
+            }
+            merged.forEach(function (group, i) { return w.listOp(group.op, _this._server_id, group.items.map(function (item) { return item._server_id; }), i === 0 ? res : null); });
+        }
+        else if (w)
+            w.list(this._server_id, res);
         else
             out.mod += "C ".concat(this._server_id, " ").concat(res.join(','), " ");
+        this._merge_ops = undefined;
+    };
+    /**
+     * the pushes and removes in commands: a remove of an item pushed since cancels that push, a remove of an item the
+     * hub never had (no id) is dropped, the consecutive ones of the same kind go in one command
+     */
+    Lst._merged = function (ops) {
+        var e_3, _a, e_4, _b;
+        var kept = [];
+        try {
+            for (var ops_1 = __values(ops), ops_1_1 = ops_1.next(); !ops_1_1.done; ops_1_1 = ops_1.next()) {
+                var o = ops_1_1.value;
+                if (o.op === 'X') {
+                    var pushed = -1;
+                    for (var i = kept.length - 1; i >= 0 && pushed < 0; i--)
+                        if (kept[i].op === 'A' && kept[i].item === o.item)
+                            pushed = i;
+                    if (pushed >= 0) {
+                        kept.splice(pushed, 1);
+                        continue;
+                    }
+                    if (o.item._server_id == null)
+                        continue;
+                }
+                kept.push(o);
+            }
+        }
+        catch (e_3_1) { e_3 = { error: e_3_1 }; }
+        finally {
+            try {
+                if (ops_1_1 && !ops_1_1.done && (_a = ops_1["return"])) _a.call(ops_1);
+            }
+            finally { if (e_3) throw e_3.error; }
+        }
+        var groups = [];
+        try {
+            for (var kept_1 = __values(kept), kept_1_1 = kept_1.next(); !kept_1_1.done; kept_1_1 = kept_1.next()) {
+                var o = kept_1_1.value;
+                var last = groups[groups.length - 1];
+                if (last !== undefined && last.op === o.op)
+                    last.items.push(o.item);
+                else
+                    groups.push({ op: o.op, items: [o.item] });
+            }
+        }
+        catch (e_4_1) { e_4 = { error: e_4_1 }; }
+        finally {
+            try {
+                if (kept_1_1 && !kept_1_1.done && (_b = kept_1["return"])) _b.call(kept_1);
+            }
+            finally { if (e_4) throw e_4.error; }
+        }
+        return groups;
     };
     /**
      * @protected
@@ -682,6 +813,8 @@ var Lst = /** @class */ (function (_super) {
      * @memberof Lst
      */
     Lst._constructorName = 'Lst';
+    /** a list of this class is always written whole (a Directory: the hub keeps its names unique) */
+    Lst._whole_lists_only = false;
     return Lst;
 }(Model_1.Model));
 exports.Lst = Lst;

@@ -97,6 +97,8 @@ export declare class HubConnection {
     noteHubVersion(powerBy: unknown): void;
     /** the answer to a load if different (H): the branches the hub has the same */
     resyncSame(cb: number, ids: number[]): void;
+    /** the answer to a load if different (H): the chunks [list, start, count] the hub has the same (SpinalHub 4.5.0) */
+    resyncSameChunks(cb: number, chunks: number[][]): void;
     /** a value pushed by the hub (another client changed it) */
     notePushed(id: number): void;
     /** no request leaves anymore and the long poll never resolves */

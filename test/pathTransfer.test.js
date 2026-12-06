@@ -319,7 +319,7 @@ describe('files of the Path models', { skip, timeout: 240000 }, () => {
     const data = bytes(300000);
     const p = await stored(data, 'plain.bin');
     assert.equal(await hub.value(p.remaining._server_id), 0);
-    const raw = await hub.request('GET', `/sceen/_?u=${p._server_id}`);
+    const raw = await hub.request('GET', `/sceen/_?u=${p._server_id}`, undefined, { 'X-Spinal-Session': String(conn._session_num) }); // a session: 4.5.0 needs one
     assert.equal(raw.status, 200);
     assert.ok(raw.body.equals(data));
     assert.equal(p.file, undefined, 'the file is let go once sent');
@@ -404,7 +404,7 @@ describe('files of the Path models', { skip, timeout: 240000 }, () => {
     const p = await stored(data, 'upload-cut.bin');
     const puts = proxy.requests.slice(before).filter((r) => r.method === 'PUT');
     assert.equal(puts.length, 2, JSON.stringify(puts));
-    const raw = await hub.request('GET', `/sceen/_?u=${p._server_id}`);
+    const raw = await hub.request('GET', `/sceen/_?u=${p._server_id}`, undefined, { 'X-Spinal-Session': String(conn._session_num) }); // a session: 4.5.0 needs one
     assert.ok(raw.body.equals(data));
     assert.equal(await hub.value(p.remaining._server_id), 0);
   });
@@ -416,7 +416,7 @@ describe('files of the Path models', { skip, timeout: 240000 }, () => {
     const before = proxy.requests.length;
     const p = await stored(data, 'upload-stall.bin');
     assert.equal(proxy.requests.slice(before).filter((r) => r.method === 'PUT').length, 2);
-    const raw = await hub.request('GET', `/sceen/_?u=${p._server_id}`);
+    const raw = await hub.request('GET', `/sceen/_?u=${p._server_id}`, undefined, { 'X-Spinal-Session': String(conn._session_num) }); // a session: 4.5.0 needs one
     assert.ok(raw.body.equals(data));
   });
 
@@ -481,7 +481,7 @@ describe('files of the Path models', { skip, timeout: 240000 }, () => {
     await hub.stop();
     hub.options = ['--files-need-session'];
     await hub.start();
-    const raw = await hub.request('GET', `/sceen/_?u=${p._server_id}`);
+    const raw = await hub.request('GET', `/sceen/_?u=${p._server_id}`, undefined, { 'X-Spinal-Session': String(conn._session_num) }); // a session: 4.5.0 needs one
     assert.equal(raw.status, 401, 'files need a session');
     const opened = conn.getConnectionStatus().sessionsOpened;
     const got = await p.download();

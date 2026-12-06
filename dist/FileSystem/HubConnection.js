@@ -280,6 +280,11 @@ var HubConnection = /** @class */ (function () {
         if (this.check)
             this.check.same(cb, ids);
     };
+    /** the answer to a load if different (H): the chunks [list, start, count] the hub has the same (SpinalHub 4.5.0) */
+    HubConnection.prototype.resyncSameChunks = function (cb, chunks) {
+        if (this.check)
+            this.check.sameChunks(cb, chunks);
+    };
     /** a value pushed by the hub (another client changed it) */
     HubConnection.prototype.notePushed = function (id) {
         if (this.check)
@@ -843,7 +848,7 @@ var HubConnection = /** @class */ (function () {
                         roots = collectRoots();
                         console.log("[hub] loading back ".concat(roots.length, " models to follow their changes again..."));
                         mode = FileSystem_1.FileSystem.resync_hashes;
-                        check = mode !== 'off' ? new ResyncCheck_1.ResyncCheck(FileSystem_1.FileSystem.resync_hash_branch, mode) : null;
+                        check = mode !== 'off' ? new ResyncCheck_1.ResyncCheck(FileSystem_1.FileSystem.resync_hash_branch, mode, this.fs._hub_has('resync-chunks')) : null;
                         if (check && !this.fs._hub_has_resync_hashes())
                             console.log("[hub] resync ".concat(mode === 'on' ? 'hashes' : 'check', ": the hub has no resync hashes, loads in full only"));
                         this.check = check && this.fs._hub_has_resync_hashes() ? check : null;

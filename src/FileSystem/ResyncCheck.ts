@@ -25,7 +25,7 @@
 
 import type { Model } from '../Models/Model';
 import type { IResyncCheck } from '../interfaces/IConnectionStatus';
-import { BranchWalk, hashHex, ownHash, sameHash } from './ResyncHash';
+import { Branch, BranchWalk, hashHex, ownHash, sameHash } from './ResyncHash';
 
 /**
  * The check mode of the resync hashes (FileSystem.resync_hashes = 'check'). Each model loaded back is asked with its
@@ -37,8 +37,9 @@ import { BranchWalk, hashHex, ownHash, sameHash } from './ResyncHash';
 export class ResyncCheck {
   private readonly walk: BranchWalk;
   // by callback: the range of the root in walk.models and its branches
-  private readonly loads = new Map<number, { start: number; end: number; branches: { index: number; end: number }[] }>();
-  private readonly verdicts = new Map<number, number[]>();
+  private readonly loads = new Map<number, { start: number; end: number; branches: Branch[] }>();
+  // by callback: the branches (their id) and chunks (list@start+count) the hub has the same
+  private readonly verdicts = new Map<number, Set<string>>();
   private readonly changedHere = new Set<Model>();
   private readonly pushed = new Set<number>();
   private readonly tmp = new Uint32Array(4);
@@ -55,9 +56,12 @@ export class ResyncCheck {
     examples: [],
   };
 
-  /** mode 'on': the hub does not send the branches it has the same (nothing to compare, only counted) */
-  constructor(minBranch: number, readonly mode: 'check' | 'on' = 'check') {
-    this.walk = new BranchWalk(minBranch);
+  /**
+   * mode 'on': the hub does not send the branches it has the same (nothing to compare, only counted). chunks: the hub
+   * hashes chunks of lists (SpinalHub 4.5.0, "resync-chunks"), the wide lists are sent in chunks
+   */
+  constructor(minBranch: number, readonly mode: 'check' | 'on' = 'check', chunks = false) {
+    this.walk = new BranchWalk(minBranch, chunks);
     this.result.mode = mode;
   }
 
@@ -73,16 +77,36 @@ export class ResyncCheck {
     const branches = index === start ? walk.branches.slice(first) : [{ index, end: index + 1 }];
     if (index === start) this.loads.set(cb, { start, end, branches });
     let text = `H ${cb} ${root._server_id} ${this.mode}`;
-    for (const b of branches) text += `,${walk.models[b.index]._server_id}:${hashHex(walk.hashOf(b.index))}`;
+    for (const b of branches) text += `,${this.key(b)}:${hashHex(b.hash !== undefined ? b.hash : walk.hashOf(b.index))}`;
     this.result.branches += branches.length;
     this.result.models += end - start;
     this.result.hashMs += Date.now() - startedAt;
     return `${text} `;
   }
 
+  /** how the hub names a branch: its id, or list@start+count for a chunk */
+  private key(b: Branch): string {
+    const walk = this.walk;
+    if (b.list === undefined) return String(walk.models[b.index]._server_id);
+    return `${walk.models[b.list]._server_id}@${b.start}+${b.count}`;
+  }
+
+  private verdict(cb: number): Set<string> {
+    let v = this.verdicts.get(cb);
+    if (v === undefined) this.verdicts.set(cb, (v = new Set()));
+    return v;
+  }
+
   /** the answer of the hub: the branches of cb it has the same */
   same(cb: number, ids: number[]): void {
-    this.verdicts.set(cb, ids);
+    const v = this.verdict(cb);
+    for (const id of ids) v.add(String(id));
+  }
+
+  /** the answer of the hub: the chunks of cb it has the same, [list, start, count] (after same, in the same answer) */
+  sameChunks(cb: number, chunks: number[][]): void {
+    const v = this.verdict(cb);
+    for (const [list, start, count] of chunks) v.add(`${list}@${start}+${count}`);
   }
 
   /** a local change meanwhile */
@@ -98,15 +122,14 @@ export class ResyncCheck {
   /** the load of cb is applied: the models of the branches the hub had the same must be unchanged */
   loaded(cb: number): void {
     const load = this.loads.get(cb);
-    const ids = this.verdicts.get(cb);
+    const same = this.verdicts.get(cb);
     this.loads.delete(cb);
     this.verdicts.delete(cb);
     if (load === undefined) return;
-    if (ids === undefined) {
+    if (same === undefined) {
       this.result.noVerdict++;
       return;
     }
-    const same = new Set(ids);
     const walk = this.walk;
     // the branches nest (walked depth first): a model is in the innermost one around it, skipped if it or one around it
     // is the same
@@ -117,7 +140,7 @@ export class ResyncCheck {
       while (around.length > 0 && around[around.length - 1].end <= i) around.pop();
       while (k < branches.length && branches[k].index === i) {
         const outer = around.length > 0 && around[around.length - 1].skipped;
-        around.push({ end: branches[k].end, skipped: outer || same.has(walk.models[i]._server_id) });
+        around.push({ end: branches[k].end, skipped: outer || same.has(this.key(branches[k])) });
         k++;
       }
       if (around.length === 0 || !around[around.length - 1].skipped || walk.opaque[i]) continue;

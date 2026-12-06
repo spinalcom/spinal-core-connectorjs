@@ -52,6 +52,13 @@ export class Lst<T extends Model = any> extends Model {
    * @memberof Lst
    */
   public length: number = 0;
+  /**
+   * the pushes and removes made here since the list was last written, sent as such to the hubs that take them
+   * (SpinalHub 4.5.0, docs/feature-merge-ops.md); undefined: none; null: another change, the whole list is written
+   */
+  public _merge_ops?: { op: 'A' | 'X'; item: Model }[] | null;
+  /** a list of this class is always written whole (a Directory: the hub keeps its names unique) */
+  public static _whole_lists_only = false;
 
   /**
    * Creates an instance of Lst.
@@ -168,7 +175,20 @@ export class Lst<T extends Model = any> extends Model {
     }
 
     this[this.length++] = value;
+    this._merge_op('A', value);
     this._signal_change();
+  }
+
+  /** a push or a remove made here (not one the hub sends) */
+  private _merge_op(op: 'A' | 'X', item: Model): void {
+    if (!FileSystem._sig_server || this._merge_ops === null) return;
+    if (this._merge_ops === undefined) this._merge_ops = [];
+    this._merge_ops.push({ op, item });
+  }
+
+  /** another change made here: the whole list is written */
+  private _merge_off(): void {
+    if (FileSystem._sig_server) this._merge_ops = null;
   }
 
   /**
@@ -178,6 +198,7 @@ export class Lst<T extends Model = any> extends Model {
   public pop(): T {
     if (this._static_size_check(false)) return;
     if (this.length <= 0) return;
+    this._merge_off();
     const res = this[--this.length];
     this.rem_attr(this.length.toString(10));
     return res;
@@ -209,6 +230,7 @@ export class Lst<T extends Model = any> extends Model {
     if (value._parents.indexOf(this) < 0) {
       value._parents = ModelArrays.withParent(value._parents, this, this[0]);
     }
+    this._merge_off();
 
     if (this.length) {
       for (let i = this.length - 1; i >= 0; i--) {
@@ -239,8 +261,18 @@ export class Lst<T extends Model = any> extends Model {
    * @memberof Lst
    */
   public remove(item: T | ReturnType<T['get']>): void {
-    const index = this.indexOf(item);
-    if (index >= 0) this.splice(index, 1);
+    this._remove_at(this.indexOf(item));
+  }
+
+  /** removes the item at index: sent as a remove of that item (merge ops) */
+  private _remove_at(index: number): void {
+    if (index < 0) return;
+    const removed = this[index];
+    const ops = this._merge_ops;
+    this.splice(index, 1);
+    if (ops === null || !FileSystem._sig_server) return;
+    this._merge_ops = ops;
+    this._merge_op('X', removed);
   }
 
   /**
@@ -248,8 +280,7 @@ export class Lst<T extends Model = any> extends Model {
    * @memberof Lst
    */
   public remove_ref(item: T | ReturnType<T['get']>): void {
-    const index = this.indexOf_ref(item);
-    if (index >= 0) this.splice(index, 1);
+    this._remove_at(this.indexOf_ref(item));
   }
 
   /**
@@ -417,6 +448,7 @@ export class Lst<T extends Model = any> extends Model {
    */
   public splice(index: number, n: number = 1): void {
     if (this._static_size_check(false)) return;
+    this._merge_off();
     const end = Math.min(index + n, this.length);
     for (let i = index; i < end; i++) this.rem_attr(i.toString(10));
     for (let i = index; i < this.length - n; i++) this[i] = this[i + n];
@@ -457,6 +489,7 @@ export class Lst<T extends Model = any> extends Model {
    */
   public set_or_push(index: number, val: T | ReturnType<T['get']>): void {
     if (index < this.length) {
+      this._merge_off();
       return this.mod_attr(index.toString(), val);
     }
     if (index === this.length) {
@@ -518,6 +551,7 @@ export class Lst<T extends Model = any> extends Model {
    * @memberof Lst
    */
   protected _set(value: Lst<T> | ReturnType<T['get']>[] | T[]): boolean {
+    this._merge_off();
     let change = Number(this.length != value.length);
     const s = this.static_length();
 
@@ -571,8 +605,11 @@ export class Lst<T extends Model = any> extends Model {
    * @memberof Lst
    */
   public _get_fs_data(out: IFsData): void {
+    // the hub has the list already: the pushes and removes made since apply to it; a new list is written whole
+    const known = this._server_id != null;
+    if (!known) this._merge_ops = null;
     FileSystem.set_server_id_if_necessary(out, this);
-    const res = [];
+    const res: number[] = [];
     for (let i = 0; i < this.length; i++) {
       const obj = this[i];
       if (!FileSystem._register(out, obj)) {
@@ -582,8 +619,49 @@ export class Lst<T extends Model = any> extends Model {
       }
       res.push(obj._server_id);
     }
-    if (out.w) out.w.list(this._server_id, res);
+    const ops = this._merge_ops;
+    const w = out.w;
+    if (w && w.listOps && known && ops && ops.length > 0 && !(this.constructor as typeof Lst)._whole_lists_only) {
+      const merged = Lst._merged(ops);
+      for (const group of merged) {
+        for (const item of group.items) {
+          if (!FileSystem._register(out, item)) {
+            out.later.push(this);
+            return;
+          }
+        }
+      }
+      merged.forEach((group, i) => w.listOp(group.op, this._server_id, group.items.map((item) => item._server_id), i === 0 ? res : null));
+    } else if (w) w.list(this._server_id, res);
     else out.mod += `C ${this._server_id} ${res.join(',')} `;
+    this._merge_ops = undefined;
+  }
+
+  /**
+   * the pushes and removes in commands: a remove of an item pushed since cancels that push, a remove of an item the
+   * hub never had (no id) is dropped, the consecutive ones of the same kind go in one command
+   */
+  private static _merged(ops: { op: 'A' | 'X'; item: Model }[]): { op: 'A' | 'X'; items: Model[] }[] {
+    const kept: { op: 'A' | 'X'; item: Model }[] = [];
+    for (const o of ops) {
+      if (o.op === 'X') {
+        let pushed = -1;
+        for (let i = kept.length - 1; i >= 0 && pushed < 0; i--) if (kept[i].op === 'A' && kept[i].item === o.item) pushed = i;
+        if (pushed >= 0) {
+          kept.splice(pushed, 1);
+          continue;
+        }
+        if (o.item._server_id == null) continue;
+      }
+      kept.push(o);
+    }
+    const groups: { op: 'A' | 'X'; items: Model[] }[] = [];
+    for (const o of kept) {
+      const last = groups[groups.length - 1];
+      if (last !== undefined && last.op === o.op) last.items.push(o.item);
+      else groups.push({ op: o.op, items: [o.item] });
+    }
+    return groups;
   }
 
   /**

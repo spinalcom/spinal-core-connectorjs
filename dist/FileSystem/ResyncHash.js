@@ -313,9 +313,15 @@ var idOf = function (m) { return (m != null && typeof m._server_id === 'number' 
  * sending a hash for (the root and every model holding at least minBranch models).
  */
 var BranchWalk = /** @class */ (function () {
-    function BranchWalk(minBranch) {
+    /**
+     * chunks: the lists holding at least 2 minBranch models are also cut in chunks of consecutive items holding about
+     * minBranch models each (SpinalHub 4.5.0, "resync-chunks"): one item that differs no longer makes the whole list differ
+     */
+    function BranchWalk(minBranch, chunks) {
         if (minBranch === void 0) { minBranch = 32; }
+        if (chunks === void 0) { chunks = false; }
         this.minBranch = minBranch;
+        this.chunks = chunks;
         /** by server id: index in models */
         this.indexOf = new Map();
         /** the models walked, in order */
@@ -325,7 +331,7 @@ var BranchWalk = /** @class */ (function () {
         this.own = new Uint32Array(1024);
         /** models[i] is opaque (always sent) */
         this.opaque = [];
-        /** the branches: index of their root in models, and the end of the range of the models walked in them */
+        /** the branches: index of their root in models, and the end of the range of the models walked in them; the chunks */
         this.branches = [];
         this.rec = new Record();
         this.tmp = new Uint32Array(4);
@@ -352,7 +358,8 @@ var BranchWalk = /** @class */ (function () {
             _this.models.push(model);
             _this.opaque.push(kind === OPAQUE);
             _this.indexOf.set(idOf(model), index);
-            stack.push({ model: model, kind: kind, children: kind === OPAQUE ? [] : children, next: 0, index: index });
+            var starts = _this.chunks && kind === 0x4c && children.length > 1 ? [] : null;
+            stack.push({ model: model, kind: kind, children: kind === OPAQUE ? [] : children, next: 0, index: index, starts: starts });
             onWay.add(idOf(model));
         };
         var rootIndex = this.models.length;
@@ -360,6 +367,8 @@ var BranchWalk = /** @class */ (function () {
         while (stack.length > 0) {
             var top_1 = stack[stack.length - 1];
             if (top_1.next < top_1.children.length) {
+                if (top_1.starts !== null)
+                    top_1.starts.push(this.models.length);
                 var child = top_1.children[top_1.next++];
                 var id = idOf(child);
                 if (child != null && id !== 0 && !this.indexOf.has(id) && !onWay.has(id))
@@ -413,12 +422,51 @@ var BranchWalk = /** @class */ (function () {
             murmur3_x86_128(rec.bytes, rec.len, this.tmp);
             this.hashes.set(this.tmp, 4 * top_1.index);
             var end = this.models.length;
+            if (top_1.starts !== null && end - top_1.index > 2 * this.minBranch)
+                this.cut(top_1, end, onWay);
             if (top_1.index === rootIndex || end - top_1.index >= this.minBranch)
                 this.branches.push({ index: top_1.index, end: end });
             onWay["delete"](idOf(top_1.model));
             stack.pop();
         }
         return rootIndex;
+    };
+    /**
+     * the chunks of the list of frame top: consecutive items until they hold minBranch models; an item that is a branch
+     * by itself is not a chunk alone. The hash of a chunk is the hash of its record: K start:u32 count:u32, the id of
+     * each item, then the hash of each item (zero for one on the way to the list)
+     */
+    BranchWalk.prototype.cut = function (top, end, onWay) {
+        var starts = top.starts;
+        starts.push(end);
+        var items = top.children;
+        var first = 0;
+        for (var k = 0; k < items.length; k++) {
+            var held = starts[k + 1] - starts[first];
+            if (held < this.minBranch && k < items.length - 1)
+                continue;
+            var count = k - first + 1;
+            if (held > 0 && !(count === 1 && held >= this.minBranch)) {
+                var rec = this.rec;
+                rec.len = 0;
+                rec.u8(0x4b); // K
+                rec.u32(first);
+                rec.u32(count);
+                for (var i = first; i <= k; i++)
+                    rec.u64(idOf(items[i]));
+                for (var i = first; i <= k; i++) {
+                    var child = items[i];
+                    var at = child != null ? this.indexOf.get(idOf(child)) : undefined;
+                    if (at === undefined || onWay.has(idOf(child)))
+                        rec.hash(ZERO);
+                    else
+                        rec.hash(this.hashOf(at));
+                }
+                var hash = murmur3_x86_128(rec.bytes, rec.len, new Uint32Array(4));
+                this.branches.push({ index: starts[first], end: starts[k + 1], list: top.index, start: first, count: count, hash: hash });
+            }
+            first = k + 1;
+        }
     };
     BranchWalk.prototype.grow = function (index) {
         if (4 * index + 4 <= this.hashes.length)

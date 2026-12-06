@@ -117,6 +117,13 @@ describe('resync hashes on', { skip, timeout: 240000 }, () => {
     assert.ok(await until(() => root.nodes[5].name.get() === 'again', 10000), root.nodes[5].name.get());
   });
 
+  it('one item changed in a wide list: only its chunk is loaded (SpinalHub 4.5.0, resync-chunks)', async () => {
+    const check = await restart({}, () => hub.change(`C ${ids.name10} chunk%20changed `));
+    assert.equal(root.nodes[10].name.get(), 'chunk changed');
+    // the 300 nodes (6 models each, under the branch size) were one branch: one change sent the whole list
+    if (conn._hub_has('resync-chunks')) assert.ok(check.wouldSkip > 0.9 * check.models, JSON.stringify(check));
+  });
+
   it('a branch the hub hashes as the same is not sent (shown by a hash that misses a change)', async () => {
     // the hub hashes root.s as the empty text the connector has, though it holds 'unseen': skipped, not sent. The
     // change is sent to the sessions following it at the end of its round (500 ms): over before the connector is back,

@@ -237,6 +237,23 @@ FileSystem.resync_hashes = 'on';    // only what differs is sent back (SPINAL_RE
 FileSystem.resync_hashes = 'off';   // the default
 ```
 
+A list of many small items (more than twice `FileSystem.resync_hash_branch` models) is also sent in chunks of
+consecutive items to a hub that hashes them (SpinalHub 4.5.0, `resync-chunks`): one item changed meanwhile no longer
+brings the whole list back (a root list of 20,000 nodes: 287 KB instead of 12.8 MB for one changed value).
+
+### Several programs on the same list or counter
+
+Each program writes the whole value of a model: two programs pushing to the same list at once kept one item, two
+adding 1 to the same value gave one more. With SpinalHub 4.5.0 (`list-ops`, `add`), `push`, `remove` and `remove_ref`
+on a list and `add` on a `Val` go to the hub as such, and every change is kept (six programs pushing at once: six
+items; five adding 1 forty times: 200). Any other change of a list (`splice`, `insert`, `set`...) writes it whole,
+as before; so does a `set` of the value. Only with binary or JSON requests (the default). To write whole values
+always:
+
+```js
+FileSystem.merge_ops = false;
+```
+
 ## Models in memory
 
 A program keeps every model it loaded from the hub. Since 2.5.27 it can keep

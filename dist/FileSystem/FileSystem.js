@@ -206,6 +206,13 @@ var FileSystem = /** @class */ (function () {
     FileSystem.prototype._hub_has_resync_hashes = function () {
         return this._hub_features.includes('resync-hashes');
     };
+    /**
+     * the hub names this feature in PowerBy: 'resync-chunks' (H with chunks of lists), 'list-ops' (A and X: append to a
+     * list, remove from it), 'add' (I: add to a value), SpinalHub 4.5.0
+     */
+    FileSystem.prototype._hub_has = function (feature) {
+        return this._hub_features.includes(feature);
+    };
     FileSystem.prototype._hub_reads_session_header = function () {
         var v = this._hub_version;
         return v !== null && (v[0] > 4 || (v[0] === 4 && v[1] >= 3));
@@ -548,7 +555,7 @@ var FileSystem = /** @class */ (function () {
                         }
                         format = FileSystem.request_format;
                         writer = format !== 'text' && takers.length > 0 && takers.every(function (inst) { return inst._hub.writesCommands(); })
-                            ? new HubCommands_1.CommandWriter(format)
+                            ? new HubCommands_1.CommandWriter(format, FileSystem.merge_ops && takers.every(function (inst) { return inst._hub_has('list-ops'); }), FileSystem.merge_ops && takers.every(function (inst) { return inst._hub_has('add'); }))
                             : undefined;
                         changes = takers.length > 0 && FileSystem._objects_to_send.size > 0
                             ? FileSystem._get_chan_data(resyncing ? Infinity : FileSystem.max_batch_size, writer)
@@ -703,6 +710,11 @@ var FileSystem = /** @class */ (function () {
                         var _a, _b;
                         if (_this._hub)
                             (_b = (_a = _this._hub).resyncSame) === null || _b === void 0 ? void 0 : _b.call(_a, cb, ids);
+                    },
+                    sameChunks: function (cb, chunks) {
+                        var _a, _b;
+                        if (_this._hub)
+                            (_b = (_a = _this._hub).resyncSameChunks) === null || _b === void 0 ? void 0 : _b.call(_a, cb, chunks);
                     },
                     seq: function (id, n) {
                         var _a, _b;
@@ -1581,6 +1593,15 @@ var FileSystem = /** @class */ (function () {
      * @memberof FileSystem
      */
     FileSystem.send_model_limit = Infinity;
+    /**
+     * A local push / remove on a list, and an add on a Val, go to the hub as such (SpinalHub 4.5.0, docs/feature-merge-ops.md):
+     * two programs appending to the same list at once keep both items, two adding 1 to a value give 2. Off: the
+     * whole list or value is written, as before (the last writer wins). Only with binary or JSON requests, and hubs
+     * naming 'list-ops' / 'add'.
+     * @static
+     * @default true
+     */
+    FileSystem.merge_ops = true;
     /**
      * length (in characters, the commands are ascii) a request sending data aims at. Once reached, the
      * changed models left wait for the next request, and so do the new models of a container : created first,

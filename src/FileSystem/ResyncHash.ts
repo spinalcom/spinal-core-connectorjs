@@ -222,6 +222,22 @@ interface Frame {
   next: number;
   // index of the model in BranchWalk.models, and the number of models walked before it
   index: number;
+  // a list (kind L) whose chunks are hashed: where the models walked for each item start in BranchWalk.models
+  starts: number[] | null;
+}
+
+/**
+ * A branch the resync sends a hash for: the models walked in it are models[index, end). A chunk (SpinalHub 4.5.0,
+ * "resync-chunks"): items [start, start + count) of the list models[list], the models walked for them; its hash is in
+ * hash.
+ */
+export interface Branch {
+  index: number;
+  end: number;
+  list?: number;
+  start?: number;
+  count?: number;
+  hash?: Hash;
 }
 
 /**
@@ -238,13 +254,17 @@ export class BranchWalk {
   own = new Uint32Array(1024);
   /** models[i] is opaque (always sent) */
   opaque: boolean[] = [];
-  /** the branches: index of their root in models, and the end of the range of the models walked in them */
-  readonly branches: { index: number; end: number }[] = [];
+  /** the branches: index of their root in models, and the end of the range of the models walked in them; the chunks */
+  readonly branches: Branch[] = [];
 
   private readonly rec = new Record();
   private readonly tmp = new Uint32Array(4);
 
-  constructor(private readonly minBranch = 32) {}
+  /**
+   * chunks: the lists holding at least 2 minBranch models are also cut in chunks of consecutive items holding about
+   * minBranch models each (SpinalHub 4.5.0, "resync-chunks"): one item that differs no longer makes the whole list differ
+   */
+  constructor(private readonly minBranch = 32, private readonly chunks = false) {}
 
   hashOf(index: number): Hash {
     return this.hashes.subarray(4 * index, 4 * index + 4);
@@ -267,7 +287,8 @@ export class BranchWalk {
       this.models.push(model);
       this.opaque.push(kind === OPAQUE);
       this.indexOf.set(idOf(model), index);
-      stack.push({ model, kind, children: kind === OPAQUE ? [] : children, next: 0, index });
+      const starts: number[] | null = this.chunks && kind === 0x4c && children.length > 1 ? [] : null;
+      stack.push({ model, kind, children: kind === OPAQUE ? [] : children, next: 0, index, starts });
       onWay.add(idOf(model));
     };
     const rootIndex = this.models.length;
@@ -275,6 +296,7 @@ export class BranchWalk {
     while (stack.length > 0) {
       const top = stack[stack.length - 1];
       if (top.next < top.children.length) {
+        if (top.starts !== null) top.starts.push(this.models.length);
         const child = top.children[top.next++];
         const id = idOf(child);
         if (child != null && id !== 0 && !this.indexOf.has(id) && !onWay.has(id)) enter(child);
@@ -302,11 +324,46 @@ export class BranchWalk {
       murmur3_x86_128(rec.bytes, rec.len, this.tmp);
       this.hashes.set(this.tmp, 4 * top.index);
       const end = this.models.length;
+      if (top.starts !== null && end - top.index > 2 * this.minBranch) this.cut(top, end, onWay);
       if (top.index === rootIndex || end - top.index >= this.minBranch) this.branches.push({ index: top.index, end });
       onWay.delete(idOf(top.model));
       stack.pop();
     }
     return rootIndex;
+  }
+
+  /**
+   * the chunks of the list of frame top: consecutive items until they hold minBranch models; an item that is a branch
+   * by itself is not a chunk alone. The hash of a chunk is the hash of its record: K start:u32 count:u32, the id of
+   * each item, then the hash of each item (zero for one on the way to the list)
+   */
+  private cut(top: Frame, end: number, onWay: Set<number>): void {
+    const starts = top.starts as number[];
+    starts.push(end);
+    const items = top.children;
+    let first = 0;
+    for (let k = 0; k < items.length; k++) {
+      const held = starts[k + 1] - starts[first];
+      if (held < this.minBranch && k < items.length - 1) continue;
+      const count = k - first + 1;
+      if (held > 0 && !(count === 1 && held >= this.minBranch)) {
+        const rec = this.rec;
+        rec.len = 0;
+        rec.u8(0x4b); // K
+        rec.u32(first);
+        rec.u32(count);
+        for (let i = first; i <= k; i++) rec.u64(idOf(items[i]));
+        for (let i = first; i <= k; i++) {
+          const child = items[i];
+          const at = child != null ? this.indexOf.get(idOf(child)) : undefined;
+          if (at === undefined || onWay.has(idOf(child))) rec.hash(ZERO);
+          else rec.hash(this.hashOf(at));
+        }
+        const hash = murmur3_x86_128(rec.bytes, rec.len, new Uint32Array(4));
+        this.branches.push({ index: starts[first], end: starts[k + 1], list: top.index, start: first, count, hash });
+      }
+      first = k + 1;
+    }
   }
 
   private grow(index: number): void {

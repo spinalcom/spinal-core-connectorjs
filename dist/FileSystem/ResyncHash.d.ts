@@ -13,11 +13,25 @@ export declare function murmur3_x86_128(bytes: Uint8Array, len: number, out?: Ha
 export declare function hashHex(h: Hash): string;
 export declare const sameHash: (a: Hash, b: Hash) => boolean;
 /**
+ * A branch the resync sends a hash for: the models walked in it are models[index, end). A chunk (SpinalHub 4.5.0,
+ * "resync-chunks"): items [start, start + count) of the list models[list], the models walked for them; its hash is in
+ * hash.
+ */
+export interface Branch {
+    index: number;
+    end: number;
+    list?: number;
+    start?: number;
+    count?: number;
+    hash?: Hash;
+}
+/**
  * The walk of the branches of roots: the hash of each model, the models in the order walked, and the branches worth
  * sending a hash for (the root and every model holding at least minBranch models).
  */
 export declare class BranchWalk {
     private readonly minBranch;
+    private readonly chunks;
     /** by server id: index in models */
     readonly indexOf: Map<number, number>;
     /** the models walked, in order */
@@ -27,18 +41,25 @@ export declare class BranchWalk {
     own: Uint32Array;
     /** models[i] is opaque (always sent) */
     opaque: boolean[];
-    /** the branches: index of their root in models, and the end of the range of the models walked in them */
-    readonly branches: {
-        index: number;
-        end: number;
-    }[];
+    /** the branches: index of their root in models, and the end of the range of the models walked in them; the chunks */
+    readonly branches: Branch[];
     private readonly rec;
     private readonly tmp;
-    constructor(minBranch?: number);
+    /**
+     * chunks: the lists holding at least 2 minBranch models are also cut in chunks of consecutive items holding about
+     * minBranch models each (SpinalHub 4.5.0, "resync-chunks"): one item that differs no longer makes the whole list differ
+     */
+    constructor(minBranch?: number, chunks?: boolean);
     hashOf(index: number): Hash;
     ownOf(index: number): Hash;
     /** walks root (once: a model already walked keeps its hash); returns its index */
     walk(root: Model): number;
+    /**
+     * the chunks of the list of frame top: consecutive items until they hold minBranch models; an item that is a branch
+     * by itself is not a chunk alone. The hash of a chunk is the hash of its record: K start:u32 count:u32, the id of
+     * each item, then the hash of each item (zero for one on the way to the list)
+     */
+    private cut;
     private grow;
 }
 /** the hash of what model holds itself (its value and the ids of its children), undefined for an opaque one */
