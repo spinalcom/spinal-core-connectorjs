@@ -139,7 +139,7 @@ var TimeSeries = /** @class */ (function (_super) {
     function TimeSeries(maxDay) {
         if (maxDay === void 0) { maxDay = -1; }
         var _this = _super.call(this) || this;
-        /** 0 keeps nothing, < 0 everything, n the last n UTC days (as spinal-model-timeseries 2.x) */
+        /** 0 keeps nothing, < 0 everything, n the last n UTC days (as spinal-model-timeseries 1.x) */
         _this.maxDay = -1;
         _this.count = 0;
         _this.firstDate = NaN;
@@ -161,7 +161,7 @@ var TimeSeries = /** @class */ (function (_super) {
             lastValue: this.lastValue
         };
     };
-    /** the last value, as 2.x getCurrent gave it ({NaN, NaN} when empty) */
+    /** the last value, as 1.x getCurrent gave it ({NaN, NaN} when empty) */
     TimeSeries.prototype.current = function () {
         return { date: this.lastDate, value: this.lastValue };
     };
@@ -278,7 +278,7 @@ var TimeSeries = /** @class */ (function (_super) {
             });
         });
     };
-    /** the figures of the range, computed by the hub (the formulas of 2.x SpinalServiceTimeseries) */
+    /** the figures of the range, computed by the hub (the formulas of 1.x SpinalServiceTimeseries) */
     TimeSeries.prototype.figures = function (start, end, which) {
         return __awaiter(this, void 0, void 0, function () {
             var letters, got, out;

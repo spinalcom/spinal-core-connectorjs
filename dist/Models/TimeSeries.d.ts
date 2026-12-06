@@ -19,7 +19,7 @@ export declare type TimeSeriesFigure = 'mean' | 'meanPositive' | 'integral' | 'm
  */
 export declare class TimeSeries extends Model {
     static _constructorName: string;
-    /** 0 keeps nothing, < 0 everything, n the last n UTC days (as spinal-model-timeseries 2.x) */
+    /** 0 keeps nothing, < 0 everything, n the last n UTC days (as spinal-model-timeseries 1.x) */
     maxDay: number;
     count: number;
     firstDate: number;
@@ -37,7 +37,7 @@ export declare class TimeSeries extends Model {
         lastDate: number;
         lastValue: number;
     };
-    /** the last value, as 2.x getCurrent gave it ({NaN, NaN} when empty) */
+    /** the last value, as 1.x getCurrent gave it ({NaN, NaN} when empty) */
     current(): TimeSeriesValue;
     /** changes the retention (the hub drops the days older than it) */
     setMaxDay(maxDay: number): void;
@@ -53,7 +53,7 @@ export declare class TimeSeries extends Model {
     }): Promise<TimeSeriesPage>;
     /** every value from start to end included, page after page */
     rangeGen(start?: number | string | Date, end?: number | string | Date, lastBeforeStart?: boolean): AsyncIterableIterator<TimeSeriesValue>;
-    /** the figures of the range, computed by the hub (the formulas of 2.x SpinalServiceTimeseries) */
+    /** the figures of the range, computed by the hub (the formulas of 1.x SpinalServiceTimeseries) */
     figures<F extends TimeSeriesFigure>(start: number | string | Date, end: number | string | Date, which: F[]): Promise<{
         [K in F]: number;
     }>;

@@ -86,7 +86,7 @@ describe('time series, with a real hub', { skip, timeout: 120000 }, () => {
     for await (const v of ts.rangeGen(d0 + 40, d0 + 120000, true)) gen.push(v);
     assert.deepEqual(gen.map((v) => v.date), [d0 + 30, d0 + 60000, d0 + 120000], 'the last value before start');
 
-    // figures as 2.x SpinalServiceTimeseries computes them
+    // figures as 1.x SpinalServiceTimeseries computes them
     const sub = values.filter((v) => v.date >= d0 + DAY && v.date <= d0 + DAY + 3600000);
     let integral = 0;
     for (let i = 1; i < sub.length; i++) integral += ((sub[i - 1].value + sub[i].value) / 2) * (sub[i].date - sub[i - 1].date);
