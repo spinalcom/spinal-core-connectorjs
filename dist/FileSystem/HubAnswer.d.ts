@@ -27,6 +27,13 @@ export interface AnswerTarget {
     session(inst: number, session: string): void;
     /** end of a long poll */
     poll(inst: number): void;
+    /**
+     * the place of a change of the client (answer to a POST) or of the value of model id that follows (push), in the
+     * order of the changes of the hub (SpinalHub 4.4.0, "Order of the changes")
+     */
+    seq?(id: number, order: number): void;
+    /** the model the values of id set: by default model(id); something standing for it to keep them aside or drop them */
+    values?(id: number): any;
 }
 export declare const BINARY_CONTENT_TYPE = "application/x-spinal-answer";
 export declare const JSON_CONTENT_TYPE = "application/json";
@@ -51,7 +58,7 @@ export declare function decimalValue(man: number, exp: number, manText?: string)
  */
 export declare function applyBinary(data: Uint8Array, target: AnswerTarget): number;
 /**
- * Applies a JSON answer (version 1): the session, the temporary ids, every creation, every value, the callbacks, the
- * poll. Returns the number of values of a model not in memory (skipped). Throws AnswerError on a malformed answer.
+ * Applies a JSON answer (version 1): the session, the temporary ids, the order of the changes, every creation, every
+ * value, the callbacks, the poll. Returns the number of values of a model not in memory (skipped). Throws AnswerError on a malformed answer.
  */
 export declare function applyJson(doc: any, target: AnswerTarget): number;

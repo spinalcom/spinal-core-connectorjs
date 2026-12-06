@@ -33,6 +33,10 @@ import { waitTimeout } from '../Utils/waitTimeout';
 import { FileSystem } from './FileSystem';
 import type { CommandWriter } from './HubCommands';
 import { readAnswer, type HubAnswer } from './HubAnswer';
+import { ChangeOrder } from './ChangeOrder';
+
+/** a model changed locally that waits for a next request */
+const waitsToBeSent = (model: Model): boolean => FileSystem._objects_to_send.has(model.model_id);
 
 // values of FileSystem._session_num before the hub gave a session
 const NO_SESSION = -2;
@@ -58,6 +62,8 @@ interface Unanswered {
   written: number;
   // the models it gives a temporary id
   registered: Model[];
+  // the changed models it carries (the order of the changes holds the pushes of these until it is answered)
+  taken: Model[];
   // ms the next attempt waits for the answer
   timeout: number;
   // a proxy refused it as too large : sent alone
@@ -122,6 +128,8 @@ export class HubConnection {
   // the models changed locally while resyncing, with the tick of their change
   private readonly localChanges = new Map<Model, number>();
   private tick = 0;
+  /** the order of the changes of the hub (4.4.0): pushes older than a local change not answered yet are kept aside */
+  readonly order = new ChangeOrder(waitsToBeSent);
   /** while resyncing: the changes up to this tick were taken by the hub (a request that left after them answered) */
   private ackedTick = 0;
   // the hub refused a binary or JSON request (a hub before 4.4.0 after a restart...) : text until a new session
@@ -302,9 +310,12 @@ export class HubConnection {
       written: resent ? resent.written : written.length,
       writer,
       registered: (resent ? resent.registered : []).concat(changes ? changes.registered : []),
+      taken: (resent ? resent.taken : []).concat(changes && changes.taken ? changes.taken : []),
       timeout: resent ? resent.timeout : FileSystem.send_timeout > 0 ? Math.max(FileSystem.send_timeout, this.sendTimeout) : 0,
       tooLarge: alone,
     };
+    // the pushes of these models wait for this answer (4.4.0)
+    this.order.sending(attempt.taken);
 
     let responseText: HubAnswer;
     try {
@@ -318,6 +329,9 @@ export class HubConnection {
 
     this.onHubAnswered();
     this.applyResponse(responseText, protectFrom);
+    this.order.requestAnswered(attempt.taken, (model, calls) =>
+      FileSystem._apply_from_hub(() => calls.forEach(([method, args]) => (model as any)[method](...args)))
+    );
     if (!opening) return;
     if (!isOpenSession(fs._session_num)) {
       fs._session_num = NO_SESSION;
@@ -596,7 +610,10 @@ export class HubConnection {
         );
         this.onHubAnswered();
         this.fs.send_data_eval(answer);
-        if (isOpenSession(this.fs._session_num)) break;
+        if (isOpenSession(this.fs._session_num)) {
+          this.order.reset();
+          break;
+        }
         this.fs._session_num = OPENING_SESSION;
         this.noteFailure(new Error('no session in the answer'), 'cannot open a new session');
       } catch (error) {

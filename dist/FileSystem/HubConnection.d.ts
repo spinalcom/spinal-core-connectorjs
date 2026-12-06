@@ -3,6 +3,7 @@ import type { Model } from '../Models/Model';
 import type { IFsData } from '../interfaces/IFsData';
 import { FileSystem } from './FileSystem';
 import { type HubAnswer } from './HubAnswer';
+import { ChangeOrder } from './ChangeOrder';
 /**
  * The life of the connection of a FileSystem to the hub : sending the queued
  * commands, the long poll of the changes, and what happens when the hub stops
@@ -50,6 +51,8 @@ export declare class HubConnection {
     private readonly recentChanges;
     private readonly localChanges;
     private tick;
+    /** the order of the changes of the hub (4.4.0): pushes older than a local change not answered yet are kept aside */
+    readonly order: ChangeOrder;
     /** while resyncing: the changes up to this tick were taken by the hub (a request that left after them answered) */
     private ackedTick;
     private commandsRefused;

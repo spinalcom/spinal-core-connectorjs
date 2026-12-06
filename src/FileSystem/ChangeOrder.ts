@@ -1,0 +1,173 @@
+/*
+ * Copyright 2026 SpinalCom - www.spinalcom.com
+ *
+ * This file is part of SpinalCore.
+ *
+ * Please read all of the following terms and conditions
+ * of the Software license Agreement ("Agreement")
+ * carefully.
+ *
+ * This Agreement is a legally binding contract between
+ * the Licensee (as defined below) and SpinalCom that
+ * sets forth the terms and conditions that govern your
+ * use of the Program. By installing and/or using the
+ * Program, you agree to abide by all the terms and
+ * conditions stated or referenced herein.
+ *
+ * If you do not agree to abide by these terms and
+ * conditions, do not demonstrate your acceptance and do
+ * not install or use the Program.
+ * You should have received a copy of the license along
+ * with this file. If not, see
+ * <http://resources.spinalcom.com/licenses.pdf>.
+ */
+
+import type { Model } from '../Models/Model';
+
+/** the calls of an answer on a model, kept to be made later */
+type Call = [method: string, args: any[]];
+
+/** stands for a model whose values are kept aside: it records what the answer does to it */
+class Recorder {
+  readonly calls: Call[] = [];
+  set(...args: any[]): void {
+    this.calls.push(['set', args]);
+  }
+  set_attr(...args: any[]): void {
+    this.calls.push(['set_attr', args]);
+  }
+  set_or_push(...args: any[]): void {
+    this.calls.push(['set_or_push', args]);
+  }
+  trim(...args: any[]): void {
+    this.calls.push(['trim', args]);
+  }
+}
+
+/** stands for a model whose values are dropped */
+const DROPPED = { set(): void {}, set_attr(): void {}, set_or_push(): void {}, trim(): void {} };
+
+/**
+ * The order of the changes of a hub (SpinalHub 4.4.0, binary and JSON answers, docs/feature-answer-protocol.md of
+ * SpinalHub, "Order of the changes"). The hub numbers each change of the client in the answer to its POST, and each
+ * value of a push, in one order.
+ *
+ * A push brings the value a model has when the hub writes it: a local change that left before the push arrived could
+ * reach the hub after that. Applied, the push put the old value back over the local change, and the hub, which then had
+ * the change of the client, never sent it back: the program kept the old value until the next change of the model. So
+ * while a model has a local change the hub has not answered yet, the value a push brings for it is kept aside; once the
+ * change is answered, the value is applied if the hub wrote it after the change, else dropped.
+ *
+ * Without numbers (a hub before 4.4.0, or JavaScript answers) nothing changes: the values are applied at once.
+ */
+export class ChangeOrder {
+  // the models the request in flight carries (taken from FileSystem._objects_to_send), and when it left
+  private inFlight: Set<Model> | null = null;
+  private inFlightAt = 0;
+  // by server id: the number of the last change of this client the hub answered (only the models it changed)
+  private readonly answered = new Map<number, number>();
+  // by server id: the newest value a push brought while the model had a change not answered, with its number
+  private readonly held = new Map<number, { order: number; recorder: Recorder }>();
+  // what the push being applied does with the values of a model, by server id
+  private readonly decisions = new Map<number, 'drop' | 'hold'>();
+
+  /** queued: a model changed locally that waits for a next request (in FileSystem._objects_to_send) */
+  constructor(private readonly queued: (model: Model) => boolean) {}
+
+  /** a request leaves with these models (and those of the attempts it sends again) */
+  sending(taken: Model[]): void {
+    this.inFlight = taken.length > 0 ? new Set(taken) : null;
+    this.inFlightAt = Date.now();
+  }
+
+  /** the answer to a POST: the number of a change of this client */
+  changeAnswered(id: number, order: number): void {
+    const known = this.answered.get(id);
+    if (known === undefined || order > known) this.answered.set(id, order);
+    // a new entry goes last: the oldest go first
+    if (this.answered.size > ChangeOrder.keep) {
+      const oldest = this.answered.keys().next().value;
+      if (oldest !== undefined) this.answered.delete(oldest);
+    }
+  }
+
+  /** a local change the hub has not answered yet: still queued, or in the request in flight */
+  private pending(model: Model): boolean {
+    if (this.queued(model)) return true;
+    if (this.inFlight === null || !this.inFlight.has(model)) return false;
+    // a request never answered (lost): its models take the values again
+    return Date.now() - this.inFlightAt <= ChangeOrder.wait;
+  }
+
+  /** a push: the number of the value of model id that follows */
+  pushed(id: number, order: number, model: Model | undefined): void {
+    if (model !== undefined && this.pending(model)) {
+      const held = this.held.get(id);
+      // a push writes the whole value of a model: the newest one held replaces the others
+      if (held !== undefined && held.order > order) this.decisions.set(id, 'drop');
+      else {
+        this.held.set(id, { order, recorder: new Recorder() });
+        this.decisions.set(id, 'hold');
+      }
+      return;
+    }
+    // a value held for a request never answered is older than this one
+    this.held.delete(id);
+    const known = this.answered.get(id);
+    if (known === undefined) return;
+    // written before the last change of this client the hub answered (that answer came first, on the other connection)
+    if (order <= known) this.decisions.set(id, 'drop');
+    else this.answered.set(id, order);
+  }
+
+  /** what the values of model id set in the answer being applied: the model, or what stands for it */
+  values(id: number, model: any): any {
+    if (model === undefined || model === null || this.decisions.size === 0) return model;
+    const decision = this.decisions.get(id);
+    if (decision === undefined) return model;
+    if (decision === 'drop') return DROPPED;
+    const held = this.held.get(id);
+    return held === undefined ? DROPPED : held.recorder;
+  }
+
+  /** the push applied: its decisions end with it */
+  endPush(): void {
+    this.decisions.clear();
+  }
+
+  /**
+   * the answer to the request that carried taken is applied: their changes are answered. A value held for one of them
+   * is applied (through apply) if the hub wrote it after the change
+   */
+  requestAnswered(taken: Model[], apply: (model: Model, calls: Call[]) => void): void {
+    this.inFlight = null;
+    if (this.held.size === 0) return;
+    for (const model of taken) {
+      // changed again since: the next request answers it
+      if (this.queued(model)) continue;
+      const id = model._server_id;
+      if (id == null) continue;
+      const held = this.held.get(id);
+      if (held === undefined) continue;
+      this.held.delete(id);
+      const known = this.answered.get(id);
+      if (known === undefined || held.order > known) {
+        if (known !== undefined) this.answered.set(id, held.order);
+        apply(model, held.recorder.calls);
+      }
+    }
+  }
+
+  /** a new session: the numbers of the previous one say nothing anymore */
+  reset(): void {
+    this.inFlight = null;
+    this.answered.clear();
+    this.held.clear();
+    this.decisions.clear();
+  }
+
+  /** models whose last answered change is remembered (the oldest are forgotten past it) */
+  static keep = 10000;
+  /** ms after which a request not answered no longer holds the values of its models */
+  static wait = 60000;
+}

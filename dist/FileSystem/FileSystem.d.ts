@@ -672,6 +672,8 @@ export declare class FileSystem {
      * @memberof FileSystem
      */
     static _register(out: IFsData, obj: Model): boolean;
+    /** runs fn as an answer of the hub: the changes it makes are not sent back */
+    static _apply_from_hub(fn: () => void): void;
     /**
      * send changes of m to instances.
      * @static

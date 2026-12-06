@@ -1010,13 +1010,13 @@ export class FileSystem {
    */
   send_data_eval(responseText: HubAnswer, afterEval?: () => void): void {
     if (FileSystem._disp) console.log('resp ->', FileSystem._describe_answer(responseText));
-    this._eval_hub_answer(responseText, true, afterEval);
+    this._eval_hub_answer(responseText, true, afterEval, false);
   }
 
   /** a push of the hub; it may carry the data and the callbacks of loads (load_channel) */
   private make_channel_eval(responseText: HubAnswer, afterEval?: () => void): void {
     if (FileSystem._disp) console.log('chan ->', FileSystem._describe_answer(responseText));
-    this._eval_hub_answer(responseText, true, afterEval);
+    this._eval_hub_answer(responseText, true, afterEval, true);
   }
 
   private static _describe_answer(answer: HubAnswer): any {
@@ -1034,9 +1034,12 @@ export class FileSystem {
   private _eval_hub_answer(
     responseText: HubAnswer,
     withCallbacks: boolean,
-    afterEval?: () => void
+    afterEval?: () => void,
+    fromPush: boolean = false
   ): void {
     if (!responseText) return;
+    // the order of the changes (SpinalHub 4.4.0): a push older than a local change not answered yet is kept aside
+    const order = this._hub ? this._hub.order : undefined;
     const _c: [nbCb: number, servId: number, error: boolean][] = []; // callbacks
     const created: { cb: SpinalLoadCallBack<Model>; _obj: Model }[] = [];
     const fresh: Model[] = []; // the models this answer creates
@@ -1078,6 +1081,15 @@ export class FileSystem {
             (FileSystem as any)._timeout_send_func();
           },
           poll: () => undefined,
+          seq: (id, n) => {
+            if (order === undefined) return;
+            if (fromPush) order.pushed(id, n, FileSystem._models.get(id));
+            else order.changeAnswered(id, n);
+          },
+          values: (id) => {
+            const m = FileSystem._models.get(id);
+            return order === undefined ? m : order.values(id, m);
+          },
         };
         const missing =
           responseText.format === 'binary' ? applyBinary(responseText.data, target) : applyJson(responseText.data, target);
@@ -1088,6 +1100,7 @@ export class FileSystem {
     } finally {
       // otherwise no local change would be sent anymore
       FileSystem._sig_server = true;
+      if (order !== undefined) order.endPush();
     }
     // before the callbacks : the program holds none of their arrays yet
     for (let i = 0; i < fresh.length; i++) ModelArrays.compact(fresh[i]);
@@ -1359,6 +1372,19 @@ export class FileSystem {
     if (out.budget !== undefined && FileSystem._written_size(out) >= out.budget) return false;
     FileSystem.set_server_id_if_necessary(out, obj);
     return true;
+  }
+
+  /** runs fn as an answer of the hub: the changes it makes are not sent back */
+  static _apply_from_hub(fn: () => void): void {
+    const before = FileSystem._sig_server;
+    FileSystem._sig_server = false;
+    try {
+      fn();
+    } catch (error) {
+      console.error('[hub] error while applying a value of the hub kept aside', error);
+    } finally {
+      FileSystem._sig_server = before;
+    }
   }
 
   /**

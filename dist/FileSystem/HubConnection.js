@@ -69,17 +69,6 @@ var __generator = (this && this.__generator) || function (thisArg, body) {
         if (op[0] & 5) throw op[1]; return { value: op[0] ? op[1] : void 0, done: true };
     }
 };
-var __values = (this && this.__values) || function(o) {
-    var s = typeof Symbol === "function" && Symbol.iterator, m = s && o[s], i = 0;
-    if (m) return m.call(o);
-    if (o && typeof o.length === "number") return {
-        next: function () {
-            if (o && i >= o.length) o = void 0;
-            return { value: o && o[i++], done: !o };
-        }
-    };
-    throw new TypeError(s ? "Object is not iterable." : "Symbol.iterator is not defined.");
-};
 var __read = (this && this.__read) || function (o, n) {
     var m = typeof Symbol === "function" && o[Symbol.iterator];
     if (!m) return o;
@@ -96,12 +85,35 @@ var __read = (this && this.__read) || function (o, n) {
     }
     return ar;
 };
+var __spreadArray = (this && this.__spreadArray) || function (to, from, pack) {
+    if (pack || arguments.length === 2) for (var i = 0, l = from.length, ar; i < l; i++) {
+        if (ar || !(i in from)) {
+            if (!ar) ar = Array.prototype.slice.call(from, 0, i);
+            ar[i] = from[i];
+        }
+    }
+    return to.concat(ar || Array.prototype.slice.call(from));
+};
+var __values = (this && this.__values) || function(o) {
+    var s = typeof Symbol === "function" && Symbol.iterator, m = s && o[s], i = 0;
+    if (m) return m.call(o);
+    if (o && typeof o.length === "number") return {
+        next: function () {
+            if (o && i >= o.length) o = void 0;
+            return { value: o && o[i++], done: !o };
+        }
+    };
+    throw new TypeError(s ? "Object is not iterable." : "Symbol.iterator is not defined.");
+};
 exports.__esModule = true;
 exports.HubConnection = void 0;
 var getUrlPath_1 = require("../Utils/getUrlPath");
 var waitTimeout_1 = require("../Utils/waitTimeout");
 var FileSystem_1 = require("./FileSystem");
 var HubAnswer_1 = require("./HubAnswer");
+var ChangeOrder_1 = require("./ChangeOrder");
+/** a model changed locally that waits for a next request */
+var waitsToBeSent = function (model) { return FileSystem_1.FileSystem._objects_to_send.has(model.model_id); };
 // values of FileSystem._session_num before the hub gave a session
 var NO_SESSION = -2;
 var OPENING_SESSION = -1;
@@ -171,6 +183,8 @@ var HubConnection = /** @class */ (function () {
         // the models changed locally while resyncing, with the tick of their change
         this.localChanges = new Map();
         this.tick = 0;
+        /** the order of the changes of the hub (4.4.0): pushes older than a local change not answered yet are kept aside */
+        this.order = new ChangeOrder_1.ChangeOrder(waitsToBeSent);
         /** while resyncing: the changes up to this tick were taken by the hub (a request that left after them answered) */
         this.ackedTick = 0;
         // the hub refused a binary or JSON request (a hub before 4.4.0 after a restart...) : text until a new session
@@ -334,9 +348,12 @@ var HubConnection = /** @class */ (function () {
                             written: resent ? resent.written : written.length,
                             writer: writer,
                             registered: (resent ? resent.registered : []).concat(changes ? changes.registered : []),
+                            taken: (resent ? resent.taken : []).concat(changes && changes.taken ? changes.taken : []),
                             timeout: resent ? resent.timeout : FileSystem_1.FileSystem.send_timeout > 0 ? Math.max(FileSystem_1.FileSystem.send_timeout, this.sendTimeout) : 0,
                             tooLarge: alone
                         };
+                        // the pushes of these models wait for this answer (4.4.0)
+                        this.order.sending(attempt.taken);
                         _a.label = 1;
                     case 1:
                         _a.trys.push([1, 3, , 4]);
@@ -354,6 +371,13 @@ var HubConnection = /** @class */ (function () {
                     case 4:
                         this.onHubAnswered();
                         this.applyResponse(responseText, protectFrom);
+                        this.order.requestAnswered(attempt.taken, function (model, calls) {
+                            return FileSystem_1.FileSystem._apply_from_hub(function () { return calls.forEach(function (_a) {
+                                var _b;
+                                var _c = __read(_a, 2), method = _c[0], args = _c[1];
+                                return (_b = model)[method].apply(_b, __spreadArray([], __read(args), false));
+                            }); });
+                        });
                         if (!opening)
                             return [2 /*return*/];
                         if (!isOpenSession(fs._session_num)) {
@@ -713,8 +737,10 @@ var HubConnection = /** @class */ (function () {
                         answer = _a.sent();
                         this.onHubAnswered();
                         this.fs.send_data_eval(answer);
-                        if (isOpenSession(this.fs._session_num))
+                        if (isOpenSession(this.fs._session_num)) {
+                            this.order.reset();
                             return [3 /*break*/, 7];
+                        }
                         this.fs._session_num = OPENING_SESSION;
                         this.noteFailure(new Error('no session in the answer'), 'cannot open a new session');
                         return [3 /*break*/, 5];

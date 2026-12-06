@@ -52,6 +52,13 @@ export interface AnswerTarget {
   session(inst: number, session: string): void;
   /** end of a long poll */
   poll(inst: number): void;
+  /**
+   * the place of a change of the client (answer to a POST) or of the value of model id that follows (push), in the
+   * order of the changes of the hub (SpinalHub 4.4.0, "Order of the changes")
+   */
+  seq?(id: number, order: number): void;
+  /** the model the values of id set: by default model(id); something standing for it to keep them aside or drop them */
+  values?(id: number): any;
 }
 
 export const BINARY_CONTENT_TYPE = 'application/x-spinal-answer';
@@ -218,7 +225,7 @@ export function applyBinary(data: Uint8Array, target: AnswerTarget): number {
     return names[k - 2];
   };
   const model = (id: number): any => {
-    const m = target.model(id);
+    const m = target.values ? target.values(id) : target.model(id);
     if (m === undefined || m === null) missing++;
     return m;
   };
@@ -318,6 +325,12 @@ export function applyBinary(data: Uint8Array, target: AnswerTarget): number {
       case 14:
         target.poll(uv());
         break;
+      case 15: {
+        const id = uv();
+        const order = uv();
+        if (target.seq) target.seq(id, order);
+        break;
+      }
       default:
         fail(`unknown operation ${op}`);
     }
@@ -328,8 +341,8 @@ export function applyBinary(data: Uint8Array, target: AnswerTarget): number {
 const isId = (x: any): boolean => typeof x === 'number' && x >= 0 && x === Math.floor(x);
 
 /**
- * Applies a JSON answer (version 1): the session, the temporary ids, every creation, every value, the callbacks, the
- * poll. Returns the number of values of a model not in memory (skipped). Throws AnswerError on a malformed answer.
+ * Applies a JSON answer (version 1): the session, the temporary ids, the order of the changes, every creation, every
+ * value, the callbacks, the poll. Returns the number of values of a model not in memory (skipped). Throws AnswerError on a malformed answer.
  */
 export function applyJson(doc: any, target: AnswerTarget): number {
   if (doc === null || typeof doc !== 'object' || doc.v !== 1) {
@@ -350,6 +363,10 @@ export function applyJson(doc: any, target: AnswerTarget): number {
     if (!(t instanceof Array) || !isId(t[0]) || !isId(t[1])) throw new AnswerError('JSON answer: t');
     target.tmpId(t[0], t[1]);
   }
+  for (const q of list('q')) {
+    if (!(q instanceof Array) || !isId(q[0]) || !isId(q[1])) throw new AnswerError('JSON answer: q');
+    if (target.seq) target.seq(q[0], q[1]);
+  }
   const models = list('m');
   for (const e of models) {
     if (!(e instanceof Array) || !isId(e[0]) || (e[1] !== null && typeof e[1] !== 'string')) {
@@ -359,7 +376,7 @@ export function applyJson(doc: any, target: AnswerTarget): number {
   }
   for (const e of models) {
     if (e.length < 3) continue;
-    const m = target.model(e[0]);
+    const m = target.values ? target.values(e[0]) : target.model(e[0]);
     if (m === undefined || m === null) {
       missing++;
       continue;

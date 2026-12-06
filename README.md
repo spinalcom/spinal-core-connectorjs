@@ -219,6 +219,12 @@ FileSystem.load_channel = true;  // the default
 FileSystem.load_channel = false; // loads in the answer of the request, as with the hubs before 4.4.0
 ```
 
+Several users changing the same item at the same moment all end with the value the hub keeps. Before, a change sent by
+the program could reach the hub just after the hub had sent the program an older value of that item: the older value
+replaced the change on the screen, and the hub, which kept the change, never sent it back. The program kept the older
+value until the next change of the item. With SpinalHub 4.4.0, in binary or JSON, the hub says the order of the changes
+and of the values it sends: a value older than a change of the program not answered yet is dropped. Nothing to set.
+
 ## Models in memory
 
 A program keeps every model it loaded from the hub. Since 2.5.27 it can keep
