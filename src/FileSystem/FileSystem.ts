@@ -1164,6 +1164,9 @@ export class FileSystem {
     if (afterEval) FileSystem._safely(afterEval);
     for (const { cb, _obj } of created) FileSystem._safely(() => cb(_obj));
     if (!withCallbacks) return;
+    // a load answered through the long poll: what its callback changes leaves at once, as after the answer of a
+    // request (otherwise it waited for _have_model_changed_debounced, 250 ms per load then write)
+    if (fromPush && _c.length > 0) FileSystem._plan_send_after_push();
     for (const [nbCb, servId, error] of _c) {
       const callback = FileSystem._callbacks[nbCb];
       if (typeof callback !== 'function') continue;
@@ -1175,6 +1178,7 @@ export class FileSystem {
           if (typeof FileSystem._models.get(servId) !== 'undefined') {
             clearInterval(interval);
             FileSystem._safely(() => callback(FileSystem._models.get(servId), error));
+            if (fromPush) FileSystem._plan_send_after_push();
           } else if (Date.now() - startedAt > FileSystem._callback_wait_timeout) {
             clearInterval(interval);
             FileSystem._safely(() => callback(undefined, true));
@@ -1230,6 +1234,32 @@ export class FileSystem {
 
   private _send_make_channel(): Promise<{ data: HubAnswer; afterEval: () => (() => void) | undefined }> {
     return this._hub.pollChannel();
+  }
+
+  private static _send_after_push_planned: boolean = false;
+
+  /**
+   * after the callbacks of a push, on the next tick (the code after `await load()` runs in a microtask): the
+   * changes waiting are sent now, as _send_data_to_hub_func does after the answer of a request
+   * @private
+   * @static
+   * @memberof FileSystem
+   */
+  static _plan_send_after_push(): void {
+    if (FileSystem._send_after_push_planned) return;
+    FileSystem._send_after_push_planned = true;
+    setTimeout((): void => {
+      FileSystem._send_after_push_planned = false;
+      if (
+        FileSystem._objects_to_send.size === 0 ||
+        FileSystem._in_mk_chan_eval ||
+        FileSystem._hubs_deferring() ||
+        !FileSystem._hubs_open()
+      )
+        return;
+      FileSystem._have_model_changed_debounced.cancel();
+      FileSystem._send_chan();
+    }, 0);
   }
 
   static async _model_changed_func(): Promise<void> {

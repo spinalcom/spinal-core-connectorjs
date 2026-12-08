@@ -633,6 +633,15 @@ export declare class FileSystem {
     private static _safely;
     private make_channel_loop;
     private _send_make_channel;
+    private static _send_after_push_planned;
+    /**
+     * after the callbacks of a push, on the next tick (the code after `await load()` runs in a microtask): the
+     * changes waiting are sent now, as _send_data_to_hub_func does after the answer of a request
+     * @private
+     * @static
+     * @memberof FileSystem
+     */
+    static _plan_send_after_push(): void;
     static _model_changed_func(): Promise<void>;
     /**
      * send a request for a "push" channel.
