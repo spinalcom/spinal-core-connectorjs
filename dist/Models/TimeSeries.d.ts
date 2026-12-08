@@ -27,13 +27,16 @@ export declare type TimeSeriesFigure = 'mean' | 'meanPositive' | 'integral' | 'm
  * added: bind it to see them. The values are read with range / figures / durations, added with add / insert.
  *
  * The values are numbers, booleans or texts (`kind`, set at creation: `new TimeSeries(-1, 'text')`); booleans and
- * texts need a hub naming "timeseries-types".
+ * texts need a hub naming "timeseries-types". A number series can be rounded by the hub (`setDecimals`, a hub naming
+ * "timeseries-decimals").
  */
 export declare class TimeSeries<V extends number | boolean | string = number> extends Model {
     static _constructorName: string;
     /** 0 keeps nothing, < 0 everything, n the last n UTC days (as spinal-model-timeseries 1.x) */
     maxDay: number;
     kind: TimeSeriesKind;
+    /** the decimals the hub rounds the numbers added to (0 to 9), -1: as they come */
+    decimals: number;
     count: number;
     firstDate: number;
     lastDate: number;
@@ -42,11 +45,12 @@ export declare class TimeSeries<V extends number | boolean | string = number> ex
     private _pending;
     private _flushTimer;
     private _flushWaiters;
-    constructor(maxDay?: number, kind?: TimeSeriesKind);
+    constructor(maxDay?: number, kind?: TimeSeriesKind, decimals?: number);
     /** the state as an object */
     get(): {
         maxDay: number;
         kind: TimeSeriesKind;
+        decimals: number;
         count: number;
         firstDate: number;
         lastDate: number;
@@ -56,6 +60,13 @@ export declare class TimeSeries<V extends number | boolean | string = number> ex
     current(): TimeSeriesValue<V | number>;
     /** changes the retention (the hub drops the days older than it) */
     setMaxDay(maxDay: number): void;
+    /**
+     * the decimals the hub rounds the numbers added next to (0 to 9; -1: as they come); the values already there stay.
+     * Sent to a hub naming "timeseries-decimals" only (`hasDecimals()`): elsewhere the hub keeps the numbers as they come
+     */
+    setDecimals(decimals: number): void;
+    /** the hub of this connection rounds series (feature timeseries-decimals) */
+    static hasDecimals(): boolean;
     /** adds a value at a date (ms, default now); a date the series has gets the new value */
     insert(value: V, date?: number | string | Date): Promise<void>;
     /**
@@ -85,9 +96,15 @@ export declare class TimeSeries<V extends number | boolean | string = number> ex
         day: number;
         count: number;
     }[]>;
-    /** the state the hub sends: maxDay,count,firstDate,lastDate,lastValue,kind (the last text URL-encoded) */
+    /**
+     * the state the hub sends: maxDay,count,firstDate,lastDate,lastValue,kind[,decimals] (the last text URL-encoded,
+     * decimals when the series is rounded)
+     */
     protected _set(value: any): boolean;
-    /** what the program changes: the retention, and the kind (kept by the hub once the series has values) */
+    /**
+     * what the program changes: the retention, the kind (kept by the hub once the series has values), and the decimals
+     * for a hub naming timeseries-decimals (another hub would refuse the whole change)
+     */
     _get_fs_data(out: IFsData): void;
     protected _get_state(): string;
     _set_state(str: string): void;

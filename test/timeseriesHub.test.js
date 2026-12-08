@@ -150,4 +150,39 @@ describe('time series, with a real hub', { skip, timeout: 120000 }, () => {
     ]);
     assert.equal((await flags.figures(t0, t0 + 40000, ['sum'])).sum, 2);
   });
+
+  it('rounds the numbers added once the series has decimals', async () => {
+    const ts = new TimeSeries(30);
+    await new Promise((resolve, reject) =>
+      spinalCore.store(conn, new Model({ rounded: ts }), '/__users__/admin/rounded', () => resolve(), reject)
+    );
+    assert.throws(() => ts.setDecimals(10), RangeError);
+    assert.throws(() => ts.setDecimals(1.5), RangeError);
+    const t0 = Date.now() - 10000;
+    await ts.insert(21.346, t0);
+    assert.ok(await until(() => ts.count === 1, 10000), `count ${ts.count}`);
+    assert.ok(TimeSeries.hasDecimals(), 'the hub names timeseries-decimals');
+    ts.setDecimals(2);
+    // the change goes first, then the values (in the order of the requests)
+    await sleep(300);
+    await ts.add([
+      { date: t0 + 1000, value: 21.346 },
+      { date: t0 + 2000, value: -0.004 },
+    ]);
+    assert.ok(await until(() => ts.count === 3, 10000), `count ${ts.count}`);
+    const values = (await ts.range(t0, Date.now())).values.map((v) => v.value);
+    assert.deepEqual(values, [21.346, 21.35, 0], 'the value already there stays');
+    assert.equal(ts.decimals, 2, 'the state of the hub keeps them');
+    assert.equal(ts.deep_copy().decimals, 2);
+    ts.setMaxDay(31);
+    await sleep(300);
+    assert.ok(await until(() => ts.maxDay === 31, 10000));
+    assert.equal(ts.decimals, 2, 'a change of maxDay keeps the decimals');
+    ts.setDecimals(-1);
+    await sleep(300);
+    await ts.insert(3.14159, t0 + 3000);
+    assert.ok(await until(() => ts.count === 4, 10000));
+    assert.equal((await ts.range(t0 + 3000, Date.now())).values[0].value, 3.14159);
+    assert.equal(ts.decimals, -1);
+  });
 });

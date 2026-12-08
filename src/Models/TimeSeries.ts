@@ -75,7 +75,8 @@ const ADD_BATCH = 20000;
  * added: bind it to see them. The values are read with range / figures / durations, added with add / insert.
  *
  * The values are numbers, booleans or texts (`kind`, set at creation: `new TimeSeries(-1, 'text')`); booleans and
- * texts need a hub naming "timeseries-types".
+ * texts need a hub naming "timeseries-types". A number series can be rounded by the hub (`setDecimals`, a hub naming
+ * "timeseries-decimals").
  */
 export class TimeSeries<V extends number | boolean | string = number> extends Model {
   public static _constructorName: string = 'TimeSeries';
@@ -83,6 +84,8 @@ export class TimeSeries<V extends number | boolean | string = number> extends Mo
   /** 0 keeps nothing, < 0 everything, n the last n UTC days (as spinal-model-timeseries 1.x) */
   public maxDay: number = -1;
   public kind: TimeSeriesKind = 'number';
+  /** the decimals the hub rounds the numbers added to (0 to 9), -1: as they come */
+  public decimals: number = -1;
   public count: number = 0;
   public firstDate: number = NaN;
   public lastDate: number = NaN;
@@ -93,16 +96,18 @@ export class TimeSeries<V extends number | boolean | string = number> extends Mo
   private _flushTimer: ReturnType<typeof setTimeout> | null = null;
   private _flushWaiters: (() => void)[] = [];
 
-  public constructor(maxDay: number = -1, kind: TimeSeriesKind = 'number') {
+  public constructor(maxDay: number = -1, kind: TimeSeriesKind = 'number', decimals: number = -1) {
     super();
     this.maxDay = maxDay;
     this.kind = kind;
+    this.decimals = checkDecimals(decimals);
   }
 
   /** the state as an object */
   public get(): {
     maxDay: number;
     kind: TimeSeriesKind;
+    decimals: number;
     count: number;
     firstDate: number;
     lastDate: number;
@@ -111,6 +116,7 @@ export class TimeSeries<V extends number | boolean | string = number> extends Mo
     return {
       maxDay: this.maxDay,
       kind: this.kind,
+      decimals: this.decimals,
       count: this.count,
       firstDate: this.firstDate,
       lastDate: this.lastDate,
@@ -128,6 +134,23 @@ export class TimeSeries<V extends number | boolean | string = number> extends Mo
     if (maxDay === this.maxDay) return;
     this.maxDay = maxDay;
     this._signal_change();
+  }
+
+  /**
+   * the decimals the hub rounds the numbers added next to (0 to 9; -1: as they come); the values already there stay.
+   * Sent to a hub naming "timeseries-decimals" only (`hasDecimals()`): elsewhere the hub keeps the numbers as they come
+   */
+  public setDecimals(decimals: number): void {
+    decimals = checkDecimals(decimals);
+    if (decimals === this.decimals) return;
+    this.decimals = decimals;
+    this._signal_change();
+  }
+
+  /** the hub of this connection rounds series (feature timeseries-decimals) */
+  public static hasDecimals(): boolean {
+    const fs = FileSystem.get_inst();
+    return !!fs && fs._hub_has('timeseries-decimals');
   }
 
   /** adds a value at a date (ms, default now); a date the series has gets the new value */
@@ -232,12 +255,16 @@ export class TimeSeries<V extends number | boolean | string = number> extends Mo
 
   // ---------------------------------------------------------------- the hub
 
-  /** the state the hub sends: maxDay,count,firstDate,lastDate,lastValue,kind (the last text URL-encoded) */
+  /**
+   * the state the hub sends: maxDay,count,firstDate,lastDate,lastValue,kind[,decimals] (the last text URL-encoded,
+   * decimals when the series is rounded)
+   */
   protected _set(value: any): boolean {
     if (typeof value !== 'string') return false;
     const p = value.split(',');
     if (p.length < 5) return false;
     const kind = LETTER_KIND[p[5]] ?? this.kind;
+    const decimals = p.length > 6 && p[6] !== '' && Number.isInteger(Number(p[6])) ? Number(p[6]) : -1;
     const n = p.slice(0, 4).map(Number);
     const last: any =
       kind === 'text'
@@ -248,27 +275,37 @@ export class TimeSeries<V extends number | boolean | string = number> extends Mo
     const changed =
       n[0] !== this.maxDay ||
       kind !== this.kind ||
+      decimals !== this.decimals ||
       n[1] !== this.count ||
       !same(n[2], this.firstDate) ||
       !same(n[3], this.lastDate) ||
       !same(last, this.lastValue);
     [this.maxDay, this.count, this.firstDate, this.lastDate] = n;
     this.kind = kind;
+    this.decimals = decimals;
     this.lastValue = last;
     return changed;
   }
 
-  /** what the program changes: the retention, and the kind (kept by the hub once the series has values) */
+  /**
+   * what the program changes: the retention, the kind (kept by the hub once the series has values), and the decimals
+   * for a hub naming timeseries-decimals (another hub would refuse the whole change)
+   */
   public _get_fs_data(out: IFsData): void {
     FileSystem.set_server_id_if_necessary(out, this);
-    const text = this.kind === 'number' ? String(this.maxDay) : `${this.maxDay},${KIND_LETTER[this.kind]}`;
+    let text = this.kind === 'number' ? String(this.maxDay) : `${this.maxDay},${KIND_LETTER[this.kind]}`;
+    if (TimeSeries.hasDecimals()) {
+      // an empty kind keeps the hub's (as maxDay alone did for a number series)
+      text = `${this.maxDay},${this.kind === 'number' ? '' : KIND_LETTER[this.kind]},${this.decimals}`;
+    }
     if (out.w) out.w.raw(this._server_id, text);
     else out.mod += `C ${this._server_id} ${text} `;
   }
 
   protected _get_state(): string {
     const last = this.kind === 'text' ? encodeURIComponent(String(this.lastValue)) : Number(this.lastValue);
-    return `${this.maxDay},${this.count},${this.firstDate},${this.lastDate},${last},${KIND_LETTER[this.kind]}`;
+    const state = `${this.maxDay},${this.count},${this.firstDate},${this.lastDate},${last},${KIND_LETTER[this.kind]}`;
+    return this.decimals >= 0 ? `${state},${this.decimals}` : state;
   }
 
   public _set_state(str: string): void {
@@ -276,7 +313,7 @@ export class TimeSeries<V extends number | boolean | string = number> extends Mo
   }
 
   public deep_copy(): TimeSeries<V> {
-    const res = new TimeSeries<V>(this.maxDay, this.kind);
+    const res = new TimeSeries<V>(this.maxDay, this.kind, this.decimals);
     res._set(this._get_state());
     return res;
   }
@@ -374,6 +411,14 @@ function safeDecode(t: string): string {
   } catch (error) {
     return t;
   }
+}
+
+/** an integer from -1 to 9 (the hub's range), else an error */
+function checkDecimals(decimals: number): number {
+  if (!Number.isInteger(decimals) || decimals < -1 || decimals > 9) {
+    throw new RangeError(`decimals of a time series: an integer from 0 to 9, or -1 (not rounded), not ${decimals}`);
+  }
+  return decimals;
 }
 
 function hubOf(): FileSystem {

@@ -137,17 +137,21 @@ var ADD_BATCH = 20000;
  * added: bind it to see them. The values are read with range / figures / durations, added with add / insert.
  *
  * The values are numbers, booleans or texts (`kind`, set at creation: `new TimeSeries(-1, 'text')`); booleans and
- * texts need a hub naming "timeseries-types".
+ * texts need a hub naming "timeseries-types". A number series can be rounded by the hub (`setDecimals`, a hub naming
+ * "timeseries-decimals").
  */
 var TimeSeries = /** @class */ (function (_super) {
     __extends(TimeSeries, _super);
-    function TimeSeries(maxDay, kind) {
+    function TimeSeries(maxDay, kind, decimals) {
         if (maxDay === void 0) { maxDay = -1; }
         if (kind === void 0) { kind = 'number'; }
+        if (decimals === void 0) { decimals = -1; }
         var _this = _super.call(this) || this;
         /** 0 keeps nothing, < 0 everything, n the last n UTC days (as spinal-model-timeseries 1.x) */
         _this.maxDay = -1;
         _this.kind = 'number';
+        /** the decimals the hub rounds the numbers added to (0 to 9), -1: as they come */
+        _this.decimals = -1;
         _this.count = 0;
         _this.firstDate = NaN;
         _this.lastDate = NaN;
@@ -158,6 +162,7 @@ var TimeSeries = /** @class */ (function (_super) {
         _this._flushWaiters = [];
         _this.maxDay = maxDay;
         _this.kind = kind;
+        _this.decimals = checkDecimals(decimals);
         return _this;
     }
     /** the state as an object */
@@ -165,6 +170,7 @@ var TimeSeries = /** @class */ (function (_super) {
         return {
             maxDay: this.maxDay,
             kind: this.kind,
+            decimals: this.decimals,
             count: this.count,
             firstDate: this.firstDate,
             lastDate: this.lastDate,
@@ -181,6 +187,22 @@ var TimeSeries = /** @class */ (function (_super) {
             return;
         this.maxDay = maxDay;
         this._signal_change();
+    };
+    /**
+     * the decimals the hub rounds the numbers added next to (0 to 9; -1: as they come); the values already there stay.
+     * Sent to a hub naming "timeseries-decimals" only (`hasDecimals()`): elsewhere the hub keeps the numbers as they come
+     */
+    TimeSeries.prototype.setDecimals = function (decimals) {
+        decimals = checkDecimals(decimals);
+        if (decimals === this.decimals)
+            return;
+        this.decimals = decimals;
+        this._signal_change();
+    };
+    /** the hub of this connection rounds series (feature timeseries-decimals) */
+    TimeSeries.hasDecimals = function () {
+        var fs = FileSystem_1.FileSystem.get_inst();
+        return !!fs && fs._hub_has('timeseries-decimals');
     };
     /** adds a value at a date (ms, default now); a date the series has gets the new value */
     TimeSeries.prototype.insert = function (value, date) {
@@ -372,7 +394,10 @@ var TimeSeries = /** @class */ (function (_super) {
         });
     };
     // ---------------------------------------------------------------- the hub
-    /** the state the hub sends: maxDay,count,firstDate,lastDate,lastValue,kind (the last text URL-encoded) */
+    /**
+     * the state the hub sends: maxDay,count,firstDate,lastDate,lastValue,kind[,decimals] (the last text URL-encoded,
+     * decimals when the series is rounded)
+     */
     TimeSeries.prototype._set = function (value) {
         var _a;
         var _b;
@@ -382,6 +407,7 @@ var TimeSeries = /** @class */ (function (_super) {
         if (p.length < 5)
             return false;
         var kind = (_b = LETTER_KIND[p[5]]) !== null && _b !== void 0 ? _b : this.kind;
+        var decimals = p.length > 6 && p[6] !== '' && Number.isInteger(Number(p[6])) ? Number(p[6]) : -1;
         var n = p.slice(0, 4).map(Number);
         var last = kind === 'text'
             ? safeDecode(p[4])
@@ -390,19 +416,28 @@ var TimeSeries = /** @class */ (function (_super) {
                 : Number(p[4]);
         var changed = n[0] !== this.maxDay ||
             kind !== this.kind ||
+            decimals !== this.decimals ||
             n[1] !== this.count ||
             !same(n[2], this.firstDate) ||
             !same(n[3], this.lastDate) ||
             !same(last, this.lastValue);
         _a = __read(n, 4), this.maxDay = _a[0], this.count = _a[1], this.firstDate = _a[2], this.lastDate = _a[3];
         this.kind = kind;
+        this.decimals = decimals;
         this.lastValue = last;
         return changed;
     };
-    /** what the program changes: the retention, and the kind (kept by the hub once the series has values) */
+    /**
+     * what the program changes: the retention, the kind (kept by the hub once the series has values), and the decimals
+     * for a hub naming timeseries-decimals (another hub would refuse the whole change)
+     */
     TimeSeries.prototype._get_fs_data = function (out) {
         FileSystem_1.FileSystem.set_server_id_if_necessary(out, this);
         var text = this.kind === 'number' ? String(this.maxDay) : "".concat(this.maxDay, ",").concat(KIND_LETTER[this.kind]);
+        if (TimeSeries.hasDecimals()) {
+            // an empty kind keeps the hub's (as maxDay alone did for a number series)
+            text = "".concat(this.maxDay, ",").concat(this.kind === 'number' ? '' : KIND_LETTER[this.kind], ",").concat(this.decimals);
+        }
         if (out.w)
             out.w.raw(this._server_id, text);
         else
@@ -410,13 +445,14 @@ var TimeSeries = /** @class */ (function (_super) {
     };
     TimeSeries.prototype._get_state = function () {
         var last = this.kind === 'text' ? encodeURIComponent(String(this.lastValue)) : Number(this.lastValue);
-        return "".concat(this.maxDay, ",").concat(this.count, ",").concat(this.firstDate, ",").concat(this.lastDate, ",").concat(last, ",").concat(KIND_LETTER[this.kind]);
+        var state = "".concat(this.maxDay, ",").concat(this.count, ",").concat(this.firstDate, ",").concat(this.lastDate, ",").concat(last, ",").concat(KIND_LETTER[this.kind]);
+        return this.decimals >= 0 ? "".concat(state, ",").concat(this.decimals) : state;
     };
     TimeSeries.prototype._set_state = function (str) {
         this._set(str);
     };
     TimeSeries.prototype.deep_copy = function () {
-        var res = new TimeSeries(this.maxDay, this.kind);
+        var res = new TimeSeries(this.maxDay, this.kind, this.decimals);
         res._set(this._get_state());
         return res;
     };
@@ -575,6 +611,13 @@ function safeDecode(t) {
     catch (error) {
         return t;
     }
+}
+/** an integer from -1 to 9 (the hub's range), else an error */
+function checkDecimals(decimals) {
+    if (!Number.isInteger(decimals) || decimals < -1 || decimals > 9) {
+        throw new RangeError("decimals of a time series: an integer from 0 to 9, or -1 (not rounded), not ".concat(decimals));
+    }
+    return decimals;
 }
 function hubOf() {
     var fs = FileSystem_1.FileSystem.get_inst();
