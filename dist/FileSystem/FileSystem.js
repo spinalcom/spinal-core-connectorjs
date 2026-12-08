@@ -788,6 +788,10 @@ var FileSystem = /** @class */ (function () {
         }
         if (!withCallbacks)
             return;
+        // a load answered through the long poll: what its callback changes leaves at once, as after the answer of a
+        // request (otherwise it waited for _have_model_changed_debounced, 250 ms per load then write)
+        if (fromPush && _c.length > 0)
+            FileSystem._plan_send_after_push();
         var _loop_2 = function (nbCb, servId, error) {
             // a range / figures command refused (a wrong id, a node that is no time series)
             var series = FileSystem._series_callbacks.get(nbCb);
@@ -807,6 +811,8 @@ var FileSystem = /** @class */ (function () {
                     if (typeof FileSystem._models.get(servId) !== 'undefined') {
                         clearInterval(interval_1);
                         FileSystem._safely(function () { return callback(FileSystem._models.get(servId), error); });
+                        if (fromPush)
+                            FileSystem._plan_send_after_push();
                     }
                     else if (Date.now() - startedAt_1 > FileSystem._callback_wait_timeout) {
                         clearInterval(interval_1);
@@ -887,6 +893,28 @@ var FileSystem = /** @class */ (function () {
     };
     FileSystem.prototype._send_make_channel = function () {
         return this._hub.pollChannel();
+    };
+    /**
+     * after the callbacks of a push, on the next tick (the code after `await load()` runs in a microtask): the
+     * changes waiting are sent now, as _send_data_to_hub_func does after the answer of a request
+     * @private
+     * @static
+     * @memberof FileSystem
+     */
+    FileSystem._plan_send_after_push = function () {
+        if (FileSystem._send_after_push_planned)
+            return;
+        FileSystem._send_after_push_planned = true;
+        setTimeout(function () {
+            FileSystem._send_after_push_planned = false;
+            if (FileSystem._objects_to_send.size === 0 ||
+                FileSystem._in_mk_chan_eval ||
+                FileSystem._hubs_deferring() ||
+                !FileSystem._hubs_open())
+                return;
+            FileSystem._have_model_changed_debounced.cancel();
+            FileSystem._send_chan();
+        }, 0);
     };
     FileSystem._model_changed_func = function () {
         return __awaiter(this, void 0, void 0, function () {
@@ -1657,6 +1685,7 @@ var FileSystem = /** @class */ (function () {
      * @memberof FileSystem
      */
     FileSystem._callback_wait_timeout = 30000;
+    FileSystem._send_after_push_planned = false;
     /**
      * to be redefined to change the handling of a connection that gave up :
      * called only when the connection cannot be kept anymore (auto_reconnect off,
