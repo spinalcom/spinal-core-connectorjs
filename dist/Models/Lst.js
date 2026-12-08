@@ -192,6 +192,7 @@ var Lst = /** @class */ (function (_super) {
         if (force === void 0) { force = false; }
         if (this._static_size_check(force))
             return;
+        FileSystem_1.FileSystem.before_change(this);
         var b = this.base_type();
         if (b) {
             if (!(value instanceof b))
@@ -230,6 +231,8 @@ var Lst = /** @class */ (function (_super) {
             return;
         if (this.length <= 0)
             return;
+        // before length changes
+        FileSystem_1.FileSystem.before_change(this);
         this._merge_off();
         var res = this[--this.length];
         this.rem_attr(this.length.toString(10));
@@ -252,6 +255,7 @@ var Lst = /** @class */ (function (_super) {
         if (this._static_size_check(false)) {
             return;
         }
+        FileSystem_1.FileSystem.before_change(this);
         var b = this.base_type();
         if (b != null) {
             if (!(value instanceof b))
@@ -477,6 +481,7 @@ var Lst = /** @class */ (function (_super) {
         if (n === void 0) { n = 1; }
         if (this._static_size_check(false))
             return;
+        FileSystem_1.FileSystem.before_change(this);
         this._merge_off();
         var end = Math.min(index + n, this.length);
         for (var i = index; i < end; i++)

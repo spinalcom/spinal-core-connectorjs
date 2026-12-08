@@ -14,7 +14,7 @@
     "watch": "parcel watch --no-optimize",
     "clean": "rm -rf dist declarations .parcel-cache .env",
     "build": "npm run clean && tsc",
-    "test": "node --test test/models.test.js test/hubConnection.test.js test/batches.test.js test/pathTransfer.test.js test/answers.test.js test/changeOrder.test.js test/resyncHash.test.js test/resyncCheck.test.js test/resyncOn.test.js test/mergeOps.test.js test/mergeOpsHub.test.js test/loadThenWrite.test.js",
+    "test": "node --test test/models.test.js test/hubConnection.test.js test/batches.test.js test/pathTransfer.test.js test/answers.test.js test/changeOrder.test.js test/resyncHash.test.js test/resyncCheck.test.js test/resyncOn.test.js test/mergeOps.test.js test/mergeOpsHub.test.js test/loadThenWrite.test.js test/replayMerge.test.js",
     "docs": "rm -rf docs && typedoc --readme README.md src"
   },
   "author": "SpinalCom",

@@ -158,6 +158,7 @@ export class Lst<T extends Model = any> extends Model {
    */
   public push(value: any, force: boolean = false): void {
     if (this._static_size_check(force)) return;
+    FileSystem.before_change(this);
     let b = this.base_type();
     if (b) {
       if (!(value instanceof b)) value = new b(value);
@@ -198,6 +199,8 @@ export class Lst<T extends Model = any> extends Model {
   public pop(): T {
     if (this._static_size_check(false)) return;
     if (this.length <= 0) return;
+    // before length changes
+    FileSystem.before_change(this);
     this._merge_off();
     const res = this[--this.length];
     this.rem_attr(this.length.toString(10));
@@ -222,6 +225,7 @@ export class Lst<T extends Model = any> extends Model {
     if (this._static_size_check(false)) {
       return;
     }
+    FileSystem.before_change(this);
     const b = this.base_type();
     if (b != null) {
       if (!(value instanceof b)) value = new b(value);
@@ -448,6 +452,7 @@ export class Lst<T extends Model = any> extends Model {
    */
   public splice(index: number, n: number = 1): void {
     if (this._static_size_check(false)) return;
+    FileSystem.before_change(this);
     this._merge_off();
     const end = Math.min(index + n, this.length);
     for (let i = index; i < end; i++) this.rem_attr(i.toString(10));

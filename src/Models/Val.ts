@@ -76,6 +76,7 @@ export class Val extends Obj<number> {
    */
   public add(v: number): void {
     if (v) {
+      FileSystem.before_change(this);
       this._data += v;
       // what this program added since the value was last written: sent as an add to the hubs that take it (SpinalHub
       // 4.5.0, docs/feature-merge-ops.md), two programs adding 1 at once then give 2

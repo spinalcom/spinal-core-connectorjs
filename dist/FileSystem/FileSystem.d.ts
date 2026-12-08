@@ -190,8 +190,9 @@ export declare class FileSystem {
     static resync_hash_branch: number;
     /**
      * ms : the models a program changed during the last replay_window before the
-     * hub restarted are sent again, a restarting hub drops the changes it
-     * acknowledged during its last seconds. 0 disables it.
+     * hub restarted are sent again where the hub lost the change (a restarting
+     * hub drops the changes it acknowledged during its last seconds), merged with
+     * the changes the other programs made since. 0 disables it.
      * @static
      * @type {number}
      * @default 10000
@@ -737,6 +738,15 @@ export declare class FileSystem {
      * @memberof FileSystem
      */
     static signal_change(m: Model): void;
+    /**
+     * called by the models before a local change : the connection keeps the
+     * state the model had, to tell after a restart of the hub whether the hub
+     * lost the change or another program changed the model since
+     * @static
+     * @param {Model} m
+     * @memberof FileSystem
+     */
+    static before_change(m: Model): void;
     /**
      * @static
      * @param {number} tmp_id
