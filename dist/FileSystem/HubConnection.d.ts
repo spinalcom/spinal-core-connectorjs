@@ -49,6 +49,9 @@ export declare class HubConnection {
     private readonly recentChanges;
     private readonly localChanges;
     private tick;
+    private readonly tracked;
+    private readonly held;
+    private settled;
     private pendingLoads;
     private deferring;
     private deferred;
@@ -93,6 +96,20 @@ export declare class HubConnection {
     pollChannel(): Promise<string>;
     /** called by FileSystem.signal_change for every local change */
     onLocalChange(model: Model): void;
+    /** called by FileSystem.before_change before a local change of a model of the hub */
+    onBeforeChange(model: Model): void;
+    /** called by FileSystem.signal_change for a change the hub sent */
+    onRemoteChange(model: Model): void;
+    /** called by FileSystem._get_chan_data once a changed model is written to the hub */
+    onWritten(model: Model): void;
+    /** models changed shortly before a restart of the hub wait for its state */
+    isHolding(): boolean;
+    /**
+     * called once an answer or a push of the hub is applied, with the server ids
+     * of the models it sent : the held ones get the state of the hub, merged
+     * with theirs (settle)
+     */
+    onHubModels(ids: number[]): void;
     private applyResponse;
     private changedSince;
     private onSendFailed;
@@ -112,13 +129,31 @@ export declare class HubConnection {
     private reopenSession;
     /**
      * A restarting hub drops the changes it received during its last seconds,
-     * although it acknowledged them. Sends again the state of the models this
-     * program changed shortly before the hub stopped answering : a write carries
-     * the whole state of its model, and the memory has the changes the other
-     * programs made until then. Only the changes of this program : sending again
-     * a state it got from the hub could undo a change made since the restart.
+     * although it acknowledged them ; and the other programs may have changed
+     * the models since it restarted. Sending again blindly the state of the
+     * models this program changed shortly before would undo their changes :
+     * they are held instead until the hub sends its state, then settled (see
+     * settle). The models changed while the hub did not answer are sent, as
+     * they never reached it ; except the lists and the models with attributes,
+     * merged with the state of the hub.
      */
-    private replayRecentChanges;
+    private holdRecentChanges;
+    /**
+     * The hub sent its state of a held model :
+     * - the same as the local one : nothing to do
+     * - one this program had before (the state before its change, or one it
+     *   wrote since) : the hub lost the change, the local state is sent again
+     * - another one : another program changed the model since. A value keeps
+     *   the state of the hub, the newer one. A list gets back the items this
+     *   program added and loses the ones it removed, the items the other
+     *   programs added stay ; the same for the attributes of a model.
+     * A model changed again since it was held was sent with that change.
+     */
+    private settle;
+    /** see settle : the state to send, undefined to keep the one of the hub */
+    private settledState;
+    /** the held models the hub did not send : it lost them, they are sent again */
+    private releaseHeld;
     /**
      * A new session knows none of the models in memory, the hub sends their
      * changes only to the sessions that loaded them. Loads them back : the hub

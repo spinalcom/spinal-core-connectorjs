@@ -95,6 +95,7 @@ export abstract class TypedArray<
   public set_val(index: number[] | number, value: any): void {
     const idx = this._get_index(index);
     if (this._data[idx] !== value) {
+      FileSystem.before_change(this);
       this._data[idx] = value;
       this._signal_change();
     }
@@ -177,6 +178,7 @@ export abstract class TypedArray<
     for (let i = 0; i < new_size.length; i++) {
       total *= new_size[i];
     }
+    FileSystem.before_change(this);
     const BaseType = this.base_type();
     const instance = BaseType.from(total);
     instance.set(this._data);

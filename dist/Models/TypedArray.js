@@ -97,6 +97,7 @@ var TypedArray = /** @class */ (function (_super) {
     TypedArray.prototype.set_val = function (index, value) {
         var idx = this._get_index(index);
         if (this._data[idx] !== value) {
+            FileSystem_1.FileSystem.before_change(this);
             this._data[idx] = value;
             this._signal_change();
         }
@@ -175,6 +176,7 @@ var TypedArray = /** @class */ (function (_super) {
         for (var i = 0; i < new_size.length; i++) {
             total *= new_size[i];
         }
+        FileSystem_1.FileSystem.before_change(this);
         var BaseType = this.base_type();
         var instance = BaseType.from(total);
         instance.set(this._data);

@@ -46,6 +46,21 @@ type LocalState =
   | { kind: 'pointer'; value: number; model: Model | undefined }
   | { kind: 'attributes'; attributes: { [name: string]: Model } };
 
+// the states of a model of the hub this program changed lately
+interface Tracked {
+  // first change in the window, the entry goes once the model was not changed for replay_window
+  at: number;
+  // the state before the first change, or the last one the hub sent since
+  base: LocalState;
+  baseFingerprint: string;
+  // the hub sent a change since : the base is taken again before the next local change
+  rebase: boolean;
+  // fingerprints of the base and of the states written to the hub since
+  known: Set<string>;
+}
+// the states of a model kept by Tracked.known
+const MAX_KNOWN = 64;
+
 // a batch the hub did not answer, sent again before anything else : it is the start of fs._data_to_send,
 // what waits for the hub
 interface Unanswered {
@@ -118,6 +133,12 @@ export class HubConnection {
   // the models changed locally while resyncing, with the tick of their change
   private readonly localChanges = new Map<Model, number>();
   private tick = 0;
+  // the states the recently changed models had, see Tracked
+  private readonly tracked = new Map<Model, Tracked>();
+  // after a restart, the local state of the models changed shortly before it, until the hub sends its own :
+  // see settle
+  private readonly held = new Map<Model, LocalState>();
+  private settled = { replayed: 0, merged: 0, kept: 0 };
   // the loads of the resync : they end the next batch, after every change made
   // before it leaves, so that the state the hub answers with includes them
   private pendingLoads = '';
@@ -196,6 +217,8 @@ export class HubConnection {
     this.closed = true;
     if (this.retryTimer) clearTimeout(this.retryTimer);
     this.inFlight.forEach((controller) => controller.abort());
+    this.held.clear();
+    this.tracked.clear();
     this.setState('closed');
   }
 
@@ -318,8 +341,71 @@ export class HubConnection {
         if (at >= keepFrom) break;
         this.recentChanges.delete(oldest);
       }
+      for (const [oldest, tracked] of this.tracked) {
+        if (tracked.at >= keepFrom) break;
+        this.tracked.delete(oldest);
+        // still changed lately : moved to the end, with its base
+        if (this.recentChanges.has(oldest) || this.held.has(oldest)) {
+          tracked.at = Date.now();
+          this.tracked.set(oldest, tracked);
+        }
+      }
     }
     if (this.resyncing) this.localChanges.set(model, ++this.tick);
+  }
+
+  /** called by FileSystem.before_change before a local change of a model of the hub */
+  onBeforeChange(model: Model): void {
+    const tracked = this.tracked.get(model);
+    if (tracked !== undefined) {
+      if (tracked.rebase) rebase(tracked, model);
+      return;
+    }
+    if (!isOnHub(model) || !hasPlainState(model)) return;
+    const base = snapshot(model);
+    const baseFingerprint = fingerprint(base);
+    this.tracked.set(model, {
+      at: Date.now(),
+      base,
+      baseFingerprint,
+      rebase: false,
+      known: new Set([baseFingerprint]),
+    });
+  }
+
+  /** called by FileSystem.signal_change for a change the hub sent */
+  onRemoteChange(model: Model): void {
+    // its state before an answer of the hub is applied, kept until settled
+    if (this.held.has(model)) return;
+    const tracked = this.tracked.get(model);
+    // taken when needed : a list the hub sends changes item by item
+    if (tracked !== undefined) tracked.rebase = true;
+  }
+
+  /** called by FileSystem._get_chan_data once a changed model is written to the hub */
+  onWritten(model: Model): void {
+    const tracked = this.tracked.get(model);
+    if (tracked !== undefined) addKnown(tracked, fingerprintOf(model));
+  }
+
+  /** models changed shortly before a restart of the hub wait for its state */
+  isHolding(): boolean {
+    return this.held.size > 0;
+  }
+
+  /**
+   * called once an answer or a push of the hub is applied, with the server ids
+   * of the models it sent : the held ones get the state of the hub, merged
+   * with theirs (settle)
+   */
+  onHubModels(ids: number[]): void {
+    for (const id of ids) {
+      const model = FileSystem._models.get(id);
+      const mine = model === undefined ? undefined : this.held.get(model);
+      if (mine === undefined) continue;
+      this.held.delete(model);
+      safely(() => this.settle(model, mine), 'merging a change with the state of the hub');
+    }
   }
 
   private applyResponse(responseText: string, protectFrom?: number): void {
@@ -526,31 +612,125 @@ export class HubConnection {
     if (this.closed) return;
     console.log(`[hub] new session opened, ${seconds(Date.now() - this.lostAt)} after losing the hub`);
     const changedMeanwhile = FileSystem._objects_to_send.size;
-    this.replayRecentChanges();
+    this.holdRecentChanges();
     this.sessionOpened(changedMeanwhile);
     await this.resync(generation);
   }
 
   /**
    * A restarting hub drops the changes it received during its last seconds,
-   * although it acknowledged them. Sends again the state of the models this
-   * program changed shortly before the hub stopped answering : a write carries
-   * the whole state of its model, and the memory has the changes the other
-   * programs made until then. Only the changes of this program : sending again
-   * a state it got from the hub could undo a change made since the restart.
+   * although it acknowledged them ; and the other programs may have changed
+   * the models since it restarted. Sending again blindly the state of the
+   * models this program changed shortly before would undo their changes :
+   * they are held instead until the hub sends its state, then settled (see
+   * settle). The models changed while the hub did not answer are sent, as
+   * they never reached it ; except the lists and the models with attributes,
+   * merged with the state of the hub.
    */
-  private replayRecentChanges(): void {
+  private holdRecentChanges(): void {
     if (FileSystem.replay_window <= 0) return;
     // from the last answer of the dropped session, however long the outage was
     const since = (this.droppedSessionAnsweredAt || Date.now()) - FileSystem.replay_window;
+    let held = 0;
     let replayed = 0;
+    const hold = (model: Model): void => {
+      if (this.held.has(model) || !isOnHub(model)) return;
+      const tracked = this.tracked.get(model);
+      // no state before the change (a model with a state of its own, a change made by a way that does not keep
+      // it) : sent again, as before
+      if (tracked === undefined) {
+        if (!FileSystem._objects_to_send.has(model.model_id)) replayed++;
+        FileSystem._objects_to_send.set(model.model_id, model);
+        return;
+      }
+      // no local change since the hub sent its last one : the state of the hub
+      if (tracked.rebase) rebase(tracked, model);
+      this.held.set(model, snapshot(model));
+      FileSystem._objects_to_send.delete(model.model_id);
+      held++;
+    };
+    for (const model of FileSystem._objects_to_send.values()) {
+      if (kindOf(model) === 'items' || kindOf(model) === 'attributes') hold(model);
+    }
     for (const [model, at] of this.recentChanges) {
-      if (at < since) continue;
+      if (at >= since && !FileSystem._objects_to_send.has(model.model_id)) hold(model);
+    }
+    if (held > 0) {
+      console.log(`[hub] ${held} models changed shortly before the hub restarted wait for its state, to send again what it lost`);
+    }
+    if (replayed > 0) console.log(`[hub] sending again ${replayed} models changed shortly before the hub restarted`);
+  }
+
+  /**
+   * The hub sent its state of a held model :
+   * - the same as the local one : nothing to do
+   * - one this program had before (the state before its change, or one it
+   *   wrote since) : the hub lost the change, the local state is sent again
+   * - another one : another program changed the model since. A value keeps
+   *   the state of the hub, the newer one. A list gets back the items this
+   *   program added and loses the ones it removed, the items the other
+   *   programs added stay ; the same for the attributes of a model.
+   * A model changed again since it was held was sent with that change.
+   */
+  private settle(model: Model, mine: LocalState): void {
+    if (this.localChanges.has(model)) return;
+    const theirs = snapshot(model);
+    const theirFingerprint = fingerprint(theirs);
+    const tracked = this.tracked.get(model);
+    const settled = this.settledState(tracked, mine, theirs, theirFingerprint);
+    // the state of the hub, the base of the next changes
+    if (tracked !== undefined) {
+      tracked.base = theirs;
+      tracked.baseFingerprint = theirFingerprint;
+      tracked.rebase = false;
+      addKnown(tracked, theirFingerprint);
+    }
+    if (settled !== undefined) restoreState(model, settled);
+  }
+
+  /** see settle : the state to send, undefined to keep the one of the hub */
+  private settledState(
+    tracked: Tracked | undefined,
+    mine: LocalState,
+    theirs: LocalState,
+    theirFingerprint: string
+  ): LocalState | undefined {
+    if (theirFingerprint === fingerprint(mine)) return undefined;
+    if (tracked === undefined || tracked.known.has(theirFingerprint)) {
+      this.settled.replayed++;
+      return mine;
+    }
+    const base = tracked.base;
+    let merged: LocalState | undefined;
+    if (mine.kind === 'items' && theirs.kind === 'items' && base.kind === 'items') {
+      merged = { kind: 'items', items: mergeItems(base.items, mine.items, theirs.items) };
+    } else if (mine.kind === 'attributes' && theirs.kind === 'attributes' && base.kind === 'attributes') {
+      merged = { kind: 'attributes', attributes: mergeAttributes(base.attributes, mine.attributes, theirs.attributes) };
+    }
+    if (merged === undefined || fingerprint(merged) === theirFingerprint) {
+      this.settled.kept++;
+      return undefined;
+    }
+    this.settled.merged++;
+    return merged;
+  }
+
+  /** the held models the hub did not send : it lost them, they are sent again */
+  private releaseHeld(): void {
+    let replayed = 0;
+    for (const model of this.held.keys()) {
+      if (!isOnHub(model)) continue;
       FileSystem._objects_to_send.set(model.model_id, model);
       replayed++;
     }
-    if (replayed > 0) {
-      console.log(`[hub] sending again ${replayed} models changed shortly before the hub restarted`);
+    this.held.clear();
+    if (replayed > 0) FileSystem._send_data_to_hub_debounced();
+    const { replayed: lost, merged, kept } = this.settled;
+    this.settled = { replayed: 0, merged: 0, kept: 0 };
+    if (replayed + lost + merged + kept > 0) {
+      console.log(
+        `[hub] changes made shortly before the restart : ${replayed + lost} sent again (lost by the hub), ${merged} merged with the changes of other programs, ${kept} replaced by a newer change of another program`
+      );
     }
   }
 
@@ -587,6 +767,7 @@ export class HubConnection {
     for (const [type] of FileSystem._type_callbacks) types[type] = true;
     for (const type in types) this.pendingLoads += `R 0 ${type} `;
     if (this.pendingLoads.length > 0) FileSystem._send_data_to_hub_debounced();
+    this.releaseHeld();
 
     this.resyncing = false;
     this.localChanges.clear();
@@ -765,24 +946,179 @@ export class HubConnection {
   }
 }
 
+function kindOf(model: any): LocalState['kind'] {
+  // Val, Str, Bool and the typed arrays
+  if ('_data' in model) return 'value';
+  if (typeof model.set_or_push === 'function') return 'items';
+  if (model.data && 'value' in model.data) return 'pointer';
+  return 'attributes';
+}
+
 /** the local state of a model, holding its sub models by reference */
 function snapshot(model: any): LocalState {
-  // Val, Str, Bool and the typed arrays
-  if ('_data' in model) {
+  switch (kindOf(model)) {
+    case 'value': {
+      const value = model.get();
+      return { kind: 'value', value: ArrayBuffer.isView(value) ? (value as any).slice() : value };
+    }
+    case 'items': {
+      const items: Model[] = [];
+      for (let i = 0; i < model.length; i++) items.push(model[i]);
+      return { kind: 'items', items };
+    }
+    case 'pointer':
+      return { kind: 'pointer', value: model.data.value, model: model.data.model };
+    default: {
+      const attributes: { [name: string]: Model } = {};
+      for (const name of model._attribute_names) attributes[name] = model[name];
+      return { kind: 'attributes', attributes };
+    }
+  }
+}
+
+/**
+ * a short string telling a state from another : the sub models by their
+ * instance (model_id), the same before and after the hub gives them an id
+ */
+function fingerprint(state: LocalState): string {
+  switch (state.kind) {
+    case 'value': {
+      const value = state.value;
+      if (ArrayBuffer.isView(value)) return `a${value.byteLength}:${hashBytes(value)}`;
+      const text = `${typeof value}:${String(value)}`;
+      return text.length <= 64 ? text : `h${text.length}:${hash(text)}`;
+    }
+    case 'items':
+      return `i${state.items.length}:${hash(state.items.map((item) => item?.model_id).join(','))}`;
+    case 'pointer':
+      return `p${state.value}`;
+    case 'attributes': {
+      const names = Object.keys(state.attributes);
+      return `o${names.length}:${hash(names.map((name) => `${name}=${state.attributes[name]?.model_id}`).join(','))}`;
+    }
+  }
+}
+
+/** fingerprint(snapshot(model)), without copying a typed array */
+function fingerprintOf(model: any): string {
+  if (kindOf(model) === 'value') {
     const value = model.get();
-    return { kind: 'value', value: ArrayBuffer.isView(value) ? (value as any).slice() : value };
+    if (ArrayBuffer.isView(value)) return fingerprint({ kind: 'value', value });
   }
-  if (typeof model.set_or_push === 'function') {
-    const items: Model[] = [];
-    for (let i = 0; i < model.length; i++) items.push(model[i]);
-    return { kind: 'items', items };
+  return fingerprint(snapshot(model));
+}
+
+function hashBytes(view: ArrayBufferView): string {
+  const bytes = new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
+  let a = 0x811c9dc5;
+  let b = 0x01000193 ^ 0x5bd1e995;
+  for (let i = 0; i < bytes.length; i++) {
+    a = Math.imul(a ^ bytes[i], 0x01000193);
+    b = Math.imul(b ^ bytes[i], 0x01000193) ^ (b >>> 15);
   }
-  if (model.data && 'value' in model.data) {
-    return { kind: 'pointer', value: model.data.value, model: model.data.model };
+  return `${(a >>> 0).toString(36)}.${(b >>> 0).toString(36)}`;
+}
+
+/** 2 x 32 bits FNV-1a */
+function hash(text: string): string {
+  let a = 0x811c9dc5;
+  let b = 0x01000193 ^ 0x5bd1e995;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    a = Math.imul(a ^ c, 0x01000193);
+    b = Math.imul(b ^ c, 0x01000193) ^ (b >>> 15);
   }
-  const attributes: { [name: string]: Model } = {};
-  for (const name of model._attribute_names) attributes[name] = model[name];
-  return { kind: 'attributes', attributes };
+  return `${(a >>> 0).toString(36)}.${(b >>> 0).toString(36)}`;
+}
+
+function rebase(tracked: Tracked, model: Model): void {
+  tracked.base = snapshot(model);
+  tracked.baseFingerprint = fingerprint(tracked.base);
+  tracked.rebase = false;
+  addKnown(tracked, tracked.baseFingerprint);
+}
+
+function addKnown(tracked: Tracked, known: string): void {
+  // the newest last
+  tracked.known.delete(known);
+  tracked.known.add(known);
+  if (tracked.known.size <= MAX_KNOWN) return;
+  for (const oldest of tracked.known) {
+    if (oldest === tracked.baseFingerprint) continue;
+    tracked.known.delete(oldest);
+    return;
+  }
+}
+
+/**
+ * the items of the hub (theirs), without the ones this program removed since
+ * base, with the ones it added, each after the item before it in its list
+ */
+function mergeItems(base: Model[], mine: Model[], theirs: Model[]): Model[] {
+  const inBase = new Set(base);
+  const inMine = new Set(mine);
+  const inTheirs = new Set(theirs);
+  const kept = theirs.filter((item) => !inBase.has(item) || inMine.has(item));
+  const keptSet = new Set(kept);
+  // the items added by this program, by the item they follow (null : at the start)
+  const added = new Map<Model | null, Model[]>();
+  let previous: Model | null = null;
+  for (const item of mine) {
+    if (keptSet.has(item)) {
+      previous = item;
+      continue;
+    }
+    // removed by another program
+    if (inBase.has(item) || inTheirs.has(item)) continue;
+    const after = added.get(previous);
+    if (after) after.push(item);
+    else added.set(previous, [item]);
+  }
+  const result: Model[] = [...(added.get(null) || [])];
+  for (const item of kept) {
+    result.push(item);
+    const after = added.get(item);
+    if (after) {
+      result.push(...after);
+      // an item twice in the list gets them once
+      added.delete(item);
+    }
+  }
+  return result;
+}
+
+/** the attributes of the hub (theirs), with the ones this program added, replaced or removed since base */
+function mergeAttributes(
+  base: { [name: string]: Model },
+  mine: { [name: string]: Model },
+  theirs: { [name: string]: Model }
+): { [name: string]: Model } {
+  const result = { ...theirs };
+  const names = new Set([...Object.keys(base), ...Object.keys(mine)]);
+  for (const name of names) {
+    // not changed by this program, or changed by another one too
+    if (mine[name] === base[name] || theirs[name] !== base[name]) continue;
+    if (mine[name] === undefined) delete result[name];
+    else result[name] = mine[name];
+  }
+  return result;
+}
+
+/**
+ * the state of the model is its value, its items, its pointer or its attributes (not a state of its own, like
+ * the one of a TimeSeries)
+ */
+function hasPlainState(model: any): boolean {
+  if (kindOf(model) !== 'attributes') return true;
+  let proto = Object.getPrototypeOf(model);
+  while (proto && !Object.prototype.hasOwnProperty.call(proto, '_get_fs_data')) proto = Object.getPrototypeOf(proto);
+  return !!proto && !!proto.constructor && proto.constructor._constructorName === 'Model';
+}
+
+/** a model the hub gave an id */
+function isOnHub(model: Model): boolean {
+  const sid = model._server_id;
+  return typeof sid === 'number' && FileSystem._models.get(sid) === model;
 }
 
 /**

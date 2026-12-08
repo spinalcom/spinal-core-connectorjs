@@ -22,6 +22,7 @@
  * <http://resources.spinalcom.com/licenses.pdf>.
  */
 
+import { FileSystem } from '../FileSystem/FileSystem';
 import { Obj } from './Obj';
 
 /**
@@ -74,6 +75,7 @@ export class Val extends Obj<number> {
    */
   public add(v: number): void {
     if (v) {
+      FileSystem.before_change(this);
       this._data += v;
       this._signal_change();
     }

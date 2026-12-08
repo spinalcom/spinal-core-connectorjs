@@ -571,13 +571,19 @@ var FileSystem = /** @class */ (function () {
      */
     FileSystem.prototype._eval_hub_answer = function (responseText, withCallbacks, afterEval) {
         var e_3, _a, e_4, _b;
+        var _this = this;
+        var _d, _e;
         if (!responseText)
             return;
         var _c = []; // callbacks
         var created = [];
         var fresh = []; // the models this answer creates
+        // the models it sends, for the connection settling the changes held through a restart of the hub
+        var sent = this._hub && ((_e = (_d = this._hub).isHolding) === null || _e === void 0 ? void 0 : _e.call(_d)) ? [] : undefined;
         var _w = function (sid, className) {
             var e_5, _a;
+            if (sent !== undefined)
+                sent.push(sid);
             var known = FileSystem._models.get(sid);
             if (known !== undefined && FileSystem._is_instance_of(known, className)) {
                 return;
@@ -621,12 +627,14 @@ var FileSystem = /** @class */ (function () {
             ModelArrays_1.ModelArrays.compact(fresh[i]);
         if (afterEval)
             FileSystem._safely(afterEval);
+        if (sent !== undefined && sent.length > 0)
+            FileSystem._safely(function () { var _a, _b; return (_b = (_a = _this._hub).onHubModels) === null || _b === void 0 ? void 0 : _b.call(_a, sent); });
         var _loop_1 = function (cb, _obj) {
             FileSystem._safely(function () { return cb(_obj); });
         };
         try {
             for (var created_1 = __values(created), created_1_1 = created_1.next(); !created_1_1.done; created_1_1 = created_1.next()) {
-                var _d = created_1_1.value, cb = _d.cb, _obj = _d._obj;
+                var _f = created_1_1.value, cb = _f.cb, _obj = _f._obj;
                 _loop_1(cb, _obj);
             }
         }
@@ -664,7 +672,7 @@ var FileSystem = /** @class */ (function () {
         };
         try {
             for (var _c_1 = __values(_c), _c_1_1 = _c_1.next(); !_c_1_1.done; _c_1_1 = _c_1.next()) {
-                var _e = __read(_c_1_1.value, 3), nbCb = _e[0], servId = _e[1], error = _e[2];
+                var _g = __read(_c_1_1.value, 3), nbCb = _g[0], servId = _g[1], error = _g[2];
                 _loop_2(nbCb, servId, error);
             }
         }
@@ -919,6 +927,7 @@ var FileSystem = /** @class */ (function () {
      * @memberof FileSystem
      */
     FileSystem.signal_change = function (m) {
+        var _a;
         if (FileSystem._sig_server) {
             for (var k in FileSystem._insts) {
                 var hub = FileSystem._insts[k]._hub;
@@ -927,6 +936,32 @@ var FileSystem = /** @class */ (function () {
             }
             FileSystem._objects_to_send.set(m.model_id, m);
             this._have_model_changed_debounced();
+        }
+        else if (FileSystem.replay_window > 0) {
+            // a change the hub sent
+            for (var k in FileSystem._insts) {
+                var hub = FileSystem._insts[k]._hub;
+                if (hub)
+                    (_a = hub.onRemoteChange) === null || _a === void 0 ? void 0 : _a.call(hub, m);
+            }
+        }
+    };
+    /**
+     * called by the models before a local change : the connection keeps the
+     * state the model had, to tell after a restart of the hub whether the hub
+     * lost the change or another program changed the model since
+     * @static
+     * @param {Model} m
+     * @memberof FileSystem
+     */
+    FileSystem.before_change = function (m) {
+        var _a;
+        if (!FileSystem._sig_server || m._server_id == null || FileSystem.replay_window <= 0)
+            return;
+        for (var k in FileSystem._insts) {
+            var hub = FileSystem._insts[k]._hub;
+            if (hub)
+                (_a = hub.onBeforeChange) === null || _a === void 0 ? void 0 : _a.call(hub, m);
         }
     };
     /**
@@ -1060,11 +1095,12 @@ var FileSystem = /** @class */ (function () {
      */
     FileSystem._get_chan_data = function (budget) {
         var e_6, _a, e_7, _b;
+        var _d;
         var out = { cre: '', mod: '', budget: budget, later: [], taken: [], registered: [] };
         var nb_model = 0;
         try {
-            for (var _d = __values(FileSystem._objects_to_send), _e = _d.next(); !_e.done; _e = _d.next()) {
-                var _f = __read(_e.value, 2), id = _f[0], model = _f[1];
+            for (var _e = __values(FileSystem._objects_to_send), _f = _e.next(); !_f.done; _f = _e.next()) {
+                var _g = __read(_f.value, 2), id = _g[0], model = _g[1];
                 if (nb_model >= FileSystem.send_model_limit || out.cre.length + out.mod.length >= budget)
                     break;
                 nb_model++;
@@ -1072,6 +1108,13 @@ var FileSystem = /** @class */ (function () {
                 out.taken.push(model);
                 try {
                     model._get_fs_data(out);
+                    if (FileSystem.replay_window > 0) {
+                        for (var k in FileSystem._insts) {
+                            var hub = FileSystem._insts[k]._hub;
+                            if (hub)
+                                (_d = hub.onWritten) === null || _d === void 0 ? void 0 : _d.call(hub, model);
+                        }
+                    }
                 }
                 catch (error) {
                     // the others are sent : a model that can't be written stopped every change after it
@@ -1082,21 +1125,21 @@ var FileSystem = /** @class */ (function () {
         catch (e_6_1) { e_6 = { error: e_6_1 }; }
         finally {
             try {
-                if (_e && !_e.done && (_a = _d["return"])) _a.call(_d);
+                if (_f && !_f.done && (_a = _e["return"])) _a.call(_e);
             }
             finally { if (e_6) throw e_6.error; }
         }
         try {
             // after the loop, which would take them again
-            for (var _g = __values(out.later), _h = _g.next(); !_h.done; _h = _g.next()) {
-                var model = _h.value;
+            for (var _h = __values(out.later), _j = _h.next(); !_j.done; _j = _h.next()) {
+                var model = _j.value;
                 FileSystem._objects_to_send.set(model.model_id, model);
             }
         }
         catch (e_7_1) { e_7 = { error: e_7_1 }; }
         finally {
             try {
-                if (_h && !_h.done && (_b = _g["return"])) _b.call(_g);
+                if (_j && !_j.done && (_b = _h["return"])) _b.call(_h);
             }
             finally { if (e_7) throw e_7.error; }
         }
@@ -1234,8 +1277,9 @@ var FileSystem = /** @class */ (function () {
     FileSystem.resync_batch_size = 1000;
     /**
      * ms : the models a program changed during the last replay_window before the
-     * hub restarted are sent again, a restarting hub drops the changes it
-     * acknowledged during its last seconds. 0 disables it.
+     * hub restarted are sent again where the hub lost the change (a restarting
+     * hub drops the changes it acknowledged during its last seconds), merged with
+     * the changes the other programs made since. 0 disables it.
      * @static
      * @type {number}
      * @default 10000

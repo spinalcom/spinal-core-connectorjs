@@ -228,6 +228,7 @@ var Model = /** @class */ (function () {
      * @memberof Model
      */
     Model.prototype.set = function (value) {
+        FileSystem_1.FileSystem.before_change(this);
         if (this._set(value)) {
             // change internal data
             this._signal_change();
@@ -312,6 +313,7 @@ var Model = /** @class */ (function () {
                     console.error("attribute ".concat(name, " already exists in ").concat(ModelProcessManager_1.ModelProcessManager.get_object_class(this)));
                 }
                 Model._check_attribute_name(name);
+                FileSystem_1.FileSystem.before_change(this);
                 var model = ModelProcessManager_1.ModelProcessManager.conv(instanceOfModel);
                 if (model._parents.indexOf(this) < 0) {
                     var names = this._attribute_names;
@@ -360,6 +362,7 @@ var Model = /** @class */ (function () {
         if (signal_change === void 0) { signal_change = true; }
         var item = this[name];
         if (item instanceof Model) {
+            FileSystem_1.FileSystem.before_change(this);
             var i = item._parents.indexOf(this);
             if (i >= 0) {
                 item._parents = ModelArrays_1.ModelArrays.withoutParent(item._parents, i);

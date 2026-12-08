@@ -156,8 +156,9 @@ export class FileSystem {
   public static resync_batch_size: number = 1000;
   /**
    * ms : the models a program changed during the last replay_window before the
-   * hub restarted are sent again, a restarting hub drops the changes it
-   * acknowledged during its last seconds. 0 disables it.
+   * hub restarted are sent again where the hub lost the change (a restarting
+   * hub drops the changes it acknowledged during its last seconds), merged with
+   * the changes the other programs made since. 0 disables it.
    * @static
    * @type {number}
    * @default 10000
@@ -915,7 +916,10 @@ export class FileSystem {
     const _c: [nbCb: number, servId: number, error: boolean][] = []; // callbacks
     const created: { cb: SpinalLoadCallBack<Model>; _obj: Model }[] = [];
     const fresh: Model[] = []; // the models this answer creates
+    // the models it sends, for the connection settling the changes held through a restart of the hub
+    const sent: number[] | undefined = this._hub && this._hub.isHolding?.() ? [] : undefined;
     const _w = (sid: number, className: string): void => {
+      if (sent !== undefined) sent.push(sid);
       const known = FileSystem._models.get(sid);
       if (known !== undefined && FileSystem._is_instance_of(known, className)) {
         return;
@@ -946,6 +950,7 @@ export class FileSystem {
     // before the callbacks : the program holds none of their arrays yet
     for (let i = 0; i < fresh.length; i++) ModelArrays.compact(fresh[i]);
     if (afterEval) FileSystem._safely(afterEval);
+    if (sent !== undefined && sent.length > 0) FileSystem._safely(() => this._hub.onHubModels?.(sent));
     for (const { cb, _obj } of created) FileSystem._safely(() => cb(_obj));
     if (!withCallbacks) return;
     for (const [nbCb, servId, error] of _c) {
@@ -1222,6 +1227,28 @@ export class FileSystem {
       }
       FileSystem._objects_to_send.set(m.model_id, m);
       this._have_model_changed_debounced();
+    } else if (FileSystem.replay_window > 0) {
+      // a change the hub sent
+      for (const k in FileSystem._insts) {
+        const hub = FileSystem._insts[k]._hub;
+        if (hub) hub.onRemoteChange?.(m);
+      }
+    }
+  }
+
+  /**
+   * called by the models before a local change : the connection keeps the
+   * state the model had, to tell after a restart of the hub whether the hub
+   * lost the change or another program changed the model since
+   * @static
+   * @param {Model} m
+   * @memberof FileSystem
+   */
+  static before_change(m: Model): void {
+    if (!FileSystem._sig_server || m._server_id == null || FileSystem.replay_window <= 0) return;
+    for (const k in FileSystem._insts) {
+      const hub = FileSystem._insts[k]._hub;
+      if (hub) hub.onBeforeChange?.(m);
     }
   }
 
@@ -1364,6 +1391,12 @@ export class FileSystem {
       out.taken.push(model);
       try {
         model._get_fs_data(out);
+        if (FileSystem.replay_window > 0) {
+          for (const k in FileSystem._insts) {
+            const hub = FileSystem._insts[k]._hub;
+            if (hub) hub.onWritten?.(model);
+          }
+        }
       } catch (error) {
         // the others are sent : a model that can't be written stopped every change after it
         console.error(

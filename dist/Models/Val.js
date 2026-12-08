@@ -39,6 +39,7 @@ var __extends = (this && this.__extends) || (function () {
 })();
 exports.__esModule = true;
 exports.Val = void 0;
+var FileSystem_1 = require("../FileSystem/FileSystem");
 var Obj_1 = require("./Obj");
 /**
  * representation of a number
@@ -87,6 +88,7 @@ var Val = /** @class */ (function (_super) {
      */
     Val.prototype.add = function (v) {
         if (v) {
+            FileSystem_1.FileSystem.before_change(this);
             this._data += v;
             this._signal_change();
         }

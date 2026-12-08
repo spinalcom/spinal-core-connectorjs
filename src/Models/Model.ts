@@ -202,6 +202,7 @@ export class Model {
    * @memberof Model
    */
   public set(value: any): boolean {
+    FileSystem.before_change(this);
     if (this._set(value)) {
       // change internal data
       this._signal_change();
@@ -310,6 +311,7 @@ export class Model {
           );
         }
         Model._check_attribute_name(name);
+        FileSystem.before_change(this);
         const model: Model = ModelProcessManager.conv(instanceOfModel);
         if (model._parents.indexOf(this) < 0) {
           const names = this._attribute_names;
@@ -360,6 +362,7 @@ export class Model {
   public rem_attr(name: string, signal_change: boolean = true): void {
     const item = this[name];
     if (item instanceof Model) {
+      FileSystem.before_change(this);
       let i = item._parents.indexOf(this);
       if (i >= 0) {
         item._parents = ModelArrays.withoutParent(item._parents, i);

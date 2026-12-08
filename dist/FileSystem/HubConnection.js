@@ -96,6 +96,15 @@ var __read = (this && this.__read) || function (o, n) {
     }
     return ar;
 };
+var __spreadArray = (this && this.__spreadArray) || function (to, from, pack) {
+    if (pack || arguments.length === 2) for (var i = 0, l = from.length, ar; i < l; i++) {
+        if (ar || !(i in from)) {
+            if (!ar) ar = Array.prototype.slice.call(from, 0, i);
+            ar[i] = from[i];
+        }
+    }
+    return to.concat(ar || Array.prototype.slice.call(from));
+};
 exports.__esModule = true;
 exports.HubConnection = void 0;
 var getUrlPath_1 = require("../Utils/getUrlPath");
@@ -108,6 +117,8 @@ var OPENING_SESSION = -1;
 var MAX_HTTP_ERRORS = 3;
 // a long outage logs once every LOG_INTERVAL ms
 var LOG_INTERVAL = 30000;
+// the states of a model kept by Tracked.known
+var MAX_KNOWN = 64;
 /**
  * The life of the connection of a FileSystem to the hub : sending the queued
  * commands, the long poll of the changes, and what happens when the hub stops
@@ -170,6 +181,12 @@ var HubConnection = /** @class */ (function () {
         // the models changed locally while resyncing, with the tick of their change
         this.localChanges = new Map();
         this.tick = 0;
+        // the states the recently changed models had, see Tracked
+        this.tracked = new Map();
+        // after a restart, the local state of the models changed shortly before it, until the hub sends its own :
+        // see settle
+        this.held = new Map();
+        this.settled = { replayed: 0, merged: 0, kept: 0 };
         // the loads of the resync : they end the next batch, after every change made
         // before it leaves, so that the state the hub answers with includes them
         this.pendingLoads = '';
@@ -231,6 +248,8 @@ var HubConnection = /** @class */ (function () {
         if (this.retryTimer)
             clearTimeout(this.retryTimer);
         this.inFlight.forEach(function (controller) { return controller.abort(); });
+        this.held.clear();
+        this.tracked.clear();
         this.setState('closed');
     };
     /**
@@ -372,7 +391,7 @@ var HubConnection = /** @class */ (function () {
     };
     /** called by FileSystem.signal_change for every local change */
     HubConnection.prototype.onLocalChange = function (model) {
-        var e_1, _a;
+        var e_1, _a, e_2, _b;
         if (FileSystem_1.FileSystem.replay_window > 0) {
             // moved to the end : the map stays sorted by date
             this.recentChanges["delete"](model);
@@ -381,8 +400,8 @@ var HubConnection = /** @class */ (function () {
             // changes made just before it stopped are kept for the replay
             var keepFrom = this.answeredAt - FileSystem_1.FileSystem.replay_window;
             try {
-                for (var _b = __values(this.recentChanges), _c = _b.next(); !_c.done; _c = _b.next()) {
-                    var _d = __read(_c.value, 2), oldest = _d[0], at = _d[1];
+                for (var _c = __values(this.recentChanges), _d = _c.next(); !_d.done; _d = _c.next()) {
+                    var _e = __read(_d.value, 2), oldest = _e[0], at = _e[1];
                     if (at >= keepFrom)
                         break;
                     this.recentChanges["delete"](oldest);
@@ -391,16 +410,107 @@ var HubConnection = /** @class */ (function () {
             catch (e_1_1) { e_1 = { error: e_1_1 }; }
             finally {
                 try {
-                    if (_c && !_c.done && (_a = _b["return"])) _a.call(_b);
+                    if (_d && !_d.done && (_a = _c["return"])) _a.call(_c);
                 }
                 finally { if (e_1) throw e_1.error; }
+            }
+            try {
+                for (var _f = __values(this.tracked), _g = _f.next(); !_g.done; _g = _f.next()) {
+                    var _h = __read(_g.value, 2), oldest = _h[0], tracked = _h[1];
+                    if (tracked.at >= keepFrom)
+                        break;
+                    this.tracked["delete"](oldest);
+                    // still changed lately : moved to the end, with its base
+                    if (this.recentChanges.has(oldest) || this.held.has(oldest)) {
+                        tracked.at = Date.now();
+                        this.tracked.set(oldest, tracked);
+                    }
+                }
+            }
+            catch (e_2_1) { e_2 = { error: e_2_1 }; }
+            finally {
+                try {
+                    if (_g && !_g.done && (_b = _f["return"])) _b.call(_f);
+                }
+                finally { if (e_2) throw e_2.error; }
             }
         }
         if (this.resyncing)
             this.localChanges.set(model, ++this.tick);
     };
+    /** called by FileSystem.before_change before a local change of a model of the hub */
+    HubConnection.prototype.onBeforeChange = function (model) {
+        var tracked = this.tracked.get(model);
+        if (tracked !== undefined) {
+            if (tracked.rebase)
+                rebase(tracked, model);
+            return;
+        }
+        if (!isOnHub(model) || !hasPlainState(model))
+            return;
+        var base = snapshot(model);
+        var baseFingerprint = fingerprint(base);
+        this.tracked.set(model, {
+            at: Date.now(),
+            base: base,
+            baseFingerprint: baseFingerprint,
+            rebase: false,
+            known: new Set([baseFingerprint])
+        });
+    };
+    /** called by FileSystem.signal_change for a change the hub sent */
+    HubConnection.prototype.onRemoteChange = function (model) {
+        // its state before an answer of the hub is applied, kept until settled
+        if (this.held.has(model))
+            return;
+        var tracked = this.tracked.get(model);
+        // taken when needed : a list the hub sends changes item by item
+        if (tracked !== undefined)
+            tracked.rebase = true;
+    };
+    /** called by FileSystem._get_chan_data once a changed model is written to the hub */
+    HubConnection.prototype.onWritten = function (model) {
+        var tracked = this.tracked.get(model);
+        if (tracked !== undefined)
+            addKnown(tracked, fingerprintOf(model));
+    };
+    /** models changed shortly before a restart of the hub wait for its state */
+    HubConnection.prototype.isHolding = function () {
+        return this.held.size > 0;
+    };
+    /**
+     * called once an answer or a push of the hub is applied, with the server ids
+     * of the models it sent : the held ones get the state of the hub, merged
+     * with theirs (settle)
+     */
+    HubConnection.prototype.onHubModels = function (ids) {
+        var e_3, _a;
+        var _this = this;
+        var _loop_1 = function (id) {
+            var model = FileSystem_1.FileSystem._models.get(id);
+            var mine = model === undefined ? undefined : this_1.held.get(model);
+            if (mine === undefined)
+                return "continue";
+            this_1.held["delete"](model);
+            safely(function () { return _this.settle(model, mine); }, 'merging a change with the state of the hub');
+        };
+        var this_1 = this;
+        try {
+            for (var ids_1 = __values(ids), ids_1_1 = ids_1.next(); !ids_1_1.done; ids_1_1 = ids_1.next()) {
+                var id = ids_1_1.value;
+                _loop_1(id);
+            }
+        }
+        catch (e_3_1) { e_3 = { error: e_3_1 }; }
+        finally {
+            try {
+                if (ids_1_1 && !ids_1_1.done && (_a = ids_1["return"])) _a.call(ids_1);
+            }
+            finally { if (e_3) throw e_3.error; }
+        }
+    };
     HubConnection.prototype.applyResponse = function (responseText, protectFrom) {
-        var e_2, _a;
+        var e_4, _a;
         // the models changed locally after the batch left : the answer brings
         // their state from before the change, they get their local state back
         var changed = protectFrom === undefined ? [] : this.changedSince(protectFrom);
@@ -419,17 +529,17 @@ var HubConnection = /** @class */ (function () {
                         this.localChanges["delete"](model);
                 }
             }
-            catch (e_2_1) { e_2 = { error: e_2_1 }; }
+            catch (e_4_1) { e_4 = { error: e_4_1 }; }
             finally {
                 try {
                     if (_c && !_c.done && (_a = _b["return"])) _a.call(_b);
                 }
-                finally { if (e_2) throw e_2.error; }
+                finally { if (e_4) throw e_4.error; }
             }
         }
     };
     HubConnection.prototype.changedSince = function (tick) {
-        var e_3, _a;
+        var e_5, _a;
         var changed = [];
         try {
             for (var _b = __values(this.localChanges), _c = _b.next(); !_c.done; _c = _b.next()) {
@@ -438,12 +548,12 @@ var HubConnection = /** @class */ (function () {
                     changed.push(model);
             }
         }
-        catch (e_3_1) { e_3 = { error: e_3_1 }; }
+        catch (e_5_1) { e_5 = { error: e_5_1 }; }
         finally {
             try {
                 if (_c && !_c.done && (_a = _b["return"])) _a.call(_b);
             }
-            finally { if (e_3) throw e_3.error; }
+            finally { if (e_5) throw e_5.error; }
         }
         return changed;
     };
@@ -520,7 +630,7 @@ var HubConnection = /** @class */ (function () {
      * them (their temporary id would mean nothing to the hub).
      */
     HubConnection.prototype.dropBatch = function (attempt, error, what) {
-        var e_4, _a;
+        var e_6, _a;
         console.error("[hub] ".concat(what, " (").concat(describe(error), ") : ").concat(kb(attempt.batch.length), " of commands dropped, the next ones are sent"));
         failLoads(attempt.batch);
         try {
@@ -529,12 +639,12 @@ var HubConnection = /** @class */ (function () {
                 forget(model);
             }
         }
-        catch (e_4_1) { e_4 = { error: e_4_1 }; }
+        catch (e_6_1) { e_6 = { error: e_6_1 }; }
         finally {
             try {
                 if (_c && !_c.done && (_a = _b["return"])) _a.call(_b);
             }
-            finally { if (e_4) throw e_4.error; }
+            finally { if (e_6) throw e_6.error; }
         }
     };
     /** dropBatch, for the commands of the program in a refused batch : the changes are sent again alone */
@@ -637,7 +747,7 @@ var HubConnection = /** @class */ (function () {
                             return [2 /*return*/];
                         console.log("[hub] new session opened, ".concat(seconds(Date.now() - this.lostAt), " after losing the hub"));
                         changedMeanwhile = FileSystem_1.FileSystem._objects_to_send.size;
-                        this.replayRecentChanges();
+                        this.holdRecentChanges();
                         this.sessionOpened(changedMeanwhile);
                         return [4 /*yield*/, this.resync(generation)];
                     case 8:
@@ -649,37 +759,154 @@ var HubConnection = /** @class */ (function () {
     };
     /**
      * A restarting hub drops the changes it received during its last seconds,
-     * although it acknowledged them. Sends again the state of the models this
-     * program changed shortly before the hub stopped answering : a write carries
-     * the whole state of its model, and the memory has the changes the other
-     * programs made until then. Only the changes of this program : sending again
-     * a state it got from the hub could undo a change made since the restart.
+     * although it acknowledged them ; and the other programs may have changed
+     * the models since it restarted. Sending again blindly the state of the
+     * models this program changed shortly before would undo their changes :
+     * they are held instead until the hub sends its state, then settled (see
+     * settle). The models changed while the hub did not answer are sent, as
+     * they never reached it ; except the lists and the models with attributes,
+     * merged with the state of the hub.
      */
-    HubConnection.prototype.replayRecentChanges = function () {
-        var e_5, _a;
+    HubConnection.prototype.holdRecentChanges = function () {
+        var e_7, _a, e_8, _b;
+        var _this = this;
         if (FileSystem_1.FileSystem.replay_window <= 0)
             return;
         // from the last answer of the dropped session, however long the outage was
         var since = (this.droppedSessionAnsweredAt || Date.now()) - FileSystem_1.FileSystem.replay_window;
+        var held = 0;
+        var replayed = 0;
+        var hold = function (model) {
+            if (_this.held.has(model) || !isOnHub(model))
+                return;
+            var tracked = _this.tracked.get(model);
+            // no state before the change (a model with a state of its own, a change made by a way that does not keep
+            // it) : sent again, as before
+            if (tracked === undefined) {
+                if (!FileSystem_1.FileSystem._objects_to_send.has(model.model_id))
+                    replayed++;
+                FileSystem_1.FileSystem._objects_to_send.set(model.model_id, model);
+                return;
+            }
+            // no local change since the hub sent its last one : the state of the hub
+            if (tracked.rebase)
+                rebase(tracked, model);
+            _this.held.set(model, snapshot(model));
+            FileSystem_1.FileSystem._objects_to_send["delete"](model.model_id);
+            held++;
+        };
+        try {
+            for (var _c = __values(FileSystem_1.FileSystem._objects_to_send.values()), _d = _c.next(); !_d.done; _d = _c.next()) {
+                var model = _d.value;
+                if (kindOf(model) === 'items' || kindOf(model) === 'attributes')
+                    hold(model);
+            }
+        }
+        catch (e_7_1) { e_7 = { error: e_7_1 }; }
+        finally {
+            try {
+                if (_d && !_d.done && (_a = _c["return"])) _a.call(_c);
+            }
+            finally { if (e_7) throw e_7.error; }
+        }
+        try {
+            for (var _e = __values(this.recentChanges), _f = _e.next(); !_f.done; _f = _e.next()) {
+                var _g = __read(_f.value, 2), model = _g[0], at = _g[1];
+                if (at >= since && !FileSystem_1.FileSystem._objects_to_send.has(model.model_id))
+                    hold(model);
+            }
+        }
+        catch (e_8_1) { e_8 = { error: e_8_1 }; }
+        finally {
+            try {
+                if (_f && !_f.done && (_b = _e["return"])) _b.call(_e);
+            }
+            finally { if (e_8) throw e_8.error; }
+        }
+        if (held > 0) {
+            console.log("[hub] ".concat(held, " models changed shortly before the hub restarted wait for its state, to send again what it lost"));
+        }
+        if (replayed > 0)
+            console.log("[hub] sending again ".concat(replayed, " models changed shortly before the hub restarted"));
+    };
+    /**
+     * The hub sent its state of a held model :
+     * - the same as the local one : nothing to do
+     * - one this program had before (the state before its change, or one it
+     *   wrote since) : the hub lost the change, the local state is sent again
+     * - another one : another program changed the model since. A value keeps
+     *   the state of the hub, the newer one. A list gets back the items this
+     *   program added and loses the ones it removed, the items the other
+     *   programs added stay ; the same for the attributes of a model.
+     * A model changed again since it was held was sent with that change.
+     */
+    HubConnection.prototype.settle = function (model, mine) {
+        if (this.localChanges.has(model))
+            return;
+        var theirs = snapshot(model);
+        var theirFingerprint = fingerprint(theirs);
+        var tracked = this.tracked.get(model);
+        var settled = this.settledState(tracked, mine, theirs, theirFingerprint);
+        // the state of the hub, the base of the next changes
+        if (tracked !== undefined) {
+            tracked.base = theirs;
+            tracked.baseFingerprint = theirFingerprint;
+            tracked.rebase = false;
+            addKnown(tracked, theirFingerprint);
+        }
+        if (settled !== undefined)
+            restoreState(model, settled);
+    };
+    /** see settle : the state to send, undefined to keep the one of the hub */
+    HubConnection.prototype.settledState = function (tracked, mine, theirs, theirFingerprint) {
+        if (theirFingerprint === fingerprint(mine))
+            return undefined;
+        if (tracked === undefined || tracked.known.has(theirFingerprint)) {
+            this.settled.replayed++;
+            return mine;
+        }
+        var base = tracked.base;
+        var merged;
+        if (mine.kind === 'items' && theirs.kind === 'items' && base.kind === 'items') {
+            merged = { kind: 'items', items: mergeItems(base.items, mine.items, theirs.items) };
+        }
+        else if (mine.kind === 'attributes' && theirs.kind === 'attributes' && base.kind === 'attributes') {
+            merged = { kind: 'attributes', attributes: mergeAttributes(base.attributes, mine.attributes, theirs.attributes) };
+        }
+        if (merged === undefined || fingerprint(merged) === theirFingerprint) {
+            this.settled.kept++;
+            return undefined;
+        }
+        this.settled.merged++;
+        return merged;
+    };
+    /** the held models the hub did not send : it lost them, they are sent again */
+    HubConnection.prototype.releaseHeld = function () {
+        var e_9, _a;
         var replayed = 0;
         try {
-            for (var _b = __values(this.recentChanges), _c = _b.next(); !_c.done; _c = _b.next()) {
-                var _d = __read(_c.value, 2), model = _d[0], at = _d[1];
-                if (at < since)
+            for (var _b = __values(this.held.keys()), _c = _b.next(); !_c.done; _c = _b.next()) {
+                var model = _c.value;
+                if (!isOnHub(model))
                     continue;
                 FileSystem_1.FileSystem._objects_to_send.set(model.model_id, model);
                 replayed++;
             }
         }
-        catch (e_5_1) { e_5 = { error: e_5_1 }; }
+        catch (e_9_1) { e_9 = { error: e_9_1 }; }
         finally {
             try {
                 if (_c && !_c.done && (_a = _b["return"])) _a.call(_b);
             }
-            finally { if (e_5) throw e_5.error; }
+            finally { if (e_9) throw e_9.error; }
         }
-        if (replayed > 0) {
-            console.log("[hub] sending again ".concat(replayed, " models changed shortly before the hub restarted"));
+        this.held.clear();
+        if (replayed > 0)
+            FileSystem_1.FileSystem._send_data_to_hub_debounced();
+        var _d = this.settled, lost = _d.replayed, merged = _d.merged, kept = _d.kept;
+        this.settled = { replayed: 0, merged: 0, kept: 0 };
+        if (replayed + lost + merged + kept > 0) {
+            console.log("[hub] changes made shortly before the restart : ".concat(replayed + lost, " sent again (lost by the hub), ").concat(merged, " merged with the changes of other programs, ").concat(kept, " replaced by a newer change of another program"));
         }
     };
     /**
@@ -690,8 +917,8 @@ var HubConnection = /** @class */ (function () {
      */
     HubConnection.prototype.resync = function (generation) {
         return __awaiter(this, void 0, void 0, function () {
-            var startedAt, roots, missing, loggedAt, _loop_1, this_1, i, state_1, types, _a, _b, _c, type, type, gone;
-            var e_6, _d;
+            var startedAt, roots, missing, loggedAt, _loop_2, this_2, i, state_1, types, _a, _b, _c, type, type, gone;
+            var e_10, _d;
             return __generator(this, function (_e) {
                 switch (_e.label) {
                     case 0:
@@ -702,16 +929,16 @@ var HubConnection = /** @class */ (function () {
                         console.log("[hub] loading back ".concat(roots.length, " models to follow their changes again..."));
                         missing = [];
                         loggedAt = startedAt;
-                        _loop_1 = function (i) {
+                        _loop_2 = function (i) {
                             var batch, found;
                             return __generator(this, function (_f) {
                                 switch (_f.label) {
                                     case 0:
                                         // a newer session replaced this one, it runs its own resync
-                                        if (generation !== this_1.generation || this_1.closed)
+                                        if (generation !== this_2.generation || this_2.closed)
                                             return [2 /*return*/, { value: void 0 }];
                                         batch = roots.slice(i, i + FileSystem_1.FileSystem.resync_batch_size);
-                                        return [4 /*yield*/, this_1.loadBack(batch)];
+                                        return [4 /*yield*/, this_2.loadBack(batch)];
                                     case 1:
                                         found = _f.sent();
                                         found.forEach(function (ok, k) { return ok || missing.push(batch[k]); });
@@ -723,12 +950,12 @@ var HubConnection = /** @class */ (function () {
                                 }
                             });
                         };
-                        this_1 = this;
+                        this_2 = this;
                         i = 0;
                         _e.label = 1;
                     case 1:
                         if (!(i < roots.length)) return [3 /*break*/, 4];
-                        return [5 /*yield**/, _loop_1(i)];
+                        return [5 /*yield**/, _loop_2(i)];
                     case 2:
                         state_1 = _e.sent();
                         if (typeof state_1 === "object")
@@ -747,17 +974,18 @@ var HubConnection = /** @class */ (function () {
                                 types[type] = true;
                             }
                         }
-                        catch (e_6_1) { e_6 = { error: e_6_1 }; }
+                        catch (e_10_1) { e_10 = { error: e_10_1 }; }
                         finally {
                             try {
                                 if (_b && !_b.done && (_d = _a["return"])) _d.call(_a);
                             }
-                            finally { if (e_6) throw e_6.error; }
+                            finally { if (e_10) throw e_10.error; }
                         }
                         for (type in types)
                             this.pendingLoads += "R 0 ".concat(type, " ");
                         if (this.pendingLoads.length > 0)
                             FileSystem_1.FileSystem._send_data_to_hub_debounced();
+                        this.releaseHeld();
                         this.resyncing = false;
                         this.localChanges.clear();
                         this.lastResync = {
@@ -936,38 +1164,236 @@ var HubConnection = /** @class */ (function () {
     return HubConnection;
 }());
 exports.HubConnection = HubConnection;
+function kindOf(model) {
+    // Val, Str, Bool and the typed arrays
+    if ('_data' in model)
+        return 'value';
+    if (typeof model.set_or_push === 'function')
+        return 'items';
+    if (model.data && 'value' in model.data)
+        return 'pointer';
+    return 'attributes';
+}
 /** the local state of a model, holding its sub models by reference */
 function snapshot(model) {
-    var e_7, _a;
-    // Val, Str, Bool and the typed arrays
-    if ('_data' in model) {
-        var value = model.get();
-        return { kind: 'value', value: ArrayBuffer.isView(value) ? value.slice() : value };
-    }
-    if (typeof model.set_or_push === 'function') {
-        var items = [];
-        for (var i = 0; i < model.length; i++)
-            items.push(model[i]);
-        return { kind: 'items', items: items };
-    }
-    if (model.data && 'value' in model.data) {
-        return { kind: 'pointer', value: model.data.value, model: model.data.model };
-    }
-    var attributes = {};
-    try {
-        for (var _b = __values(model._attribute_names), _c = _b.next(); !_c.done; _c = _b.next()) {
-            var name_1 = _c.value;
-            attributes[name_1] = model[name_1];
+    var e_11, _a;
+    switch (kindOf(model)) {
+        case 'value': {
+            var value = model.get();
+            return { kind: 'value', value: ArrayBuffer.isView(value) ? value.slice() : value };
+        }
+        case 'items': {
+            var items = [];
+            for (var i = 0; i < model.length; i++)
+                items.push(model[i]);
+            return { kind: 'items', items: items };
+        }
+        case 'pointer':
+            return { kind: 'pointer', value: model.data.value, model: model.data.model };
+        default: {
+            var attributes = {};
+            try {
+                for (var _b = __values(model._attribute_names), _c = _b.next(); !_c.done; _c = _b.next()) {
+                    var name_1 = _c.value;
+                    attributes[name_1] = model[name_1];
+                }
+            }
+            catch (e_11_1) { e_11 = { error: e_11_1 }; }
+            finally {
+                try {
+                    if (_c && !_c.done && (_a = _b["return"])) _a.call(_b);
+                }
+                finally { if (e_11) throw e_11.error; }
+            }
+            return { kind: 'attributes', attributes: attributes };
         }
     }
-    catch (e_7_1) { e_7 = { error: e_7_1 }; }
+}
+/**
+ * a short string telling a state from another : the sub models by their
+ * instance (model_id), the same before and after the hub gives them an id
+ */
+function fingerprint(state) {
+    switch (state.kind) {
+        case 'value': {
+            var value = state.value;
+            if (ArrayBuffer.isView(value))
+                return "a".concat(value.byteLength, ":").concat(hashBytes(value));
+            var text = "".concat(typeof value, ":").concat(String(value));
+            return text.length <= 64 ? text : "h".concat(text.length, ":").concat(hash(text));
+        }
+        case 'items':
+            return "i".concat(state.items.length, ":").concat(hash(state.items.map(function (item) { return item === null || item === void 0 ? void 0 : item.model_id; }).join(',')));
+        case 'pointer':
+            return "p".concat(state.value);
+        case 'attributes': {
+            var names = Object.keys(state.attributes);
+            return "o".concat(names.length, ":").concat(hash(names.map(function (name) { var _a; return "".concat(name, "=").concat((_a = state.attributes[name]) === null || _a === void 0 ? void 0 : _a.model_id); }).join(',')));
+        }
+    }
+}
+/** fingerprint(snapshot(model)), without copying a typed array */
+function fingerprintOf(model) {
+    if (kindOf(model) === 'value') {
+        var value = model.get();
+        if (ArrayBuffer.isView(value))
+            return fingerprint({ kind: 'value', value: value });
+    }
+    return fingerprint(snapshot(model));
+}
+function hashBytes(view) {
+    var bytes = new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
+    var a = 0x811c9dc5;
+    var b = 0x01000193 ^ 0x5bd1e995;
+    for (var i = 0; i < bytes.length; i++) {
+        a = Math.imul(a ^ bytes[i], 0x01000193);
+        b = Math.imul(b ^ bytes[i], 0x01000193) ^ (b >>> 15);
+    }
+    return "".concat((a >>> 0).toString(36), ".").concat((b >>> 0).toString(36));
+}
+/** 2 x 32 bits FNV-1a */
+function hash(text) {
+    var a = 0x811c9dc5;
+    var b = 0x01000193 ^ 0x5bd1e995;
+    for (var i = 0; i < text.length; i++) {
+        var c = text.charCodeAt(i);
+        a = Math.imul(a ^ c, 0x01000193);
+        b = Math.imul(b ^ c, 0x01000193) ^ (b >>> 15);
+    }
+    return "".concat((a >>> 0).toString(36), ".").concat((b >>> 0).toString(36));
+}
+function rebase(tracked, model) {
+    tracked.base = snapshot(model);
+    tracked.baseFingerprint = fingerprint(tracked.base);
+    tracked.rebase = false;
+    addKnown(tracked, tracked.baseFingerprint);
+}
+function addKnown(tracked, known) {
+    var e_12, _a;
+    // the newest last
+    tracked.known["delete"](known);
+    tracked.known.add(known);
+    if (tracked.known.size <= MAX_KNOWN)
+        return;
+    try {
+        for (var _b = __values(tracked.known), _c = _b.next(); !_c.done; _c = _b.next()) {
+            var oldest = _c.value;
+            if (oldest === tracked.baseFingerprint)
+                continue;
+            tracked.known["delete"](oldest);
+            return;
+        }
+    }
+    catch (e_12_1) { e_12 = { error: e_12_1 }; }
     finally {
         try {
             if (_c && !_c.done && (_a = _b["return"])) _a.call(_b);
         }
-        finally { if (e_7) throw e_7.error; }
+        finally { if (e_12) throw e_12.error; }
     }
-    return { kind: 'attributes', attributes: attributes };
+}
+/**
+ * the items of the hub (theirs), without the ones this program removed since
+ * base, with the ones it added, each after the item before it in its list
+ */
+function mergeItems(base, mine, theirs) {
+    var e_13, _a, e_14, _b;
+    var inBase = new Set(base);
+    var inMine = new Set(mine);
+    var inTheirs = new Set(theirs);
+    var kept = theirs.filter(function (item) { return !inBase.has(item) || inMine.has(item); });
+    var keptSet = new Set(kept);
+    // the items added by this program, by the item they follow (null : at the start)
+    var added = new Map();
+    var previous = null;
+    try {
+        for (var mine_1 = __values(mine), mine_1_1 = mine_1.next(); !mine_1_1.done; mine_1_1 = mine_1.next()) {
+            var item = mine_1_1.value;
+            if (keptSet.has(item)) {
+                previous = item;
+                continue;
+            }
+            // removed by another program
+            if (inBase.has(item) || inTheirs.has(item))
+                continue;
+            var after = added.get(previous);
+            if (after)
+                after.push(item);
+            else
+                added.set(previous, [item]);
+        }
+    }
+    catch (e_13_1) { e_13 = { error: e_13_1 }; }
+    finally {
+        try {
+            if (mine_1_1 && !mine_1_1.done && (_a = mine_1["return"])) _a.call(mine_1);
+        }
+        finally { if (e_13) throw e_13.error; }
+    }
+    var result = __spreadArray([], __read((added.get(null) || [])), false);
+    try {
+        for (var kept_1 = __values(kept), kept_1_1 = kept_1.next(); !kept_1_1.done; kept_1_1 = kept_1.next()) {
+            var item = kept_1_1.value;
+            result.push(item);
+            var after = added.get(item);
+            if (after) {
+                result.push.apply(result, __spreadArray([], __read(after), false));
+                // an item twice in the list gets them once
+                added["delete"](item);
+            }
+        }
+    }
+    catch (e_14_1) { e_14 = { error: e_14_1 }; }
+    finally {
+        try {
+            if (kept_1_1 && !kept_1_1.done && (_b = kept_1["return"])) _b.call(kept_1);
+        }
+        finally { if (e_14) throw e_14.error; }
+    }
+    return result;
+}
+/** the attributes of the hub (theirs), with the ones this program added, replaced or removed since base */
+function mergeAttributes(base, mine, theirs) {
+    var e_15, _a;
+    var result = __assign({}, theirs);
+    var names = new Set(__spreadArray(__spreadArray([], __read(Object.keys(base)), false), __read(Object.keys(mine)), false));
+    try {
+        for (var names_1 = __values(names), names_1_1 = names_1.next(); !names_1_1.done; names_1_1 = names_1.next()) {
+            var name_2 = names_1_1.value;
+            // not changed by this program, or changed by another one too
+            if (mine[name_2] === base[name_2] || theirs[name_2] !== base[name_2])
+                continue;
+            if (mine[name_2] === undefined)
+                delete result[name_2];
+            else
+                result[name_2] = mine[name_2];
+        }
+    }
+    catch (e_15_1) { e_15 = { error: e_15_1 }; }
+    finally {
+        try {
+            if (names_1_1 && !names_1_1.done && (_a = names_1["return"])) _a.call(names_1);
+        }
+        finally { if (e_15) throw e_15.error; }
+    }
+    return result;
+}
+/**
+ * the state of the model is its value, its items, its pointer or its attributes (not a state of its own, like
+ * the one of a TimeSeries)
+ */
+function hasPlainState(model) {
+    if (kindOf(model) !== 'attributes')
+        return true;
+    var proto = Object.getPrototypeOf(model);
+    while (proto && !Object.prototype.hasOwnProperty.call(proto, '_get_fs_data'))
+        proto = Object.getPrototypeOf(proto);
+    return !!proto && !!proto.constructor && proto.constructor._constructorName === 'Model';
+}
+/** a model the hub gave an id */
+function isOnHub(model) {
+    var sid = model._server_id;
+    return typeof sid === 'number' && FileSystem_1.FileSystem._models.get(sid) === model;
 }
 /**
  * Puts a local state back, with the sub models it held. Done with the changes
@@ -1008,7 +1434,7 @@ function collectRoots() {
     return roots;
 }
 function hasParentOnHub(model) {
-    var e_8, _a;
+    var e_16, _a;
     try {
         for (var _b = __values(model._parents || []), _c = _b.next(); !_c.done; _c = _b.next()) {
             var parent_1 = _c.value;
@@ -1019,12 +1445,12 @@ function hasParentOnHub(model) {
             }
         }
     }
-    catch (e_8_1) { e_8 = { error: e_8_1 }; }
+    catch (e_16_1) { e_16 = { error: e_16_1 }; }
     finally {
         try {
             if (_c && !_c.done && (_a = _b["return"])) _a.call(_b);
         }
-        finally { if (e_8) throw e_8.error; }
+        finally { if (e_16) throw e_16.error; }
     }
     return false;
 }
@@ -1083,8 +1509,8 @@ var ARGUMENTS = {
 };
 /** the loads of a batch the hub refused fail */
 function failLoads(batch) {
-    var e_9, _a;
-    var _loop_2 = function (nb) {
+    var e_17, _a;
+    var _loop_3 = function (nb) {
         var callback = FileSystem_1.FileSystem._callbacks[nb];
         if (typeof callback === 'function')
             safely(function () { return callback(undefined, true); }, 'a load callback');
@@ -1092,15 +1518,15 @@ function failLoads(batch) {
     try {
         for (var _b = __values(loadCallbacks(batch)), _c = _b.next(); !_c.done; _c = _b.next()) {
             var nb = _c.value;
-            _loop_2(nb);
+            _loop_3(nb);
         }
     }
-    catch (e_9_1) { e_9 = { error: e_9_1 }; }
+    catch (e_17_1) { e_17 = { error: e_17_1 }; }
     finally {
         try {
             if (_c && !_c.done && (_a = _b["return"])) _a.call(_b);
         }
-        finally { if (e_9) throw e_9.error; }
+        finally { if (e_17) throw e_17.error; }
     }
 }
 /** the callbacks of the loads of a batch : L n path, l n id, r id n */
