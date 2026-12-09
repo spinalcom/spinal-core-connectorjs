@@ -33,8 +33,11 @@ var __values = (this && this.__values) || function(o) {
     };
     throw new TypeError(s ? "Object is not iterable." : "Symbol.iterator is not defined.");
 };
-exports.__esModule = true;
-exports.ownHash = exports.BranchWalk = exports.sameHash = exports.hashHex = exports.murmur3_x86_128 = void 0;
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.BranchWalk = exports.sameHash = void 0;
+exports.murmur3_x86_128 = murmur3_x86_128;
+exports.hashHex = hashHex;
+exports.ownHash = ownHash;
 var enc = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
 /** MurmurHash3_x86_128 of bytes[0, len), seed 0, into out */
 function murmur3_x86_128(bytes, len, out, seed) {
@@ -142,7 +145,6 @@ function murmur3_x86_128(bytes, len, out, seed) {
     out[3] = h4;
     return out;
 }
-exports.murmur3_x86_128 = murmur3_x86_128;
 function fmix(h) {
     h ^= h >>> 16;
     h = Math.imul(h, 0x85ebca6b);
@@ -158,7 +160,6 @@ function hashHex(h) {
         s += (h[i] >>> 0).toString(16).padStart(8, '0');
     return s;
 }
-exports.hashHex = hashHex;
 var sameHash = function (a, b) { return a[0] === b[0] && a[1] === b[1] && a[2] === b[2] && a[3] === b[3]; };
 exports.sameHash = sameHash;
 /** a growing little-endian buffer for the records */
@@ -262,7 +263,7 @@ function kindOf(model, children) {
     catch (e_1_1) { e_1 = { error: e_1_1 }; }
     finally {
         try {
-            if (_c && !_c.done && (_a = _b["return"])) _a.call(_b);
+            if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
         }
         finally { if (e_1) throw e_1.error; }
     }
@@ -300,7 +301,7 @@ function writeValue(rec, kind, model) {
             catch (e_2_1) { e_2 = { error: e_2_1 }; }
             finally {
                 try {
-                    if (_c && !_c.done && (_a = _b["return"])) _a.call(_b);
+                    if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
                 }
                 finally { if (e_2) throw e_2.error; }
             }
@@ -392,7 +393,7 @@ var BranchWalk = /** @class */ (function () {
                 catch (e_3_1) { e_3 = { error: e_3_1 }; }
                 finally {
                     try {
-                        if (_d && !_d.done && (_a = _c["return"])) _a.call(_c);
+                        if (_d && !_d.done && (_a = _c.return)) _a.call(_c);
                     }
                     finally { if (e_3) throw e_3.error; }
                 }
@@ -415,7 +416,7 @@ var BranchWalk = /** @class */ (function () {
                 catch (e_4_1) { e_4 = { error: e_4_1 }; }
                 finally {
                     try {
-                        if (_f && !_f.done && (_b = _e["return"])) _b.call(_e);
+                        if (_f && !_f.done && (_b = _e.return)) _b.call(_e);
                     }
                     finally { if (e_4) throw e_4.error; }
                 }
@@ -426,7 +427,7 @@ var BranchWalk = /** @class */ (function () {
                 this.cut(top_1, end, onWay);
             if (top_1.index === rootIndex || end - top_1.index >= this.minBranch)
                 this.branches.push({ index: top_1.index, end: end });
-            onWay["delete"](idOf(top_1.model));
+            onWay.delete(idOf(top_1.model));
             stack.pop();
         }
         return rootIndex;
@@ -505,11 +506,10 @@ function ownHash(model, out) {
     catch (e_5_1) { e_5 = { error: e_5_1 }; }
     finally {
         try {
-            if (children_1_1 && !children_1_1.done && (_a = children_1["return"])) _a.call(children_1);
+            if (children_1_1 && !children_1_1.done && (_a = children_1.return)) _a.call(children_1);
         }
         finally { if (e_5) throw e_5.error; }
     }
     return murmur3_x86_128(ownRec.bytes, ownRec.len, out);
 }
-exports.ownHash = ownHash;
 //# sourceMappingURL=ResyncHash.js.map

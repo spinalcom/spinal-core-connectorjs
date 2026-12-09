@@ -576,7 +576,8 @@ export async function downloadPathBlob(
   fs: FileSystem = FileSystem.get_inst()
 ): Promise<Blob> {
   const { data, contentType } = await fetchPath(path, options, fs);
-  return new Blob([data], contentType ? { type: contentType } : undefined);
+  // the hub's bytes are never a SharedArrayBuffer
+  return new Blob([data as Uint8Array<ArrayBuffer>], contentType ? { type: contentType } : undefined);
 }
 
 /**

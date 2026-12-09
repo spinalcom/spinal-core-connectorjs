@@ -22,8 +22,8 @@
  * with this file. If not, see
  * <http://resources.spinalcom.com/licenses.pdf>.
  */
-exports.__esModule = true;
-exports.isIterable = void 0;
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.isIterable = isIterable;
 /**
  * @export
  * @param {*} obj
@@ -32,5 +32,4 @@ exports.isIterable = void 0;
 function isIterable(obj) {
     return obj != null && typeof obj[Symbol.iterator] === 'function';
 }
-exports.isIterable = isIterable;
 //# sourceMappingURL=isIterable.js.map

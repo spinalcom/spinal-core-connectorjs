@@ -1,1 +1,1 @@
-export declare type SpinalStoreCallBackSucess = () => void;
+export type SpinalStoreCallBackSucess = () => void;

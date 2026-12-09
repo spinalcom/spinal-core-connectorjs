@@ -1,1 +1,1 @@
-export declare type SpinalOnChangeBindModel = () => void;
+export type SpinalOnChangeBindModel = () => void;

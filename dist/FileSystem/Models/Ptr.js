@@ -37,7 +37,7 @@ var __extends = (this && this.__extends) || (function () {
         d.prototype = b === null ? Object.create(b) : (__.prototype = b.prototype, new __());
     };
 })();
-exports.__esModule = true;
+Object.defineProperty(exports, "__esModule", { value: true });
 exports.Ptr = void 0;
 var Model_1 = require("../../Models/Model");
 var FileSystem_1 = require("../FileSystem");
@@ -130,7 +130,7 @@ var Ptr = /** @class */ (function (_super) {
         if (typeof model === 'number') {
             var res = this.data.value !== model;
             this.data = {
-                value: model
+                value: model,
             };
             return res;
         }
@@ -138,7 +138,7 @@ var Ptr = /** @class */ (function (_super) {
             var res = this.data.value !== model._server_id;
             this.data = {
                 model: model,
-                value: model._server_id
+                value: model._server_id,
             };
             return res;
         }

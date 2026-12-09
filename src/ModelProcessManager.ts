@@ -85,15 +85,15 @@ export class ModelProcessManager {
    * @return {*}  {string}
    */
   public static get_object_class(obj: Model): string {
-    if (obj?.constructor) {
-      if ('_constructorName' in obj.constructor)
-        // @ts-ignore
-        return obj.constructor._constructorName;
-      if ('name' in obj.constructor) return obj.constructor.name;
-      if ('toString' in obj.constructor) {
-        let arr = obj.constructor.toString().match(/class\s*(\w+)/);
+    // any: the 'in' checks below would narrow a Function down to never
+    const ctor: any = obj?.constructor;
+    if (ctor) {
+      if ('_constructorName' in ctor) return ctor._constructorName;
+      if ('name' in ctor) return ctor.name;
+      if ('toString' in ctor) {
+        let arr = ctor.toString().match(/class\s*(\w+)/);
         if (!arr) {
-          arr = obj.constructor.toString().match(/function\s*(\w+)/);
+          arr = ctor.toString().match(/function\s*(\w+)/);
         }
         if (arr?.length === 2) {
           return arr[1];

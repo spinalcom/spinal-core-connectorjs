@@ -22,8 +22,8 @@
  * with this file. If not, see
  * <http://resources.spinalcom.com/licenses.pdf>.
  */
-exports.__esModule = true;
-exports.getUrlPath = void 0;
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.getUrlPath = getUrlPath;
 var FileSystem_1 = require("../FileSystem/FileSystem");
 function getUrlPath(protocol, url, port, searchQuery) {
     if (searchQuery === void 0) { searchQuery = ''; }
@@ -39,5 +39,4 @@ function getUrlPath(protocol, url, port, searchQuery) {
     }
     return path;
 }
-exports.getUrlPath = getUrlPath;
 //# sourceMappingURL=getUrlPath.js.map

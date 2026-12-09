@@ -22,8 +22,8 @@
  * with this file. If not, see
  * <http://resources.spinalcom.com/licenses.pdf>.
  */
-exports.__esModule = true;
-exports.remClass = void 0;
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.remClass = remClass;
 /**
  * obj is a DOM object. src is a string or an array of string
  * containing one or several classNames separated with spaces
@@ -40,7 +40,6 @@ function remClass(obj, src) {
         .filter(function (x) { return src.indexOf(x) < 0; })
         .join(' ');
 }
-exports.remClass = remClass;
 globalThis.rem_class = remClass;
 globalThis.remClass = remClass;
 //# sourceMappingURL=remClass.js.map

@@ -6,7 +6,7 @@ import type { Model } from '../Models/Model';
  * first, in the order of the children, each model once, not through pointers. A model whose value the hub writes for
  * each session in its own way (a typed array, a user) is opaque: its id stands for it, it is always sent.
  */
-export declare type Hash = Uint32Array;
+export type Hash = Uint32Array;
 /** MurmurHash3_x86_128 of bytes[0, len), seed 0, into out */
 export declare function murmur3_x86_128(bytes: Uint8Array, len: number, out?: Hash, seed?: number): Hash;
 /** 32 hex digits: h1 to h4, 8 digits each (as the hub reads it) */

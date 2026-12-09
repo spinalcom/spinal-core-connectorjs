@@ -250,8 +250,8 @@ export class BranchWalk {
   /** the models walked, in order */
   readonly models: Model[] = [];
   /** hashes[4 i .. 4 i + 3]: the hash of models[i]; own: the hash of its value and the ids of its children */
-  hashes = new Uint32Array(1024);
-  own = new Uint32Array(1024);
+  hashes: Uint32Array = new Uint32Array(1024);
+  own: Uint32Array = new Uint32Array(1024);
   /** models[i] is opaque (always sent) */
   opaque: boolean[] = [];
   /** the branches: index of their root in models, and the end of the range of the models walked in them; the chunks */

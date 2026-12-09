@@ -33,8 +33,8 @@ var __values = (this && this.__values) || function(o) {
     };
     throw new TypeError(s ? "Object is not iterable." : "Symbol.iterator is not defined.");
 };
-exports.__esModule = true;
-exports.bind = void 0;
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.bind = bind;
 var Model_1 = require("../Models/Model");
 function bind(model, func, onchange_construction) {
     var e_1, _a;
@@ -52,12 +52,11 @@ function bind(model, func, onchange_construction) {
         catch (e_1_1) { e_1 = { error: e_1_1 }; }
         finally {
             try {
-                if (model_1_1 && !model_1_1.done && (_a = model_1["return"])) _a.call(model_1);
+                if (model_1_1 && !model_1_1.done && (_a = model_1.return)) _a.call(model_1);
             }
             finally { if (e_1) throw e_1.error; }
         }
     }
 }
-exports.bind = bind;
 globalThis.bind = bind;
 //# sourceMappingURL=GlobalBindFunction.js.map

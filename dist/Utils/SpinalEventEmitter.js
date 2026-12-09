@@ -22,7 +22,7 @@
  * with this file. If not, see
  * <http://resources.spinalcom.com/licenses.pdf>.
  */
-exports.__esModule = true;
+Object.defineProperty(exports, "__esModule", { value: true });
 exports.SpinalEventEmitter = void 0;
 /**
  * SpinalEventEmitter is a singleton class that allows to emit and listen to events
@@ -127,7 +127,7 @@ function mitt(all) {
                     handler(type, evt);
                 });
             }
-        }
+        },
     };
 }
 //# sourceMappingURL=SpinalEventEmitter.js.map

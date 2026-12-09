@@ -18,11 +18,11 @@ export declare class SpinalEventEmitter {
     };
     emit: {
         <Key extends EventType>(type: Key, event: Record<EventType, unknown>[Key]): void;
-        <Key_1 extends EventType>(type: undefined extends Record<EventType, unknown>[Key_1] ? Key_1 : never): void;
+        <Key extends EventType>(type: undefined extends Record<EventType, unknown>[Key] ? Key : never): void;
     };
     waitEvt(evt: string): Promise<any>;
 }
-declare type EventType = string | symbol;
-declare type Handler<T = unknown> = (event: T) => void;
-declare type WildcardHandler<T = Record<string, unknown>> = (type: keyof T, event: T[keyof T]) => void;
+type EventType = string | symbol;
+type Handler<T = unknown> = (event: T) => void;
+type WildcardHandler<T = Record<string, unknown>> = (type: keyof T, event: T[keyof T]) => void;
 export {};

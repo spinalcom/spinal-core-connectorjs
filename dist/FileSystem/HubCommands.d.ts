@@ -6,7 +6,7 @@
  * take is turned back into text (toText) : the retries are text, as before.
  */
 /** what the connector writes its requests in, when the hub reads it */
-export declare type RequestFormat = 'binary' | 'json' | 'text';
+export type RequestFormat = 'binary' | 'json' | 'text';
 /**
  * encodeURI, which throws on half of a surrogate pair (an emoji cut in two) : the half is sent as U+FFFD.
  * A throw here stopped every change after it, for good. The text of a Str in a request.

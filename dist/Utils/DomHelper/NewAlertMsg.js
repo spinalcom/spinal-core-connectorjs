@@ -33,7 +33,7 @@ var __values = (this && this.__values) || function(o) {
     };
     throw new TypeError(s ? "Object is not iterable." : "Symbol.iterator is not defined.");
 };
-exports.__esModule = true;
+Object.defineProperty(exports, "__esModule", { value: true });
 exports.NewAlertMsg = void 0;
 var loadingGif_1 = require("./loadingGif");
 var newDomElement_1 = require("./newDomElement");
@@ -82,7 +82,7 @@ var NewAlertMsg = /** @class */ (function () {
                 left: 0,
                 backgroundColor: 'rgba(36, 42, 48, 0.38)',
                 zIndex: 100000,
-                textAlign: 'center'
+                textAlign: 'center',
             },
             onclick: function (evt) {
                 if (evt.target != _this.background)
@@ -100,7 +100,7 @@ var NewAlertMsg = /** @class */ (function () {
                 if (typeof evt.stopImmediatePropagation === 'function')
                     evt.stopImmediatePropagation();
                 return false;
-            }
+            },
         });
         if (this.params.parent != null) {
             this.params.parent.appendChild(this.background);
@@ -115,8 +115,8 @@ var NewAlertMsg = /** @class */ (function () {
                 width: '80%',
                 backgroundColor: '#FFF',
                 zIndex: 100001,
-                borderRadius: '30px'
-            }
+                borderRadius: '30px',
+            },
         });
         this.background.appendChild(this.popup);
     };
@@ -127,8 +127,8 @@ var NewAlertMsg = /** @class */ (function () {
                 color: '#000',
                 position: 'relative',
                 padding: '15px',
-                fontSize: 'xx-large'
-            }
+                fontSize: 'xx-large',
+            },
         });
         this.popup.appendChild(content);
         this.img = (0, newDomElement_1.newDomElement)({
@@ -136,12 +136,12 @@ var NewAlertMsg = /** @class */ (function () {
             src: loadingGif_1.loadingGif,
             style: {
                 height: '35px',
-                marginRight: '20px'
-            }
+                marginRight: '20px',
+            },
         });
         content.appendChild(this.img);
         this.msg = (0, newDomElement_1.newDomElement)({
-            nodeName: 'span'
+            nodeName: 'span',
         });
         content.appendChild(this.msg);
     };
@@ -153,8 +153,8 @@ var NewAlertMsg = /** @class */ (function () {
                 color: '#000',
                 position: 'relative',
                 padding: '15px',
-                height: '100px'
-            }
+                height: '100px',
+            },
         });
         this.popup.appendChild(this.footer);
         try {
@@ -165,8 +165,8 @@ var NewAlertMsg = /** @class */ (function () {
                         width: "".concat(100 / this.params.btn.length, "%"),
                         paddingRight: '5px',
                         paddingLeft: '5px',
-                        float: 'left'
-                    }
+                        float: 'left',
+                    },
                 });
                 var b = (0, newDomElement_1.newDomElement)({
                     nodeName: 'button',
@@ -190,8 +190,8 @@ var NewAlertMsg = /** @class */ (function () {
                         borderRadius: '4px',
                         width: '100%',
                         backgroundColor: btn.backgroundColor,
-                        color: '#fff'
-                    }
+                        color: '#fff',
+                    },
                 });
                 this.footer.appendChild(d);
                 d.appendChild(b);
@@ -200,7 +200,7 @@ var NewAlertMsg = /** @class */ (function () {
         catch (e_1_1) { e_1 = { error: e_1_1 }; }
         finally {
             try {
-                if (_c && !_c.done && (_a = _b["return"])) _a.call(_b);
+                if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
             }
             finally { if (e_1) throw e_1.error; }
         }

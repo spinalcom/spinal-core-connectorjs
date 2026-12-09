@@ -49,7 +49,7 @@ var __read = (this && this.__read) || function (o, n) {
     }
     return ar;
 };
-exports.__esModule = true;
+Object.defineProperty(exports, "__esModule", { value: true });
 exports.Model = void 0;
 var FileSystem_1 = require("../FileSystem/FileSystem");
 var ModelProcessManager_1 = require("../ModelProcessManager");
@@ -173,7 +173,7 @@ var Model = /** @class */ (function () {
             catch (e_1_1) { e_1 = { error: e_1_1 }; }
             finally {
                 try {
-                    if (_c && !_c.done && (_a = _b["return"])) _a.call(_b);
+                    if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
                 }
                 finally { if (e_1) throw e_1.error; }
             }
@@ -201,7 +201,7 @@ var Model = /** @class */ (function () {
         catch (e_2_1) { e_2 = { error: e_2_1 }; }
         finally {
             try {
-                if (_d && !_d.done && (_a = _c["return"])) _a.call(_c);
+                if (_d && !_d.done && (_a = _c.return)) _a.call(_c);
             }
             finally { if (e_2) throw e_2.error; }
         }
@@ -245,14 +245,14 @@ var Model = /** @class */ (function () {
                 map[s[0]] = {
                     type: s[1],
                     data: s[2],
-                    buff: void 0
+                    buff: void 0,
                 };
             }
         }
         catch (e_3_1) { e_3 = { error: e_3_1 }; }
         finally {
             try {
-                if (lst_1_1 && !lst_1_1.done && (_a = lst_1["return"])) _a.call(lst_1);
+                if (lst_1_1 && !lst_1_1.done && (_a = lst_1.return)) _a.call(lst_1);
             }
             finally { if (e_3) throw e_3.error; }
         }
@@ -437,7 +437,7 @@ var Model = /** @class */ (function () {
         catch (e_4_1) { e_4 = { error: e_4_1 }; }
         finally {
             try {
-                if (_d && !_d.done && (_a = _c["return"])) _a.call(_c);
+                if (_d && !_d.done && (_a = _c.return)) _a.call(_c);
             }
             finally { if (e_4) throw e_4.error; }
         }
@@ -457,7 +457,7 @@ var Model = /** @class */ (function () {
         catch (e_5_1) { e_5 = { error: e_5_1 }; }
         finally {
             try {
-                if (_f && !_f.done && (_b = _e["return"])) _b.call(_e);
+                if (_f && !_f.done && (_b = _e.return)) _b.call(_e);
             }
             finally { if (e_5) throw e_5.error; }
         }
@@ -491,7 +491,7 @@ var Model = /** @class */ (function () {
         catch (e_6_1) { e_6 = { error: e_6_1 }; }
         finally {
             try {
-                if (_c && !_c.done && (_a = _b["return"])) _a.call(_b);
+                if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
             }
             finally { if (e_6) throw e_6.error; }
         }
@@ -525,7 +525,7 @@ var Model = /** @class */ (function () {
         catch (e_7_1) { e_7 = { error: e_7_1 }; }
         finally {
             try {
-                if (_c && !_c.done && (_a = _b["return"])) _a.call(_b);
+                if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
             }
             finally { if (e_7) throw e_7.error; }
         }
@@ -580,7 +580,7 @@ var Model = /** @class */ (function () {
         catch (e_8_1) { e_8 = { error: e_8_1 }; }
         finally {
             try {
-                if (_c && !_c.done && (_a = _b["return"])) _a.call(_b);
+                if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
             }
             finally { if (e_8) throw e_8.error; }
         }
@@ -612,7 +612,7 @@ var Model = /** @class */ (function () {
         catch (e_9_1) { e_9 = { error: e_9_1 }; }
         finally {
             try {
-                if (_d && !_d.done && (_a = _c["return"])) _a.call(_c);
+                if (_d && !_d.done && (_a = _c.return)) _a.call(_c);
             }
             finally { if (e_9) throw e_9.error; }
         }
@@ -628,7 +628,7 @@ var Model = /** @class */ (function () {
         catch (e_10_1) { e_10 = { error: e_10_1 }; }
         finally {
             try {
-                if (_f && !_f.done && (_b = _e["return"])) _b.call(_e);
+                if (_f && !_f.done && (_b = _e.return)) _b.call(_e);
             }
             finally { if (e_10) throw e_10.error; }
         }
@@ -724,7 +724,7 @@ var Model = /** @class */ (function () {
             catch (e_11_1) { e_11 = { error: e_11_1 }; }
             finally {
                 try {
-                    if (_d && !_d.done && (_a = _c["return"])) _a.call(_c);
+                    if (_d && !_d.done && (_a = _c.return)) _a.call(_c);
                 }
                 finally { if (e_11) throw e_11.error; }
             }
@@ -739,7 +739,7 @@ var Model = /** @class */ (function () {
         catch (e_12_1) { e_12 = { error: e_12_1 }; }
         finally {
             try {
-                if (_g && !_g.done && (_b = _f["return"])) _b.call(_f);
+                if (_g && !_g.done && (_b = _f.return)) _b.call(_f);
             }
             finally { if (e_12) throw e_12.error; }
         }
@@ -813,7 +813,7 @@ var Model = /** @class */ (function () {
         catch (e_13_1) { e_13 = { error: e_13_1 }; }
         finally {
             try {
-                if (_c && !_c.done && (_a = _b["return"])) _a.call(_b);
+                if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
             }
             finally { if (e_13) throw e_13.error; }
         }
@@ -842,6 +842,6 @@ Object.defineProperty(Model.prototype, '_parents', {
                     : parents.slice();
     },
     configurable: true,
-    enumerable: false
+    enumerable: false,
 });
 //# sourceMappingURL=Model.js.map

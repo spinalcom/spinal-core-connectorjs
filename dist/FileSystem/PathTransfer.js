@@ -58,12 +58,12 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, P, ge
     });
 };
 var __generator = (this && this.__generator) || function (thisArg, body) {
-    var _ = { label: 0, sent: function() { if (t[0] & 1) throw t[1]; return t[1]; }, trys: [], ops: [] }, f, y, t, g;
-    return g = { next: verb(0), "throw": verb(1), "return": verb(2) }, typeof Symbol === "function" && (g[Symbol.iterator] = function() { return this; }), g;
+    var _ = { label: 0, sent: function() { if (t[0] & 1) throw t[1]; return t[1]; }, trys: [], ops: [] }, f, y, t, g = Object.create((typeof Iterator === "function" ? Iterator : Object).prototype);
+    return g.next = verb(0), g["throw"] = verb(1), g["return"] = verb(2), typeof Symbol === "function" && (g[Symbol.iterator] = function() { return this; }), g;
     function verb(n) { return function (v) { return step([n, v]); }; }
     function step(op) {
         if (f) throw new TypeError("Generator is already executing.");
-        while (_) try {
+        while (g && (g = 0, op[0] && (_ = 0)), _) try {
             if (f = 1, y && (t = op[0] & 2 ? y["return"] : op[0] ? y["throw"] || ((t = y["return"]) && t.call(y), 0) : y.next) && !(t = t.call(y, op[1])).done) return t;
             if (y = 0, t) op = [op[0] & 2, t.value];
             switch (op[0]) {
@@ -95,8 +95,15 @@ var __values = (this && this.__values) || function(o) {
     };
     throw new TypeError(s ? "Object is not iterable." : "Symbol.iterator is not defined.");
 };
-exports.__esModule = true;
-exports._fileSize = exports.pathFileRequest = exports.pathFileUrl = exports.savePathAs = exports.downloadPathBlob = exports.downloadPath = exports.uploadPath = exports.PathTransferError = void 0;
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.PathTransferError = void 0;
+exports.uploadPath = uploadPath;
+exports.downloadPath = downloadPath;
+exports.downloadPathBlob = downloadPathBlob;
+exports.savePathAs = savePathAs;
+exports.pathFileUrl = pathFileUrl;
+exports.pathFileRequest = pathFileRequest;
+exports._fileSize = sizeOf;
 var FileSystem_1 = require("./FileSystem");
 var getUrlPath_1 = require("../Utils/getUrlPath");
 var waitTimeout_1 = require("../Utils/waitTimeout");
@@ -163,7 +170,7 @@ var FallbackAbort = /** @class */ (function () {
                 var i = _this.listeners.indexOf(listener);
                 if (i >= 0)
                     _this.listeners.splice(i, 1);
-            }
+            },
         };
     }
     FallbackAbort.prototype.abort = function () {
@@ -235,7 +242,6 @@ function sizeOf(file) {
         return file.length;
     return 0;
 }
-exports._fileSize = sizeOf;
 var UPLOAD_CHUNK = 65536;
 /**
  * A PUT in Node, written to the socket slice by slice as it takes them : onSent gets the bytes the socket took. axios
@@ -272,7 +278,7 @@ function nodePut(fs, url, headers, file, signal, onSent) {
                     return;
                 }
                 fail(Object.assign(new Error("HTTP ".concat(status)), {
-                    response: { status: status, headers: res.headers, data: Buffer.concat(chunks).toString() }
+                    response: { status: status, headers: res.headers, data: Buffer.concat(chunks).toString() },
                 }));
             });
         });
@@ -337,19 +343,18 @@ function uploadPath(path, fs) {
     if (running)
         return running;
     var upload = runUpload(path, fs).then(function () {
-        uploading["delete"](path);
+        uploading.delete(path);
     }, function (error) {
-        uploading["delete"](path);
+        uploading.delete(path);
         throw error;
     });
     uploading.set(path, upload);
     return upload;
 }
-exports.uploadPath = uploadPath;
 function runUpload(path, fs) {
-    var _a;
     return __awaiter(this, void 0, void 0, function () {
         var file, id, total, contentType, failures, _loop_1, state_1;
+        var _a;
         return __generator(this, function (_b) {
             switch (_b.label) {
                 case 0:
@@ -404,7 +409,7 @@ function runUpload(path, fs) {
                                         signal: watchdog.controller.signal,
                                         timeout: 0,
                                         // in a browser, the progress of the request on the network
-                                        onUploadProgress: function (event) { return onSent_1(event.loaded); }
+                                        onUploadProgress: function (event) { return onSent_1(event.loaded); },
                                     })];
                                 case 5:
                                     _d = _e.sent();
@@ -477,7 +482,7 @@ function openNode(fs, url, headers, signal) {
                         responseType: 'stream',
                         timeout: 0,
                         // a 416 is read, not thrown
-                        validateStatus: function (status) { return (status >= 200 && status < 300) || status === 416; }
+                        validateStatus: function (status) { return (status >= 200 && status < 300) || status === 416; },
                     })];
                 case 1:
                     response = _a.sent();
@@ -505,17 +510,17 @@ function openNode(fs, url, headers, signal) {
                                     });
                                 });
                             },
-                            cancel: function () { return stream.destroy(); }
+                            cancel: function () { return stream.destroy(); },
                         }];
             }
         });
     });
 }
 function openBrowser(fs, url, headers, signal) {
-    var _a;
     return __awaiter(this, void 0, void 0, function () {
         var all, response, e_1;
         var _this = this;
+        var _a;
         return __generator(this, function (_b) {
             switch (_b.label) {
                 case 0:
@@ -571,8 +576,8 @@ function openBrowser(fs, url, headers, signal) {
                         }); },
                         cancel: function () {
                             var _a;
-                            (_a = response.body) === null || _a === void 0 ? void 0 : _a.cancel()["catch"](function () { return undefined; });
-                        }
+                            (_a = response.body) === null || _a === void 0 ? void 0 : _a.cancel().catch(function () { return undefined; });
+                        },
                     }];
             }
         });
@@ -595,16 +600,16 @@ function join(chunks, length) {
     catch (e_2_1) { e_2 = { error: e_2_1 }; }
     finally {
         try {
-            if (chunks_1_1 && !chunks_1_1.done && (_a = chunks_1["return"])) _a.call(chunks_1);
+            if (chunks_1_1 && !chunks_1_1.done && (_a = chunks_1.return)) _a.call(chunks_1);
         }
         finally { if (e_2) throw e_2.error; }
     }
     return out;
 }
 function fetchPath(path, options, fs) {
-    var _a, _b, _c;
     return __awaiter(this, void 0, void 0, function () {
         var id, retries, open, chunks, received, total, etag, contentType, failures, restart, _loop_2, state_2;
+        var _a, _b, _c;
         return __generator(this, function (_d) {
             switch (_d.label) {
                 case 0:
@@ -749,10 +754,10 @@ function fetchPath(path, options, fs) {
  * the hub lost is opened again. Rejects with a PathTransferError when the hub has no file for the Path (its upload is
  * not finished), or after options.retries failures in a row.
  */
-function downloadPath(path, options, fs) {
-    if (options === void 0) { options = {}; }
-    if (fs === void 0) { fs = FileSystem_1.FileSystem.get_inst(); }
-    return __awaiter(this, void 0, void 0, function () {
+function downloadPath(path_1) {
+    return __awaiter(this, arguments, void 0, function (path, options, fs) {
+        if (options === void 0) { options = {}; }
+        if (fs === void 0) { fs = FileSystem_1.FileSystem.get_inst(); }
         return __generator(this, function (_a) {
             switch (_a.label) {
                 case 0: return [4 /*yield*/, fetchPath(path, options, fs)];
@@ -761,35 +766,34 @@ function downloadPath(path, options, fs) {
         });
     });
 }
-exports.downloadPath = downloadPath;
 /** the file of a Path as a Blob (browser), typed as the hub serves it */
-function downloadPathBlob(path, options, fs) {
-    if (options === void 0) { options = {}; }
-    if (fs === void 0) { fs = FileSystem_1.FileSystem.get_inst(); }
-    return __awaiter(this, void 0, void 0, function () {
+function downloadPathBlob(path_1) {
+    return __awaiter(this, arguments, void 0, function (path, options, fs) {
         var _a, data, contentType;
+        if (options === void 0) { options = {}; }
+        if (fs === void 0) { fs = FileSystem_1.FileSystem.get_inst(); }
         return __generator(this, function (_b) {
             switch (_b.label) {
                 case 0: return [4 /*yield*/, fetchPath(path, options, fs)];
                 case 1:
                     _a = _b.sent(), data = _a.data, contentType = _a.contentType;
+                    // the hub's bytes are never a SharedArrayBuffer
                     return [2 /*return*/, new Blob([data], contentType ? { type: contentType } : undefined)];
             }
         });
     });
 }
-exports.downloadPathBlob = downloadPathBlob;
 /**
  * Saves the file of a Path in the downloads of the browser, under filename (the name of the File model holding the
  * Path, typically). Downloaded first (with the session header, resumed when interrupted), then handed to the
  * browser ; with options.direct, the browser downloads it itself, straight to the disk, for files too big to hold
  * in memory : the session then goes in the URL of the link.
  */
-function savePathAs(path, filename, options, fs) {
-    if (options === void 0) { options = {}; }
-    if (fs === void 0) { fs = FileSystem_1.FileSystem.get_inst(); }
-    return __awaiter(this, void 0, void 0, function () {
+function savePathAs(path_1, filename_1) {
+    return __awaiter(this, arguments, void 0, function (path, filename, options, fs) {
         var id, name, session, withSession, blob, url;
+        if (options === void 0) { options = {}; }
+        if (fs === void 0) { fs = FileSystem_1.FileSystem.get_inst(); }
         return __generator(this, function (_a) {
             switch (_a.label) {
                 case 0:
@@ -820,7 +824,6 @@ function savePathAs(path, filename, options, fs) {
         });
     });
 }
-exports.savePathAs = savePathAs;
 /**
  * The session to give with the file of a Path, null : none (not open yet, or a hub before 4.3.0, which takes any GET
  * with s= for a long poll and needs no session for a file)
@@ -844,7 +847,6 @@ function pathFileUrl(path, fs) {
     var s = fileSession(fs);
     return (0, getUrlPath_1.getUrlPath)(fs._protocol, fs._url, fs._port, "?u=".concat(serverIdOf(path)).concat(s ? "&s=".concat(encodeURIComponent(s)) : ''));
 }
-exports.pathFileUrl = pathFileUrl;
 /**
  * The URL and headers to fetch the file of a Path with (axios, fetch, http.get) : the session in the X-Spinal-Session
  * header once it is open, for the hubs that read it (4.3.0 and later). downloadPath also resumes and retries.
@@ -854,10 +856,9 @@ function pathFileRequest(path, fs) {
     var s = fileSession(fs);
     return {
         url: (0, getUrlPath_1.getUrlPath)(fs._protocol, fs._url, fs._port, "?u=".concat(serverIdOf(path))),
-        headers: s ? { 'X-Spinal-Session': s } : {}
+        headers: s ? { 'X-Spinal-Session': s } : {},
     };
 }
-exports.pathFileRequest = pathFileRequest;
 function click(href, filename) {
     var a = document.createElement('a');
     a.href = href;

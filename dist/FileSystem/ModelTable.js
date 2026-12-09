@@ -33,7 +33,7 @@ var __values = (this && this.__values) || function(o) {
     };
     throw new TypeError(s ? "Object is not iterable." : "Symbol.iterator is not defined.");
 };
-exports.__esModule = true;
+Object.defineProperty(exports, "__esModule", { value: true });
 exports.ModelTable = void 0;
 var SHARD_BITS = 6;
 /**
@@ -74,14 +74,14 @@ var ModelTable = /** @class */ (function () {
         var key = (sid - high * LOW_SPAN) / 16;
         return group[shardOf(key)].has(key);
     };
-    ModelTable.prototype["delete"] = function (server_id) {
+    ModelTable.prototype.delete = function (server_id) {
         var sid = +server_id;
         var high = Math.floor(sid / LOW_SPAN);
         var group = this._group(high, false);
         if (group === undefined)
             return false;
         var key = (sid - high * LOW_SPAN) / 16;
-        return group[shardOf(key)]["delete"](key);
+        return group[shardOf(key)].delete(key);
     };
     ModelTable.prototype.count = function () {
         var count = 0;
@@ -96,7 +96,7 @@ var ModelTable = /** @class */ (function () {
             catch (e_1_1) { e_1 = { error: e_1_1 }; }
             finally {
                 try {
-                    if (group_1_1 && !group_1_1.done && (_a = group_1["return"])) _a.call(group_1);
+                    if (group_1_1 && !group_1_1.done && (_a = group_1.return)) _a.call(group_1);
                 }
                 finally { if (e_1) throw e_1.error; }
             }
@@ -115,7 +115,7 @@ var ModelTable = /** @class */ (function () {
             catch (e_2_1) { e_2 = { error: e_2_1 }; }
             finally {
                 try {
-                    if (group_2_1 && !group_2_1.done && (_a = group_2["return"])) _a.call(group_2);
+                    if (group_2_1 && !group_2_1.done && (_a = group_2.return)) _a.call(group_2);
                 }
                 finally { if (e_2) throw e_2.error; }
             }
@@ -150,7 +150,7 @@ var ModelTable = /** @class */ (function () {
                 var sid = serverIdOf(key);
                 if (sid !== sid)
                     return Reflect.deleteProperty(target, key);
-                table["delete"](sid);
+                table.delete(sid);
                 return true;
             },
             defineProperty: function (target, key, descriptor) {
@@ -179,9 +179,9 @@ var ModelTable = /** @class */ (function () {
                     value: table.get(sid),
                     writable: true,
                     enumerable: true,
-                    configurable: true
+                    configurable: true,
                 };
-            }
+            },
         };
         return new Proxy({}, handler);
     };

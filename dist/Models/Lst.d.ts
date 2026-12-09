@@ -289,7 +289,7 @@ export declare class Lst<T extends Model = any> extends Model {
      */
     [Symbol.iterator](): Generator<T, void, unknown>;
 }
-declare type LstAlias<T extends Model = any> = Lst<T>;
+type LstAlias<T extends Model = any> = Lst<T>;
 declare global {
     export namespace spinal {
         type Lst<T extends Model = any> = LstAlias<T>;

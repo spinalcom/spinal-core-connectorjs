@@ -49,8 +49,10 @@ var __read = (this && this.__read) || function (o, n) {
     }
     return ar;
 };
-exports.__esModule = true;
-exports.binaryToText = exports.CommandWriter = exports.encodeValue = void 0;
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.CommandWriter = void 0;
+exports.encodeValue = encodeValue;
+exports.binaryToText = binaryToText;
 var CODE = { s: 1, S: 2, U: 3, E: 4, l: 5, L: 6, r: 7, R: 8, T: 9, h: 10, N: 11 };
 // arguments of the text commands, in order : n a number, s a word (as for the hub)
 var ARGS = { C: 'ns', N: 'ns', L: 'ns', U: 'ns', R: 'ns', T: 'ns', l: 'nn', r: 'nn', h: 'nnss', H: 'nns', s: 's', S: 'n', E: '' };
@@ -66,7 +68,6 @@ function encodeValue(str) {
         return encodeURI(wellFormed(str));
     }
 }
-exports.encodeValue = encodeValue;
 /** str with every half of a surrogate pair replaced by U+FFFD, as TextEncoder does */
 function wellFormed(str) {
     var chars = [];
@@ -258,7 +259,7 @@ var CommandWriter = /** @class */ (function () {
         catch (e_1_1) { e_1 = { error: e_1_1 }; }
         finally {
             try {
-                if (items_1_1 && !items_1_1.done && (_a = items_1["return"])) _a.call(items_1);
+                if (items_1_1 && !items_1_1.done && (_a = items_1.return)) _a.call(items_1);
             }
             finally { if (e_1) throw e_1.error; }
         }
@@ -310,7 +311,7 @@ var CommandWriter = /** @class */ (function () {
         catch (e_2_1) { e_2 = { error: e_2_1 }; }
         finally {
             try {
-                if (items_2_1 && !items_2_1.done && (_a = items_2["return"])) _a.call(items_2);
+                if (items_2_1 && !items_2_1.done && (_a = items_2.return)) _a.call(items_2);
             }
             finally { if (e_2) throw e_2.error; }
         }
@@ -356,7 +357,7 @@ var CommandWriter = /** @class */ (function () {
                 catch (e_3_1) { e_3 = { error: e_3_1 }; }
                 finally {
                     try {
-                        if (_d && !_d.done && (_a = _c["return"])) _a.call(_c);
+                        if (_d && !_d.done && (_a = _c.return)) _a.call(_c);
                     }
                     finally { if (e_3) throw e_3.error; }
                 }
@@ -369,7 +370,7 @@ var CommandWriter = /** @class */ (function () {
                 catch (e_4_1) { e_4 = { error: e_4_1 }; }
                 finally {
                     try {
-                        if (_f && !_f.done && (_b = _e["return"])) _b.call(_e);
+                        if (_f && !_f.done && (_b = _e.return)) _b.call(_e);
                     }
                     finally { if (e_4) throw e_4.error; }
                 }
@@ -480,7 +481,7 @@ function binaryCommand(out, cmd) {
         catch (e_5_1) { e_5 = { error: e_5_1 }; }
         finally {
             try {
-                if (branches_1_1 && !branches_1_1.done && (_a = branches_1["return"])) _a.call(branches_1);
+                if (branches_1_1 && !branches_1_1.done && (_a = branches_1.return)) _a.call(branches_1);
             }
             finally { if (e_5) throw e_5.error; }
         }
@@ -499,7 +500,7 @@ function binaryCommand(out, cmd) {
         catch (e_6_1) { e_6 = { error: e_6_1 }; }
         finally {
             try {
-                if (chunks_1_1 && !chunks_1_1.done && (_b = chunks_1["return"])) _b.call(chunks_1);
+                if (chunks_1_1 && !chunks_1_1.done && (_b = chunks_1.return)) _b.call(chunks_1);
             }
             finally { if (e_6) throw e_6.error; }
         }
@@ -643,5 +644,4 @@ function binaryToText(data, fallbacks) {
     }
     return out.join('');
 }
-exports.binaryToText = binaryToText;
 //# sourceMappingURL=HubCommands.js.map
