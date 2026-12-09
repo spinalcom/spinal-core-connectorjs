@@ -22,6 +22,8 @@
  * <http://resources.spinalcom.com/licenses.pdf>.
  */
 
+// the .d.ts uses Node types (Buffer): keep the node types reference TypeScript 6 no longer adds by itself
+/// <reference types="node" preserve="true" />
 import type { IFsData } from '../../interfaces/IFsData';
 import { Model } from '../../Models/Model';
 import type { Val } from '../../Models/Val';

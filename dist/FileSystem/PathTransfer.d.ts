@@ -1,3 +1,4 @@
+/// <reference types="node" preserve="true" />
 import type { Path } from './Models/Path';
 import { FileSystem } from './FileSystem';
 /**
