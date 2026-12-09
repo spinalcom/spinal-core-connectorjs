@@ -1,4 +1,4 @@
-export declare type HTTP_METHOD = 'GET' | 'POST';
+export type HTTP_METHOD = 'GET' | 'POST';
 export declare function sendXhr(options: string | URL, command: string, httpMethod: 'POST', header?: {
     [key: string]: string;
 }, body?: {

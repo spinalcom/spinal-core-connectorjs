@@ -22,8 +22,8 @@
  * with this file. If not, see
  * <http://resources.spinalcom.com/licenses.pdf>.
  */
-exports.__esModule = true;
-exports.addClass = void 0;
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.addClass = addClass;
 /**
  * obj is a DOM object. src is a string or an array of
  * string containing one or several classNames separated with spaces
@@ -42,7 +42,6 @@ function addClass(obj, src) {
         .filter(function (x) { return x; })
         .join(' ');
 }
-exports.addClass = addClass;
 globalThis.add_class = addClass;
 globalThis.addClass = addClass;
 //# sourceMappingURL=addClass.js.map

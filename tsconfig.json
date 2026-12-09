@@ -1,13 +1,16 @@
 {
   "compilerOptions": {
-    "target": "es3",
-    "module": "CommonJS",
+    "target": "es5",
+    "downlevelIteration": true,
+    "ignoreDeprecations": "6.0",
+    "module": "node16",
+    "moduleResolution": "node16",
     "declaration": true,
     "sourceMap": true,
-    "moduleResolution": "node",
+    "strict": false,
     "noImplicitAny": true,
     "outDir": "dist",
-    "downlevelIteration": true,
+    "rootDir": "src",
     "types": [
       "node"
     ]

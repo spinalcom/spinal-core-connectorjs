@@ -37,7 +37,7 @@ var __extends = (this && this.__extends) || (function () {
         d.prototype = b === null ? Object.create(b) : (__.prototype = b.prototype, new __());
     };
 })();
-exports.__esModule = true;
+Object.defineProperty(exports, "__esModule", { value: true });
 exports.File = void 0;
 var ModelProcessManager_1 = require("../../ModelProcessManager");
 var Model_1 = require("../../Models/Model");
@@ -61,9 +61,8 @@ var File = /** @class */ (function (_super) {
     function File(name, ptr_or_model, info) {
         if (name === void 0) { name = ''; }
         if (ptr_or_model === void 0) { ptr_or_model = 0; }
-        var _this = this;
         var _a;
-        _this = _super.call(this) || this;
+        var _this = _super.call(this) || this;
         var cp_info = {};
         if (!info)
             info = {};
@@ -80,7 +79,7 @@ var File = /** @class */ (function (_super) {
             name: name,
             _created_at: Date.now(),
             _ptr: new Ptr_1.Ptr(ptr_or_model),
-            _info: cp_info
+            _info: cp_info,
         });
         return _this;
     }

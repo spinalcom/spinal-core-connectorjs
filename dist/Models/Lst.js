@@ -38,12 +38,12 @@ var __extends = (this && this.__extends) || (function () {
     };
 })();
 var __generator = (this && this.__generator) || function (thisArg, body) {
-    var _ = { label: 0, sent: function() { if (t[0] & 1) throw t[1]; return t[1]; }, trys: [], ops: [] }, f, y, t, g;
-    return g = { next: verb(0), "throw": verb(1), "return": verb(2) }, typeof Symbol === "function" && (g[Symbol.iterator] = function() { return this; }), g;
+    var _ = { label: 0, sent: function() { if (t[0] & 1) throw t[1]; return t[1]; }, trys: [], ops: [] }, f, y, t, g = Object.create((typeof Iterator === "function" ? Iterator : Object).prototype);
+    return g.next = verb(0), g["throw"] = verb(1), g["return"] = verb(2), typeof Symbol === "function" && (g[Symbol.iterator] = function() { return this; }), g;
     function verb(n) { return function (v) { return step([n, v]); }; }
     function step(op) {
         if (f) throw new TypeError("Generator is already executing.");
-        while (_) try {
+        while (g && (g = 0, op[0] && (_ = 0)), _) try {
             if (f = 1, y && (t = op[0] & 2 ? y["return"] : op[0] ? y["throw"] || ((t = y["return"]) && t.call(y), 0) : y.next) && !(t = t.call(y, op[1])).done) return t;
             if (y = 0, t) op = [op[0] & 2, t.value];
             switch (op[0]) {
@@ -75,7 +75,7 @@ var __values = (this && this.__values) || function(o) {
     };
     throw new TypeError(s ? "Object is not iterable." : "Symbol.iterator is not defined.");
 };
-exports.__esModule = true;
+Object.defineProperty(exports, "__esModule", { value: true });
 exports.Lst = void 0;
 var FileSystem_1 = require("../FileSystem/FileSystem");
 var ModelProcessManager_1 = require("../ModelProcessManager");
@@ -658,7 +658,7 @@ var Lst = /** @class */ (function (_super) {
                     catch (e_2_1) { e_2 = { error: e_2_1 }; }
                     finally {
                         try {
-                            if (_d && !_d.done && (_b = _c["return"])) _b.call(_c);
+                            if (_d && !_d.done && (_b = _c.return)) _b.call(_c);
                         }
                         finally { if (e_2) throw e_2.error; }
                     }
@@ -667,7 +667,7 @@ var Lst = /** @class */ (function (_super) {
             catch (e_1_1) { e_1 = { error: e_1_1 }; }
             finally {
                 try {
-                    if (merged_1_1 && !merged_1_1.done && (_a = merged_1["return"])) _a.call(merged_1);
+                    if (merged_1_1 && !merged_1_1.done && (_a = merged_1.return)) _a.call(merged_1);
                 }
                 finally { if (e_1) throw e_1.error; }
             }
@@ -707,7 +707,7 @@ var Lst = /** @class */ (function (_super) {
         catch (e_3_1) { e_3 = { error: e_3_1 }; }
         finally {
             try {
-                if (ops_1_1 && !ops_1_1.done && (_a = ops_1["return"])) _a.call(ops_1);
+                if (ops_1_1 && !ops_1_1.done && (_a = ops_1.return)) _a.call(ops_1);
             }
             finally { if (e_3) throw e_3.error; }
         }
@@ -725,7 +725,7 @@ var Lst = /** @class */ (function (_super) {
         catch (e_4_1) { e_4 = { error: e_4_1 }; }
         finally {
             try {
-                if (kept_1_1 && !kept_1_1.done && (_b = kept_1["return"])) _b.call(kept_1);
+                if (kept_1_1 && !kept_1_1.done && (_b = kept_1.return)) _b.call(kept_1);
             }
             finally { if (e_4) throw e_4.error; }
         }

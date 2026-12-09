@@ -4,9 +4,9 @@
  * applied to the models through an AnswerTarget, in the order of the JavaScript.
  */
 /** what the connector asks the hub to answer with */
-export declare type AnswerFormat = 'binary' | 'json' | 'javascript';
+export type AnswerFormat = 'binary' | 'json' | 'javascript';
 /** an answer read: the JavaScript of a hub that answers with it, or the operations of 4.4.0 */
-export declare type HubAnswer = string | {
+export type HubAnswer = string | {
     format: 'binary';
     data: Uint8Array;
 } | {

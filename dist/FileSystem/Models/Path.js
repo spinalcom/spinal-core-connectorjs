@@ -37,7 +37,7 @@ var __extends = (this && this.__extends) || (function () {
         d.prototype = b === null ? Object.create(b) : (__.prototype = b.prototype, new __());
     };
 })();
-exports.__esModule = true;
+Object.defineProperty(exports, "__esModule", { value: true });
 exports.Path = void 0;
 var Model_1 = require("../../Models/Model");
 var FileSystem_1 = require("../FileSystem");
@@ -63,7 +63,7 @@ var Path = /** @class */ (function (_super) {
         var size = (0, PathTransfer_1._fileSize)(file);
         _this.add_attr({
             remaining: size,
-            to_upload: size
+            to_upload: size,
         });
         return _this;
     }

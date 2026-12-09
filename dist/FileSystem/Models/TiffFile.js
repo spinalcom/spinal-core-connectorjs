@@ -37,7 +37,7 @@ var __extends = (this && this.__extends) || (function () {
         d.prototype = b === null ? Object.create(b) : (__.prototype = b.prototype, new __());
     };
 })();
-exports.__esModule = true;
+Object.defineProperty(exports, "__esModule", { value: true });
 exports.TiffFile = void 0;
 var File_1 = require("./File");
 var Ptr_1 = require("./Ptr");
@@ -65,7 +65,7 @@ var TiffFile = /** @class */ (function (_super) {
         var _this = _super.call(this, name, ptr_or_model, info) || this;
         _this.add_attr({
             _ptr_tiff: new Ptr_1.Ptr(ptr_tiff),
-            _has_been_converted: 0
+            _has_been_converted: 0,
         });
         return _this;
     }

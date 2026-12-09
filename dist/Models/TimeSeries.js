@@ -47,12 +47,12 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, P, ge
     });
 };
 var __generator = (this && this.__generator) || function (thisArg, body) {
-    var _ = { label: 0, sent: function() { if (t[0] & 1) throw t[1]; return t[1]; }, trys: [], ops: [] }, f, y, t, g;
-    return g = { next: verb(0), "throw": verb(1), "return": verb(2) }, typeof Symbol === "function" && (g[Symbol.iterator] = function() { return this; }), g;
+    var _ = { label: 0, sent: function() { if (t[0] & 1) throw t[1]; return t[1]; }, trys: [], ops: [] }, f, y, t, g = Object.create((typeof Iterator === "function" ? Iterator : Object).prototype);
+    return g.next = verb(0), g["throw"] = verb(1), g["return"] = verb(2), typeof Symbol === "function" && (g[Symbol.iterator] = function() { return this; }), g;
     function verb(n) { return function (v) { return step([n, v]); }; }
     function step(op) {
         if (f) throw new TypeError("Generator is already executing.");
-        while (_) try {
+        while (g && (g = 0, op[0] && (_ = 0)), _) try {
             if (f = 1, y && (t = op[0] & 2 ? y["return"] : op[0] ? y["throw"] || ((t = y["return"]) && t.call(y), 0) : y.next) && !(t = t.call(y, op[1])).done) return t;
             if (y = 0, t) op = [op[0] & 2, t.value];
             switch (op[0]) {
@@ -77,8 +77,9 @@ var __await = (this && this.__await) || function (v) { return this instanceof __
 var __asyncGenerator = (this && this.__asyncGenerator) || function (thisArg, _arguments, generator) {
     if (!Symbol.asyncIterator) throw new TypeError("Symbol.asyncIterator is not defined.");
     var g = generator.apply(thisArg, _arguments || []), i, q = [];
-    return i = {}, verb("next"), verb("throw"), verb("return"), i[Symbol.asyncIterator] = function () { return this; }, i;
-    function verb(n) { if (g[n]) i[n] = function (v) { return new Promise(function (a, b) { q.push([n, v, a, b]) > 1 || resume(n, v); }); }; }
+    return i = Object.create((typeof AsyncIterator === "function" ? AsyncIterator : Object).prototype), verb("next"), verb("throw"), verb("return", awaitReturn), i[Symbol.asyncIterator] = function () { return this; }, i;
+    function awaitReturn(f) { return function (v) { return Promise.resolve(v).then(f, reject); }; }
+    function verb(n, f) { if (g[n]) { i[n] = function (v) { return new Promise(function (a, b) { q.push([n, v, a, b]) > 1 || resume(n, v); }); }; if (f) i[n] = f(i[n]); } }
     function resume(n, v) { try { step(g[n](v)); } catch (e) { settle(q[0][3], e); } }
     function step(r) { r.value instanceof __await ? Promise.resolve(r.value.v).then(fulfill, reject) : settle(q[0][2], r); }
     function fulfill(value) { resume("next", value); }
@@ -112,7 +113,7 @@ var __read = (this && this.__read) || function (o, n) {
     }
     return ar;
 };
-exports.__esModule = true;
+Object.defineProperty(exports, "__esModule", { value: true });
 exports.TimeSeries = void 0;
 var FileSystem_1 = require("../FileSystem/FileSystem");
 var Model_1 = require("./Model");
@@ -125,7 +126,7 @@ var LETTER = {
     max: 'M',
     min: 'n',
     sum: 's',
-    count: 'c'
+    count: 'c',
 };
 /** how long values added wait to go in one command (ms) */
 var ADD_DELAY = 20;
@@ -174,7 +175,7 @@ var TimeSeries = /** @class */ (function (_super) {
             count: this.count,
             firstDate: this.firstDate,
             lastDate: this.lastDate,
-            lastValue: this.lastValue
+            lastValue: this.lastValue,
         };
     };
     /** the last value, as 1.x getCurrent gave it ({NaN, NaN} when empty) */
@@ -233,7 +234,7 @@ var TimeSeries = /** @class */ (function (_super) {
         catch (e_1_1) { e_1 = { error: e_1_1 }; }
         finally {
             try {
-                if (values_1_1 && !values_1_1.done && (_a = values_1["return"])) _a.call(values_1);
+                if (values_1_1 && !values_1_1.done && (_a = values_1.return)) _a.call(values_1);
             }
             finally { if (e_1) throw e_1.error; }
         }
@@ -244,12 +245,12 @@ var TimeSeries = /** @class */ (function (_super) {
         });
     };
     /** a page of the values from start to end included (at most limit, the hub's maximum when 0) */
-    TimeSeries.prototype.range = function (start, end, options) {
-        if (start === void 0) { start = 0; }
-        if (end === void 0) { end = Date.now(); }
-        if (options === void 0) { options = {}; }
-        return __awaiter(this, void 0, void 0, function () {
+    TimeSeries.prototype.range = function () {
+        return __awaiter(this, arguments, void 0, function (start, end, options) {
             var flags, flat, values, i;
+            if (start === void 0) { start = 0; }
+            if (end === void 0) { end = Date.now(); }
+            if (options === void 0) { options = {}; }
             return __generator(this, function (_a) {
                 switch (_a.label) {
                     case 0:
@@ -270,10 +271,10 @@ var TimeSeries = /** @class */ (function (_super) {
      * how long each value held from start to end (ms), sorted by value: the value before start counts from start, the
      * last one up to end, or now if it is earlier. For states (modes, alarms, booleans): how long each lasted
      */
-    TimeSeries.prototype.durations = function (start, end) {
-        if (end === void 0) { end = Date.now(); }
-        return __awaiter(this, void 0, void 0, function () {
+    TimeSeries.prototype.durations = function (start_1) {
+        return __awaiter(this, arguments, void 0, function (start, end) {
             var flat, out, i;
+            if (end === void 0) { end = Date.now(); }
             return __generator(this, function (_a) {
                 switch (_a.label) {
                     case 0: return [4 /*yield*/, this._ask('Q', "".concat(toMs(start), ",").concat(toMs(end), ",8,0"), true)];
@@ -293,13 +294,13 @@ var TimeSeries = /** @class */ (function (_super) {
         });
     };
     /** every value from start to end included, page after page */
-    TimeSeries.prototype.rangeGen = function (start, end, lastBeforeStart) {
-        if (start === void 0) { start = 0; }
-        if (end === void 0) { end = Date.now(); }
-        if (lastBeforeStart === void 0) { lastBeforeStart = false; }
-        return __asyncGenerator(this, arguments, function rangeGen_1() {
+    TimeSeries.prototype.rangeGen = function () {
+        return __asyncGenerator(this, arguments, function rangeGen_1(start, end, lastBeforeStart) {
             var page, _a, _b, v, e_2_1;
             var e_2, _c;
+            if (start === void 0) { start = 0; }
+            if (end === void 0) { end = Date.now(); }
+            if (lastBeforeStart === void 0) { lastBeforeStart = false; }
             return __generator(this, function (_d) {
                 switch (_d.label) {
                     case 0: return [4 /*yield*/, __await(this.range(start, end, { lastBeforeStart: lastBeforeStart }))];
@@ -328,7 +329,7 @@ var TimeSeries = /** @class */ (function (_super) {
                         return [3 /*break*/, 10];
                     case 9:
                         try {
-                            if (_b && !_b.done && (_c = _a["return"])) _c.call(_a);
+                            if (_b && !_b.done && (_c = _a.return)) _c.call(_a);
                         }
                         finally { if (e_2) throw e_2.error; }
                         return [7 /*endfinally*/];
@@ -365,11 +366,11 @@ var TimeSeries = /** @class */ (function (_super) {
         });
     };
     /** the UTC days with values (start of the day) and how many each has, from start to end */
-    TimeSeries.prototype.days = function (start, end) {
-        if (start === void 0) { start = 0; }
-        if (end === void 0) { end = Date.now(); }
-        return __awaiter(this, void 0, void 0, function () {
+    TimeSeries.prototype.days = function () {
+        return __awaiter(this, arguments, void 0, function (start, end) {
             var out, from, flags, page, i;
+            if (start === void 0) { start = 0; }
+            if (end === void 0) { end = Date.now(); }
             return __generator(this, function (_a) {
                 switch (_a.label) {
                     case 0:
@@ -538,7 +539,7 @@ var TimeSeries = /** @class */ (function (_super) {
                         catch (e_3_1) { e_3 = { error: e_3_1 }; }
                         finally {
                             try {
-                                if (waiters_1_1 && !waiters_1_1.done && (_a = waiters_1["return"])) _a.call(waiters_1);
+                                if (waiters_1_1 && !waiters_1_1.done && (_a = waiters_1.return)) _a.call(waiters_1);
                             }
                             finally { if (e_3) throw e_3.error; }
                         }
@@ -547,10 +548,10 @@ var TimeSeries = /** @class */ (function (_super) {
             });
         });
     };
-    TimeSeries.prototype._ask = function (letter, args, types) {
-        if (types === void 0) { types = false; }
-        return __awaiter(this, void 0, void 0, function () {
+    TimeSeries.prototype._ask = function (letter_1, args_1) {
+        return __awaiter(this, arguments, void 0, function (letter, args, types) {
             var fs, id;
+            if (types === void 0) { types = false; }
             return __generator(this, function (_a) {
                 switch (_a.label) {
                     case 0:

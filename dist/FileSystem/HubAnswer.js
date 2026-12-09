@@ -48,8 +48,12 @@ var __values = (this && this.__values) || function(o) {
     };
     throw new TypeError(s ? "Object is not iterable." : "Symbol.iterator is not defined.");
 };
-exports.__esModule = true;
-exports.applyJson = exports.applyBinary = exports.decimalValue = exports.readAnswer = exports.AnswerError = exports.JSON_CONTENT_TYPE = exports.BINARY_CONTENT_TYPE = void 0;
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.AnswerError = exports.JSON_CONTENT_TYPE = exports.BINARY_CONTENT_TYPE = void 0;
+exports.readAnswer = readAnswer;
+exports.decimalValue = decimalValue;
+exports.applyBinary = applyBinary;
+exports.applyJson = applyJson;
 exports.BINARY_CONTENT_TYPE = 'application/x-spinal-answer';
 exports.JSON_CONTENT_TYPE = 'application/json';
 /** a malformed answer: the operations before the fault are applied */
@@ -100,7 +104,6 @@ function readAnswer(contentType, body) {
     }
     return text;
 }
-exports.readAnswer = readAnswer;
 var TWO_32 = 4294967296;
 var TWO_53 = 9007199254740992;
 // exact doubles
@@ -122,7 +125,6 @@ function decimalValue(man, exp, manText) {
     }
     return Number((manText === undefined ? String(man) : manText) + 'e' + exp);
 }
-exports.decimalValue = decimalValue;
 /** the decimal digits of hi * 2^32 + lo (unsigned), exact: 16-bit limbs divided by 10000 */
 function u64Decimal(hi, lo) {
     var limbs = [hi >>> 16, hi & 0xffff, lo >>> 16, lo & 0xffff];
@@ -418,7 +420,6 @@ function applyBinary(data, target) {
     }
     return missing;
 }
-exports.applyBinary = applyBinary;
 var isId = function (x) { return typeof x === 'number' && x >= 0 && x === Math.floor(x); };
 /**
  * Applies a JSON answer (version 1): the session, the temporary ids, the order of the changes, every creation, every
@@ -454,7 +455,7 @@ function applyJson(doc, target) {
     catch (e_1_1) { e_1 = { error: e_1_1 }; }
     finally {
         try {
-            if (_m && !_m.done && (_a = _l["return"])) _a.call(_l);
+            if (_m && !_m.done && (_a = _l.return)) _a.call(_l);
         }
         finally { if (e_1) throw e_1.error; }
     }
@@ -470,7 +471,7 @@ function applyJson(doc, target) {
     catch (e_2_1) { e_2 = { error: e_2_1 }; }
     finally {
         try {
-            if (_p && !_p.done && (_b = _o["return"])) _b.call(_o);
+            if (_p && !_p.done && (_b = _o.return)) _b.call(_o);
         }
         finally { if (e_2) throw e_2.error; }
     }
@@ -487,7 +488,7 @@ function applyJson(doc, target) {
     catch (e_3_1) { e_3 = { error: e_3_1 }; }
     finally {
         try {
-            if (_r && !_r.done && (_c = _q["return"])) _c.call(_q);
+            if (_r && !_r.done && (_c = _q.return)) _c.call(_q);
         }
         finally { if (e_3) throw e_3.error; }
     }
@@ -510,7 +511,7 @@ function applyJson(doc, target) {
     catch (e_4_1) { e_4 = { error: e_4_1 }; }
     finally {
         try {
-            if (_t && !_t.done && (_d = _s["return"])) _d.call(_s);
+            if (_t && !_t.done && (_d = _s.return)) _d.call(_s);
         }
         finally { if (e_4) throw e_4.error; }
     }
@@ -531,7 +532,7 @@ function applyJson(doc, target) {
     catch (e_5_1) { e_5 = { error: e_5_1 }; }
     finally {
         try {
-            if (_v && !_v.done && (_e = _u["return"])) _e.call(_u);
+            if (_v && !_v.done && (_e = _u.return)) _e.call(_u);
         }
         finally { if (e_5) throw e_5.error; }
     }
@@ -548,7 +549,7 @@ function applyJson(doc, target) {
     catch (e_6_1) { e_6 = { error: e_6_1 }; }
     finally {
         try {
-            if (_x && !_x.done && (_f = _w["return"])) _f.call(_w);
+            if (_x && !_x.done && (_f = _w.return)) _f.call(_w);
         }
         finally { if (e_6) throw e_6.error; }
     }
@@ -566,7 +567,7 @@ function applyJson(doc, target) {
     catch (e_7_1) { e_7 = { error: e_7_1 }; }
     finally {
         try {
-            if (_z && !_z.done && (_g = _y["return"])) _g.call(_y);
+            if (_z && !_z.done && (_g = _y.return)) _g.call(_y);
         }
         finally { if (e_7) throw e_7.error; }
     }
@@ -584,7 +585,7 @@ function applyJson(doc, target) {
     catch (e_8_1) { e_8 = { error: e_8_1 }; }
     finally {
         try {
-            if (models_1_1 && !models_1_1.done && (_h = models_1["return"])) _h.call(models_1);
+            if (models_1_1 && !models_1_1.done && (_h = models_1.return)) _h.call(models_1);
         }
         finally { if (e_8) throw e_8.error; }
     }
@@ -641,7 +642,7 @@ function applyJson(doc, target) {
     catch (e_9_1) { e_9 = { error: e_9_1 }; }
     finally {
         try {
-            if (models_2_1 && !models_2_1.done && (_j = models_2["return"])) _j.call(models_2);
+            if (models_2_1 && !models_2_1.done && (_j = models_2.return)) _j.call(models_2);
         }
         finally { if (e_9) throw e_9.error; }
     }
@@ -656,7 +657,7 @@ function applyJson(doc, target) {
     catch (e_10_1) { e_10 = { error: e_10_1 }; }
     finally {
         try {
-            if (_1 && !_1.done && (_k = _0["return"])) _k.call(_0);
+            if (_1 && !_1.done && (_k = _0.return)) _k.call(_0);
         }
         finally { if (e_10) throw e_10.error; }
     }
@@ -664,5 +665,4 @@ function applyJson(doc, target) {
         target.poll(doc.p);
     return missing;
 }
-exports.applyJson = applyJson;
 //# sourceMappingURL=HubAnswer.js.map

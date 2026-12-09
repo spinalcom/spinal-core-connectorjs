@@ -22,7 +22,7 @@
  * with this file. If not, see
  * <http://resources.spinalcom.com/licenses.pdf>.
  */
-exports.__esModule = true;
+Object.defineProperty(exports, "__esModule", { value: true });
 exports.ModelArrays = void 0;
 var NO_NAMES = Object.freeze([]);
 var root = { names: NO_NAMES, next: undefined };

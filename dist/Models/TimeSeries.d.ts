@@ -1,9 +1,9 @@
 import type { IFsData } from '../interfaces/IFsData';
 import { Model } from './Model';
 /** the values of a series: numbers, booleans or texts (set when it is created) */
-export declare type TimeSeriesKind = 'number' | 'boolean' | 'text';
+export type TimeSeriesKind = 'number' | 'boolean' | 'text';
 /** the value type of each kind */
-export declare type TimeSeriesValueOf<K extends TimeSeriesKind> = K extends 'text' ? string : K extends 'boolean' ? boolean : number;
+export type TimeSeriesValueOf<K extends TimeSeriesKind> = K extends 'text' ? string : K extends 'boolean' ? boolean : number;
 /** a date (ms since 1970) and its value (a boolean series: NaN when unknown) */
 export interface TimeSeriesValue<V = number> {
     date: number;
@@ -20,7 +20,7 @@ export interface TimeSeriesDuration<V = number> {
     duration: number;
 }
 /** the figures the hub computes on a range (SpinalHub docs/feature-timeseries.md) */
-export declare type TimeSeriesFigure = 'mean' | 'meanPositive' | 'integral' | 'max' | 'min' | 'sum' | 'count';
+export type TimeSeriesFigure = 'mean' | 'meanPositive' | 'integral' | 'max' | 'min' | 'sum' | 'count';
 /**
  * A time series kept by the hub (SpinalHub 4.5.0, feature "timeseries"): the hub holds the values, this model only
  * its state (retention, count, first date, last date and value), updated by the hub at each round where values were

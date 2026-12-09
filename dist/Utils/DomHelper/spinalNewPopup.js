@@ -22,8 +22,8 @@
  * with this file. If not, see
  * <http://resources.spinalcom.com/licenses.pdf>.
  */
-exports.__esModule = true;
-exports.spinalNewPopup = void 0;
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.spinalNewPopup = spinalNewPopup;
 var newDomElement_1 = require("./newDomElement");
 var _index_current_popup = 10000;
 /**
@@ -75,8 +75,8 @@ function spinalNewPopup(title, params) {
                 right: 0,
                 background: params.fixed_opacity || '#000',
                 opacity: params.fixed_opacity || 0,
-                zIndex: _index_current_popup
-            }
+                zIndex: _index_current_popup,
+            },
         });
     }
     var clientX = params.event != null && params.event.clientX
@@ -153,8 +153,8 @@ function spinalNewPopup(title, params) {
             background: '#e5e5e5',
             resize: 'both',
             overflow: 'auto',
-            paddingBottom: '8px'
-        }
+            paddingBottom: '8px',
+        },
     });
     _index_current_popup += 2;
     (0, newDomElement_1.newDomElement)({
@@ -165,7 +165,7 @@ function spinalNewPopup(title, params) {
             float: 'right',
             marginRight: '4px',
             marginTop: '4px',
-            cursor: 'pointer'
+            cursor: 'pointer',
         },
         onmousedown: function (evt) {
             if (typeof params.onclose === 'function') {
@@ -175,7 +175,7 @@ function spinalNewPopup(title, params) {
                 document.body.removeChild(b);
             }
             document.body.removeChild(w);
-        }
+        },
     });
     if (title) {
         (0, newDomElement_1.newDomElement)({
@@ -189,7 +189,7 @@ function spinalNewPopup(title, params) {
                 fontSize: '12px',
                 borderBottom: 'thin solid black',
                 cursor: 'pointer',
-                color: 'white'
+                color: 'white',
             },
             onmousedown: function (evt) {
                 old_x = evt.clientX;
@@ -201,7 +201,7 @@ function spinalNewPopup(title, params) {
                 return typeof evt.preventDefault === 'function'
                     ? evt.preventDefault()
                     : void 0;
-            }
+            },
         });
     }
     var res = (0, newDomElement_1.newDomElement)({
@@ -210,15 +210,14 @@ function spinalNewPopup(title, params) {
         style: {
             padding: '6px',
             height: '100%',
-            color: '#262626'
-        }
+            color: '#262626',
+        },
     });
     if (params.child != null) {
         res.appendChild(params.child);
     }
     return res;
 }
-exports.spinalNewPopup = spinalNewPopup;
 globalThis.spinal_new_popup = spinalNewPopup;
 globalThis.spinalNewPopup = spinalNewPopup;
 //# sourceMappingURL=spinalNewPopup.js.map

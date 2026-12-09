@@ -43,12 +43,12 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, P, ge
     });
 };
 var __generator = (this && this.__generator) || function (thisArg, body) {
-    var _ = { label: 0, sent: function() { if (t[0] & 1) throw t[1]; return t[1]; }, trys: [], ops: [] }, f, y, t, g;
-    return g = { next: verb(0), "throw": verb(1), "return": verb(2) }, typeof Symbol === "function" && (g[Symbol.iterator] = function() { return this; }), g;
+    var _ = { label: 0, sent: function() { if (t[0] & 1) throw t[1]; return t[1]; }, trys: [], ops: [] }, f, y, t, g = Object.create((typeof Iterator === "function" ? Iterator : Object).prototype);
+    return g.next = verb(0), g["throw"] = verb(1), g["return"] = verb(2), typeof Symbol === "function" && (g[Symbol.iterator] = function() { return this; }), g;
     function verb(n) { return function (v) { return step([n, v]); }; }
     function step(op) {
         if (f) throw new TypeError("Generator is already executing.");
-        while (_) try {
+        while (g && (g = 0, op[0] && (_ = 0)), _) try {
             if (f = 1, y && (t = op[0] & 2 ? y["return"] : op[0] ? y["throw"] || ((t = y["return"]) && t.call(y), 0) : y.next) && !(t = t.call(y, op[1])).done) return t;
             if (y = 0, t) op = [op[0] & 2, t.value];
             switch (op[0]) {
@@ -96,7 +96,10 @@ var __read = (this && this.__read) || function (o, n) {
     }
     return ar;
 };
-exports.__esModule = true;
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
+Object.defineProperty(exports, "__esModule", { value: true });
 exports.FileSystem = void 0;
 var ModelProcessManager_1 = require("../ModelProcessManager");
 var ModelArrays_1 = require("../Models/ModelArrays");
@@ -107,7 +110,7 @@ var ModelTable_1 = require("./ModelTable");
 var PathTransfer_1 = require("./PathTransfer");
 var HubAnswer_1 = require("./HubAnswer");
 var HubCommands_1 = require("./HubCommands");
-var axios_1 = require("axios");
+var axios_1 = __importDefault(require("axios"));
 var SpinalEventEmitter_1 = require("../Utils/SpinalEventEmitter");
 var debounce = require("lodash.debounce");
 var EventConnectorJS;
@@ -173,8 +176,8 @@ var FileSystem = /** @class */ (function () {
         else {
             FileSystem._insts[this._num_inst]._session_num = sessionId;
         }
-        this._axiosInst = axios_1["default"].create(__assign({ headers: {
-                authorization: this._accessToken
+        this._axiosInst = axios_1.default.create(__assign({ headers: {
+                authorization: this._accessToken,
             }, maxBodyLength: Infinity, maxContentLength: Infinity }, FileSystem._get_keep_alive_agents()));
         // the credentials open a new session when the hub restarts
         this._hub = new HubConnection_1.HubConnection(this, userid, password);
@@ -185,7 +188,7 @@ var FileSystem = /** @class */ (function () {
         var f = FileSystem._series_callbacks.get(cb);
         if (f === undefined)
             return;
-        FileSystem._series_callbacks["delete"](cb);
+        FileSystem._series_callbacks.delete(cb);
         FileSystem._safely(function () { return f(values, more, false); });
     };
     /** the answer to the figures of a time series (also called by the JavaScript answers) */
@@ -285,7 +288,7 @@ var FileSystem = /** @class */ (function () {
                 maxFreeSockets: 16,
                 // an idle connection is closed before the hub closes it (after 3 minutes) : a request sent on it as
                 // the hub closes it gets no answer (socket hang up)
-                timeout: 60000
+                timeout: 60000,
             };
             var http = require('http');
             var https = require('https');
@@ -298,7 +301,7 @@ var FileSystem = /** @class */ (function () {
         }
         return {
             httpAgent: FileSystem._httpAgent,
-            httpsAgent: FileSystem._httpsAgent
+            httpsAgent: FileSystem._httpsAgent,
         };
     };
     /**
@@ -520,7 +523,7 @@ var FileSystem = /** @class */ (function () {
         catch (e_1_1) { e_1 = { error: e_1_1 }; }
         finally {
             try {
-                if (_d && !_d.done && (_a = _b["return"])) _a.call(_b);
+                if (_d && !_d.done && (_a = _b.return)) _a.call(_b);
             }
             finally { if (e_1) throw e_1.error; }
         }
@@ -585,7 +588,7 @@ var FileSystem = /** @class */ (function () {
                         catch (e_2_1) { e_2 = { error: e_2_1 }; }
                         finally {
                             try {
-                                if (takers_1_1 && !takers_1_1.done && (_a = takers_1["return"])) _a.call(takers_1);
+                                if (takers_1_1 && !takers_1_1.done && (_a = takers_1.return)) _a.call(takers_1);
                             }
                             finally { if (e_2) throw e_2.error; }
                         }
@@ -700,7 +703,7 @@ var FileSystem = /** @class */ (function () {
                 catch (e_5_1) { e_5 = { error: e_5_1 }; }
                 finally {
                     try {
-                        if (_d && !_d.done && (_a = _b["return"])) _a.call(_b);
+                        if (_d && !_d.done && (_a = _b.return)) _a.call(_b);
                     }
                     finally { if (e_5) throw e_5.error; }
                 }
@@ -754,7 +757,7 @@ var FileSystem = /** @class */ (function () {
                     values: function (id) {
                         var m = FileSystem._models.get(id);
                         return order === undefined ? m : order.values(id, m);
-                    }
+                    },
                 };
                 var missing = responseText.format === 'binary' ? (0, HubAnswer_1.applyBinary)(responseText.data, target) : (0, HubAnswer_1.applyJson)(responseText.data, target);
                 if (missing > 0)
@@ -789,7 +792,7 @@ var FileSystem = /** @class */ (function () {
         catch (e_3_1) { e_3 = { error: e_3_1 }; }
         finally {
             try {
-                if (created_1_1 && !created_1_1.done && (_a = created_1["return"])) _a.call(created_1);
+                if (created_1_1 && !created_1_1.done && (_a = created_1.return)) _a.call(created_1);
             }
             finally { if (e_3) throw e_3.error; }
         }
@@ -803,7 +806,7 @@ var FileSystem = /** @class */ (function () {
             // a range / figures command refused (a wrong id, a node that is no time series)
             var series = FileSystem._series_callbacks.get(nbCb);
             if (series !== undefined) {
-                FileSystem._series_callbacks["delete"](nbCb);
+                FileSystem._series_callbacks.delete(nbCb);
                 FileSystem._safely(function () { return series([], false, true); });
                 return "continue";
             }
@@ -840,7 +843,7 @@ var FileSystem = /** @class */ (function () {
         catch (e_4_1) { e_4 = { error: e_4_1 }; }
         finally {
             try {
-                if (_c_1_1 && !_c_1_1.done && (_b = _c_1["return"])) _b.call(_c_1);
+                if (_c_1_1 && !_c_1_1.done && (_b = _c_1.return)) _b.call(_c_1);
             }
             finally { if (e_4) throw e_4.error; }
         }
@@ -1017,16 +1020,16 @@ var FileSystem = /** @class */ (function () {
                         {
                             txt: 'reload page',
                             click: window.location.reload.bind(window.location),
-                            backgroundColor: '#ff5b57'
+                            backgroundColor: '#ff5b57',
                         },
                         {
                             txt: 'close',
                             backgroundColor: '#348fe2',
                             click: function () {
                                 return FileSystem.popup.hide();
-                            }
+                            },
                         },
-                    ]
+                    ],
                 });
             }
             else {
@@ -1196,7 +1199,7 @@ var FileSystem = /** @class */ (function () {
                     p = FileSystem._files_to_upload[tmp_id];
                     delete FileSystem._files_to_upload[tmp_id];
                     // sent through interruptions ; a failure is logged and kept in p.upload_error
-                    (0, PathTransfer_1.uploadPath)(p, FileSystem.get_inst())["catch"](function () { return undefined; });
+                    (0, PathTransfer_1.uploadPath)(p, FileSystem.get_inst()).catch(function () { return undefined; });
                 }
                 return [2 /*return*/];
             });
@@ -1304,7 +1307,7 @@ var FileSystem = /** @class */ (function () {
                 if (nb_model >= FileSystem.send_model_limit || FileSystem._written_size(out) >= budget)
                     break;
                 nb_model++;
-                FileSystem._objects_to_send["delete"](id);
+                FileSystem._objects_to_send.delete(id);
                 out.taken.push(model);
                 try {
                     model._get_fs_data(out);
@@ -1325,7 +1328,7 @@ var FileSystem = /** @class */ (function () {
         catch (e_6_1) { e_6 = { error: e_6_1 }; }
         finally {
             try {
-                if (_f && !_f.done && (_a = _e["return"])) _a.call(_e);
+                if (_f && !_f.done && (_a = _e.return)) _a.call(_e);
             }
             finally { if (e_6) throw e_6.error; }
         }
@@ -1339,7 +1342,7 @@ var FileSystem = /** @class */ (function () {
         catch (e_7_1) { e_7 = { error: e_7_1 }; }
         finally {
             try {
-                if (_j && !_j.done && (_b = _h["return"])) _b.call(_h);
+                if (_j && !_j.done && (_b = _h.return)) _b.call(_h);
             }
             finally { if (e_7) throw e_7.error; }
         }

@@ -49,7 +49,7 @@ var __read = (this && this.__read) || function (o, n) {
     }
     return ar;
 };
-exports.__esModule = true;
+Object.defineProperty(exports, "__esModule", { value: true });
 exports.ModelProcessManager = void 0;
 var Bool_1 = require("./Models/Bool");
 var Lst_1 = require("./Models/Lst");
@@ -85,16 +85,17 @@ var ModelProcessManager = /** @class */ (function () {
      * @return {*}  {string}
      */
     ModelProcessManager.get_object_class = function (obj) {
-        if (obj === null || obj === void 0 ? void 0 : obj.constructor) {
-            if ('_constructorName' in obj.constructor)
-                // @ts-ignore
-                return obj.constructor._constructorName;
-            if ('name' in obj.constructor)
-                return obj.constructor.name;
-            if ('toString' in obj.constructor) {
-                var arr = obj.constructor.toString().match(/class\s*(\w+)/);
+        // any: the 'in' checks below would narrow a Function down to never
+        var ctor = obj === null || obj === void 0 ? void 0 : obj.constructor;
+        if (ctor) {
+            if ('_constructorName' in ctor)
+                return ctor._constructorName;
+            if ('name' in ctor)
+                return ctor.name;
+            if ('toString' in ctor) {
+                var arr = ctor.toString().match(/class\s*(\w+)/);
                 if (!arr) {
-                    arr = obj.constructor.toString().match(/function\s*(\w+)/);
+                    arr = ctor.toString().match(/function\s*(\w+)/);
                 }
                 if ((arr === null || arr === void 0 ? void 0 : arr.length) === 2) {
                     return arr[1];
@@ -164,7 +165,7 @@ var ModelProcessManager = /** @class */ (function () {
                 catch (e_1_1) { e_1 = { error: e_1_1 }; }
                 finally {
                     try {
-                        if (l_1_1 && !l_1_1.done && (_a = l_1["return"])) _a.call(l_1);
+                        if (l_1_1 && !l_1_1.done && (_a = l_1.return)) _a.call(l_1);
                     }
                     finally { if (e_1) throw e_1.error; }
                 }
@@ -218,14 +219,14 @@ var ModelProcessManager = /** @class */ (function () {
                         var process_1 = _j.value;
                         processes.set(process_1.process_id, {
                             value: process_1,
-                            force: false
+                            force: false,
                         });
                     }
                 }
                 catch (e_3_1) { e_3 = { error: e_3_1 }; }
                 finally {
                     try {
-                        if (_j && !_j.done && (_b = _h["return"])) _b.call(_h);
+                        if (_j && !_j.done && (_b = _h.return)) _b.call(_h);
                     }
                     finally { if (e_3) throw e_3.error; }
                 }
@@ -234,7 +235,7 @@ var ModelProcessManager = /** @class */ (function () {
         catch (e_2_1) { e_2 = { error: e_2_1 }; }
         finally {
             try {
-                if (_f && !_f.done && (_a = _e["return"])) _a.call(_e);
+                if (_f && !_f.done && (_a = _e.return)) _a.call(_e);
             }
             finally { if (e_2) throw e_2.error; }
         }
@@ -243,14 +244,14 @@ var ModelProcessManager = /** @class */ (function () {
                 var _m = __read(_l.value, 2), id = _m[0], process_2 = _m[1];
                 processes.set(id, {
                     value: process_2,
-                    force: true
+                    force: true,
                 });
             }
         }
         catch (e_4_1) { e_4 = { error: e_4_1 }; }
         finally {
             try {
-                if (_l && !_l.done && (_c = _k["return"])) _c.call(_k);
+                if (_l && !_l.done && (_c = _k.return)) _c.call(_k);
             }
             finally { if (e_4) throw e_4.error; }
         }
@@ -268,7 +269,7 @@ var ModelProcessManager = /** @class */ (function () {
         catch (e_5_1) { e_5 = { error: e_5_1 }; }
         finally {
             try {
-                if (processes_1_1 && !processes_1_1.done && (_d = processes_1["return"])) _d.call(processes_1);
+                if (processes_1_1 && !processes_1_1.done && (_d = processes_1.return)) _d.call(processes_1);
             }
             finally { if (e_5) throw e_5.error; }
         }
@@ -290,7 +291,7 @@ var ModelProcessManager = /** @class */ (function () {
     ModelProcessManager._force_m = false;
     ModelProcessManager._def = {};
     ModelProcessManager.spinal = {
-        version: '2.5.22'
+        version: '2.5.22',
     };
     return ModelProcessManager;
 }());

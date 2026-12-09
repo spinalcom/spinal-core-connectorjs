@@ -56,7 +56,7 @@ export declare class File<T extends Model = any> extends Model {
      */
     load(callback?: SpinalLoadCallBack<T>): void;
 }
-declare type _File<T extends Model = any> = File<T>;
+type _File<T extends Model = any> = File<T>;
 declare global {
     export namespace spinal {
         type File<T extends Model = any> = _File<T>;

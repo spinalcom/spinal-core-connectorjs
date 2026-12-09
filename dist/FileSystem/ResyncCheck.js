@@ -49,7 +49,7 @@ var __read = (this && this.__read) || function (o, n) {
     }
     return ar;
 };
-exports.__esModule = true;
+Object.defineProperty(exports, "__esModule", { value: true });
 exports.ResyncCheck = void 0;
 var ResyncHash_1 = require("./ResyncHash");
 /**
@@ -85,7 +85,7 @@ var ResyncCheck = /** @class */ (function () {
             changedByOthers: 0,
             changedHere: 0,
             noVerdict: 0,
-            examples: []
+            examples: [],
         };
         this.walk = new ResyncHash_1.BranchWalk(minBranch, chunks);
         this.result.mode = mode;
@@ -113,7 +113,7 @@ var ResyncCheck = /** @class */ (function () {
         catch (e_1_1) { e_1 = { error: e_1_1 }; }
         finally {
             try {
-                if (branches_1_1 && !branches_1_1.done && (_a = branches_1["return"])) _a.call(branches_1);
+                if (branches_1_1 && !branches_1_1.done && (_a = branches_1.return)) _a.call(branches_1);
             }
             finally { if (e_1) throw e_1.error; }
         }
@@ -148,7 +148,7 @@ var ResyncCheck = /** @class */ (function () {
         catch (e_2_1) { e_2 = { error: e_2_1 }; }
         finally {
             try {
-                if (ids_1_1 && !ids_1_1.done && (_a = ids_1["return"])) _a.call(ids_1);
+                if (ids_1_1 && !ids_1_1.done && (_a = ids_1.return)) _a.call(ids_1);
             }
             finally { if (e_2) throw e_2.error; }
         }
@@ -166,7 +166,7 @@ var ResyncCheck = /** @class */ (function () {
         catch (e_3_1) { e_3 = { error: e_3_1 }; }
         finally {
             try {
-                if (chunks_1_1 && !chunks_1_1.done && (_a = chunks_1["return"])) _a.call(chunks_1);
+                if (chunks_1_1 && !chunks_1_1.done && (_a = chunks_1.return)) _a.call(chunks_1);
             }
             finally { if (e_3) throw e_3.error; }
         }
@@ -183,8 +183,8 @@ var ResyncCheck = /** @class */ (function () {
     ResyncCheck.prototype.loaded = function (cb) {
         var load = this.loads.get(cb);
         var same = this.verdicts.get(cb);
-        this.loads["delete"](cb);
-        this.verdicts["delete"](cb);
+        this.loads.delete(cb);
+        this.verdicts.delete(cb);
         if (load === undefined)
             return;
         if (same === undefined) {

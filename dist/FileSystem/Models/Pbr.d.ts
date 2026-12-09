@@ -20,7 +20,7 @@ export declare class Pbr<T extends Model = any> extends Ptr<T> {
      */
     constructor(model?: any);
 }
-declare type _Pbr<T extends Model = any> = Pbr<T>;
+type _Pbr<T extends Model = any> = Pbr<T>;
 declare global {
     export namespace spinal {
         type Pbr<T extends Model = any> = _Pbr<T>;

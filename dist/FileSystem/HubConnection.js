@@ -43,12 +43,12 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, P, ge
     });
 };
 var __generator = (this && this.__generator) || function (thisArg, body) {
-    var _ = { label: 0, sent: function() { if (t[0] & 1) throw t[1]; return t[1]; }, trys: [], ops: [] }, f, y, t, g;
-    return g = { next: verb(0), "throw": verb(1), "return": verb(2) }, typeof Symbol === "function" && (g[Symbol.iterator] = function() { return this; }), g;
+    var _ = { label: 0, sent: function() { if (t[0] & 1) throw t[1]; return t[1]; }, trys: [], ops: [] }, f, y, t, g = Object.create((typeof Iterator === "function" ? Iterator : Object).prototype);
+    return g.next = verb(0), g["throw"] = verb(1), g["return"] = verb(2), typeof Symbol === "function" && (g[Symbol.iterator] = function() { return this; }), g;
     function verb(n) { return function (v) { return step([n, v]); }; }
     function step(op) {
         if (f) throw new TypeError("Generator is already executing.");
-        while (_) try {
+        while (g && (g = 0, op[0] && (_ = 0)), _) try {
             if (f = 1, y && (t = op[0] & 2 ? y["return"] : op[0] ? y["throw"] || ((t = y["return"]) && t.call(y), 0) : y.next) && !(t = t.call(y, op[1])).done) return t;
             if (y = 0, t) op = [op[0] & 2, t.value];
             switch (op[0]) {
@@ -105,7 +105,7 @@ var __values = (this && this.__values) || function(o) {
     };
     throw new TypeError(s ? "Object is not iterable." : "Symbol.iterator is not defined.");
 };
-exports.__esModule = true;
+Object.defineProperty(exports, "__esModule", { value: true });
 exports.HubConnection = void 0;
 var getUrlPath_1 = require("../Utils/getUrlPath");
 var waitTimeout_1 = require("../Utils/waitTimeout");
@@ -223,7 +223,7 @@ var HubConnection = /** @class */ (function () {
             disconnections: this.disconnections,
             sessionsOpened: this.sessionsOpened,
             lastError: this.lastError,
-            lastResync: this.lastResync
+            lastResync: this.lastResync,
         };
     };
     /** the changes for this hub can be written in binary or JSON (FileSystem.request_format) */
@@ -381,7 +381,7 @@ var HubConnection = /** @class */ (function () {
                             registered: (resent ? resent.registered : []).concat(changes ? changes.registered : []),
                             taken: (resent ? resent.taken : []).concat(changes && changes.taken ? changes.taken : []),
                             timeout: resent ? resent.timeout : FileSystem_1.FileSystem.send_timeout > 0 ? Math.max(FileSystem_1.FileSystem.send_timeout, this.sendTimeout) : 0,
-                            tooLarge: alone
+                            tooLarge: alone,
                         };
                         // the pushes of these models wait for this answer (4.4.0)
                         this.order.sending(attempt.taken);
@@ -498,7 +498,7 @@ var HubConnection = /** @class */ (function () {
         var e_1, _a, e_2, _b;
         if (FileSystem_1.FileSystem.replay_window > 0) {
             // moved to the end : the map stays sorted by date
-            this.recentChanges["delete"](model);
+            this.recentChanges.delete(model);
             this.recentChanges.set(model, Date.now());
             // counted from the last answer of the hub : while it does not answer, the
             // changes made just before it stopped are kept for the replay
@@ -508,13 +508,13 @@ var HubConnection = /** @class */ (function () {
                     var _e = __read(_d.value, 2), oldest = _e[0], at = _e[1];
                     if (at >= keepFrom)
                         break;
-                    this.recentChanges["delete"](oldest);
+                    this.recentChanges.delete(oldest);
                 }
             }
             catch (e_1_1) { e_1 = { error: e_1_1 }; }
             finally {
                 try {
-                    if (_d && !_d.done && (_a = _c["return"])) _a.call(_c);
+                    if (_d && !_d.done && (_a = _c.return)) _a.call(_c);
                 }
                 finally { if (e_1) throw e_1.error; }
             }
@@ -523,7 +523,7 @@ var HubConnection = /** @class */ (function () {
                     var _h = __read(_g.value, 2), oldest = _h[0], tracked = _h[1];
                     if (tracked.at >= keepFrom)
                         break;
-                    this.tracked["delete"](oldest);
+                    this.tracked.delete(oldest);
                     // still changed lately : moved to the end, with its base
                     if (this.recentChanges.has(oldest) || this.held.has(oldest)) {
                         tracked.at = Date.now();
@@ -534,7 +534,7 @@ var HubConnection = /** @class */ (function () {
             catch (e_2_1) { e_2 = { error: e_2_1 }; }
             finally {
                 try {
-                    if (_g && !_g.done && (_b = _f["return"])) _b.call(_f);
+                    if (_g && !_g.done && (_b = _f.return)) _b.call(_f);
                 }
                 finally { if (e_2) throw e_2.error; }
             }
@@ -561,7 +561,7 @@ var HubConnection = /** @class */ (function () {
             base: base,
             baseFingerprint: baseFingerprint,
             rebase: false,
-            known: new Set([baseFingerprint])
+            known: new Set([baseFingerprint]),
         });
     };
     /** called by FileSystem.signal_change for a change the hub sent */
@@ -597,7 +597,7 @@ var HubConnection = /** @class */ (function () {
             var mine = model === undefined ? undefined : this_2.held.get(model);
             if (mine === undefined)
                 return "continue";
-            this_2.held["delete"](model);
+            this_2.held.delete(model);
             safely(function () { return _this.settle(model, mine); }, 'merging a change with the state of the hub');
         };
         var this_2 = this;
@@ -610,7 +610,7 @@ var HubConnection = /** @class */ (function () {
         catch (e_3_1) { e_3 = { error: e_3_1 }; }
         finally {
             try {
-                if (ids_1_1 && !ids_1_1.done && (_a = ids_1["return"])) _a.call(ids_1);
+                if (ids_1_1 && !ids_1_1.done && (_a = ids_1.return)) _a.call(ids_1);
             }
             finally { if (e_3) throw e_3.error; }
         }
@@ -633,13 +633,13 @@ var HubConnection = /** @class */ (function () {
                 for (var _b = __values(this.localChanges), _c = _b.next(); !_c.done; _c = _b.next()) {
                     var _d = __read(_c.value, 2), model = _d[0], tick = _d[1];
                     if (tick <= protectFrom)
-                        this.localChanges["delete"](model);
+                        this.localChanges.delete(model);
                 }
             }
             catch (e_4_1) { e_4 = { error: e_4_1 }; }
             finally {
                 try {
-                    if (_c && !_c.done && (_a = _b["return"])) _a.call(_b);
+                    if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
                 }
                 finally { if (e_4) throw e_4.error; }
             }
@@ -668,7 +668,7 @@ var HubConnection = /** @class */ (function () {
         catch (e_5_1) { e_5 = { error: e_5_1 }; }
         finally {
             try {
-                if (_c && !_c.done && (_a = _b["return"])) _a.call(_b);
+                if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
             }
             finally { if (e_5) throw e_5.error; }
         }
@@ -777,7 +777,7 @@ var HubConnection = /** @class */ (function () {
         catch (e_6_1) { e_6 = { error: e_6_1 }; }
         finally {
             try {
-                if (_c && !_c.done && (_a = _b["return"])) _a.call(_b);
+                if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
             }
             finally { if (e_6) throw e_6.error; }
         }
@@ -929,7 +929,7 @@ var HubConnection = /** @class */ (function () {
             if (tracked.rebase)
                 rebase(tracked, model);
             _this.held.set(model, snapshot(model));
-            FileSystem_1.FileSystem._objects_to_send["delete"](model.model_id);
+            FileSystem_1.FileSystem._objects_to_send.delete(model.model_id);
             held++;
         };
         // the pushes and removes waiting as list operations merge on a hub that takes them (list-ops) : sent
@@ -947,7 +947,7 @@ var HubConnection = /** @class */ (function () {
         catch (e_7_1) { e_7 = { error: e_7_1 }; }
         finally {
             try {
-                if (_d && !_d.done && (_a = _c["return"])) _a.call(_c);
+                if (_d && !_d.done && (_a = _c.return)) _a.call(_c);
             }
             finally { if (e_7) throw e_7.error; }
         }
@@ -961,7 +961,7 @@ var HubConnection = /** @class */ (function () {
         catch (e_8_1) { e_8 = { error: e_8_1 }; }
         finally {
             try {
-                if (_f && !_f.done && (_b = _e["return"])) _b.call(_e);
+                if (_f && !_f.done && (_b = _e.return)) _b.call(_e);
             }
             finally { if (e_8) throw e_8.error; }
         }
@@ -1042,7 +1042,7 @@ var HubConnection = /** @class */ (function () {
         catch (e_9_1) { e_9 = { error: e_9_1 }; }
         finally {
             try {
-                if (_c && !_c.done && (_a = _b["return"])) _a.call(_b);
+                if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
             }
             finally { if (e_9) throw e_9.error; }
         }
@@ -1134,7 +1134,7 @@ var HubConnection = /** @class */ (function () {
                         catch (e_10_1) { e_10 = { error: e_10_1 }; }
                         finally {
                             try {
-                                if (_b && !_b.done && (_d = _a["return"])) _d.call(_a);
+                                if (_b && !_b.done && (_d = _a.return)) _d.call(_a);
                             }
                             finally { if (e_10) throw e_10.error; }
                         }
@@ -1285,11 +1285,11 @@ var HubConnection = /** @class */ (function () {
     /**
      * A POST of commands, or the long poll of a session (method get, the session in place of a body)
      */
-    HubConnection.prototype.request = function (method, sessionOrQuery, body, timeout, contentType) {
-        var _a, _b;
-        if (contentType === void 0) { contentType = 'text/plain'; }
-        return __awaiter(this, void 0, void 0, function () {
-            var fs, controller, poll, query, inUrl, format, asks, params, loadsInChannel, url, askHeaders, config, response, _c;
+    HubConnection.prototype.request = function (method_1, sessionOrQuery_1, body_1, timeout_1) {
+        return __awaiter(this, arguments, void 0, function (method, sessionOrQuery, body, timeout, contentType) {
+            var fs, controller, poll, query, inUrl, format, asks, params, loadsInChannel, url, askHeaders, config, response, _a;
+            var _b, _c;
+            if (contentType === void 0) { contentType = 'text/plain'; }
             return __generator(this, function (_d) {
                 switch (_d.label) {
                     case 0:
@@ -1319,24 +1319,24 @@ var HubConnection = /** @class */ (function () {
                             timeout: timeout,
                             signal: controller === null || controller === void 0 ? void 0 : controller.signal,
                             // the hub answers with javascript (before 4.4.0), or the format asked : read as bytes, never parsed by axios
-                            responseType: asks ? 'arraybuffer' : 'text'
+                            responseType: asks ? 'arraybuffer' : 'text',
                         };
                         if (!(method === 'post')) return [3 /*break*/, 3];
                         return [4 /*yield*/, fs._axiosInst.post(url, typeof body === 'string' ? body : exactBuffer(body), __assign(__assign({}, config), { headers: __assign(__assign(__assign({ 'Content-Type': contentType, authorization: fs._accessToken }, (inUrl ? {} : { 'X-Spinal-Connector': FileSystem_1.FileSystem.CONNECTOR })), (loadsInChannel && !inUrl ? { 'X-Spinal-Loads': 'channel' } : {})), askHeaders) }))];
                     case 2:
-                        _c = _d.sent();
+                        _a = _d.sent();
                         return [3 /*break*/, 5];
                     case 3: return [4 /*yield*/, fs._axiosInst.get(url, __assign(__assign({}, config), { headers: __assign(__assign({}, poll.headers), askHeaders) }))];
                     case 4:
-                        _c = _d.sent();
+                        _a = _d.sent();
                         _d.label = 5;
                     case 5:
-                        response = _c;
-                        this.noteHubVersion((_a = response.headers) === null || _a === void 0 ? void 0 : _a.powerby);
-                        return [2 /*return*/, (0, HubAnswer_1.readAnswer)((_b = response.headers) === null || _b === void 0 ? void 0 : _b['content-type'], response.data)];
+                        response = _a;
+                        this.noteHubVersion((_b = response.headers) === null || _b === void 0 ? void 0 : _b.powerby);
+                        return [2 /*return*/, (0, HubAnswer_1.readAnswer)((_c = response.headers) === null || _c === void 0 ? void 0 : _c['content-type'], response.data)];
                     case 6:
                         if (controller)
-                            this.inFlight["delete"](controller);
+                            this.inFlight.delete(controller);
                         return [7 /*endfinally*/];
                     case 7: return [2 /*return*/];
                 }
@@ -1383,7 +1383,7 @@ function snapshot(model) {
             catch (e_11_1) { e_11 = { error: e_11_1 }; }
             finally {
                 try {
-                    if (_c && !_c.done && (_a = _b["return"])) _a.call(_b);
+                    if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
                 }
                 finally { if (e_11) throw e_11.error; }
             }
@@ -1453,7 +1453,7 @@ function rebase(tracked, model) {
 function addKnown(tracked, known) {
     var e_12, _a;
     // the newest last
-    tracked.known["delete"](known);
+    tracked.known.delete(known);
     tracked.known.add(known);
     if (tracked.known.size <= MAX_KNOWN)
         return;
@@ -1462,14 +1462,14 @@ function addKnown(tracked, known) {
             var oldest = _c.value;
             if (oldest === tracked.baseFingerprint)
                 continue;
-            tracked.known["delete"](oldest);
+            tracked.known.delete(oldest);
             return;
         }
     }
     catch (e_12_1) { e_12 = { error: e_12_1 }; }
     finally {
         try {
-            if (_c && !_c.done && (_a = _b["return"])) _a.call(_b);
+            if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
         }
         finally { if (e_12) throw e_12.error; }
     }
@@ -1508,7 +1508,7 @@ function mergeItems(base, mine, theirs) {
     catch (e_13_1) { e_13 = { error: e_13_1 }; }
     finally {
         try {
-            if (mine_1_1 && !mine_1_1.done && (_a = mine_1["return"])) _a.call(mine_1);
+            if (mine_1_1 && !mine_1_1.done && (_a = mine_1.return)) _a.call(mine_1);
         }
         finally { if (e_13) throw e_13.error; }
     }
@@ -1521,14 +1521,14 @@ function mergeItems(base, mine, theirs) {
             if (after) {
                 result.push.apply(result, __spreadArray([], __read(after), false));
                 // an item twice in the list gets them once
-                added["delete"](item);
+                added.delete(item);
             }
         }
     }
     catch (e_14_1) { e_14 = { error: e_14_1 }; }
     finally {
         try {
-            if (kept_1_1 && !kept_1_1.done && (_b = kept_1["return"])) _b.call(kept_1);
+            if (kept_1_1 && !kept_1_1.done && (_b = kept_1.return)) _b.call(kept_1);
         }
         finally { if (e_14) throw e_14.error; }
     }
@@ -1554,7 +1554,7 @@ function mergeAttributes(base, mine, theirs) {
     catch (e_15_1) { e_15 = { error: e_15_1 }; }
     finally {
         try {
-            if (names_1_1 && !names_1_1.done && (_a = names_1["return"])) _a.call(names_1);
+            if (names_1_1 && !names_1_1.done && (_a = names_1.return)) _a.call(names_1);
         }
         finally { if (e_15) throw e_15.error; }
     }
@@ -1631,7 +1631,7 @@ function hasParentOnHub(model) {
     catch (e_16_1) { e_16 = { error: e_16_1 }; }
     finally {
         try {
-            if (_c && !_c.done && (_a = _b["return"])) _a.call(_b);
+            if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
         }
         finally { if (e_16) throw e_16.error; }
     }
@@ -1692,7 +1692,7 @@ function kb(length) {
 }
 // number of arguments of each command, in their order in the body
 var ARGUMENTS = {
-    C: 2, N: 2, L: 2, U: 2, R: 2, T: 2, l: 2, r: 2, h: 4, s: 1, S: 1, E: 0
+    C: 2, N: 2, L: 2, U: 2, R: 2, T: 2, l: 2, r: 2, h: 4, s: 1, S: 1, E: 0,
 };
 /** the loads of a batch the hub refused fail */
 function failLoads(batch) {
@@ -1711,7 +1711,7 @@ function failLoads(batch) {
     catch (e_17_1) { e_17 = { error: e_17_1 }; }
     finally {
         try {
-            if (_c && !_c.done && (_a = _b["return"])) _a.call(_b);
+            if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
         }
         finally { if (e_17) throw e_17.error; }
     }

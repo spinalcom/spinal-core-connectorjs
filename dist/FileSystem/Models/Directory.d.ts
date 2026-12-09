@@ -82,7 +82,7 @@ export declare class Directory<T extends Model = any> extends Lst<File | TiffFil
      */
     get_file_info(info: any): string;
 }
-declare type _Directory<T extends Model = any> = Directory<T>;
+type _Directory<T extends Model = any> = Directory<T>;
 declare global {
     export namespace spinal {
         type Directory<T extends Model = any> = _Directory<T>;

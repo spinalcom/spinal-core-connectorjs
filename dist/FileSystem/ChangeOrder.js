@@ -33,7 +33,7 @@ var __values = (this && this.__values) || function(o) {
     };
     throw new TypeError(s ? "Object is not iterable." : "Symbol.iterator is not defined.");
 };
-exports.__esModule = true;
+Object.defineProperty(exports, "__esModule", { value: true });
 exports.ChangeOrder = void 0;
 /** stands for a model whose values are kept aside: it records what the answer does to it */
 var Recorder = /** @class */ (function () {
@@ -113,7 +113,7 @@ var ChangeOrder = /** @class */ (function () {
         if (this.answered.size > ChangeOrder.keep) {
             var oldest = this.answered.keys().next().value;
             if (oldest !== undefined)
-                this.answered["delete"](oldest);
+                this.answered.delete(oldest);
         }
     };
     /** a local change the hub has not answered yet: still queued, or in the request in flight */
@@ -139,7 +139,7 @@ var ChangeOrder = /** @class */ (function () {
             return;
         }
         // a value held for a request never answered is older than this one
-        this.held["delete"](id);
+        this.held.delete(id);
         var known = this.answered.get(id);
         if (known === undefined)
             return;
@@ -186,7 +186,7 @@ var ChangeOrder = /** @class */ (function () {
                 var held = this.held.get(id);
                 if (held === undefined)
                     continue;
-                this.held["delete"](id);
+                this.held.delete(id);
                 var known = this.answered.get(id);
                 if (known === undefined || held.order > known) {
                     if (known !== undefined)
@@ -198,7 +198,7 @@ var ChangeOrder = /** @class */ (function () {
         catch (e_1_1) { e_1 = { error: e_1_1 }; }
         finally {
             try {
-                if (taken_1_1 && !taken_1_1.done && (_a = taken_1["return"])) _a.call(taken_1);
+                if (taken_1_1 && !taken_1_1.done && (_a = taken_1.return)) _a.call(taken_1);
             }
             finally { if (e_1) throw e_1.error; }
         }
