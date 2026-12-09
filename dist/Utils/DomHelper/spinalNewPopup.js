@@ -24,8 +24,8 @@
  */
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.spinalNewPopup = spinalNewPopup;
-var newDomElement_1 = require("./newDomElement");
-var _index_current_popup = 10000;
+const newDomElement_1 = require("./newDomElement");
+let _index_current_popup = 10000;
 /**
  * make a popup window.
  * returns the creted "inside" div
@@ -36,10 +36,9 @@ var _index_current_popup = 10000;
  * @param {ISpinalNewPopupParam} [params={}]
  * @return {*}  {HTMLElement}
  */
-function spinalNewPopup(title, params) {
-    if (params === void 0) { params = {}; }
-    var b;
-    var extention = 'px', width, height;
+function spinalNewPopup(title, params = {}) {
+    let b;
+    let extention = 'px', width, height;
     if (params.popup_closer == null) {
         b = (0, newDomElement_1.newDomElement)({
             parentNode: document.body,
@@ -79,16 +78,16 @@ function spinalNewPopup(title, params) {
             },
         });
     }
-    var clientX = params.event != null && params.event.clientX
+    const clientX = params.event != null && params.event.clientX
         ? params.event.clientX
         : window.innerWidth / 2 - 10;
-    var clientY = params.event != null && params.event.clientY
+    const clientY = params.event != null && params.event.clientY
         ? params.event.clientY
         : window.innerHeight / 2 - 10;
-    var top_x = params.top_x || -1000;
-    var top_y = params.top_y || -1000;
-    var old_x = 0;
-    var old_y = 0;
+    let top_x = params.top_x || -1000;
+    let top_y = params.top_y || -1000;
+    let old_x = 0;
+    let old_y = 0;
     if (params.width != null) {
         width = params.width;
     }
@@ -139,7 +138,7 @@ function spinalNewPopup(title, params) {
         setTimeout(repos, 5);
         extention = '%';
     }
-    var w = (0, newDomElement_1.newDomElement)({
+    const w = (0, newDomElement_1.newDomElement)({
         parentNode: document.body,
         className: 'Popup',
         style: {
@@ -204,7 +203,7 @@ function spinalNewPopup(title, params) {
             },
         });
     }
-    var res = (0, newDomElement_1.newDomElement)({
+    const res = (0, newDomElement_1.newDomElement)({
         parentNode: w,
         className: 'PopupWindow',
         style: {

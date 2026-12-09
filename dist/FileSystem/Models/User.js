@@ -22,45 +22,28 @@
  * with this file. If not, see
  * <http://resources.spinalcom.com/licenses.pdf>.
  */
-var __extends = (this && this.__extends) || (function () {
-    var extendStatics = function (d, b) {
-        extendStatics = Object.setPrototypeOf ||
-            ({ __proto__: [] } instanceof Array && function (d, b) { d.__proto__ = b; }) ||
-            function (d, b) { for (var p in b) if (Object.prototype.hasOwnProperty.call(b, p)) d[p] = b[p]; };
-        return extendStatics(d, b);
-    };
-    return function (d, b) {
-        if (typeof b !== "function" && b !== null)
-            throw new TypeError("Class extends value " + String(b) + " is not a constructor or null");
-        extendStatics(d, b);
-        function __() { this.constructor = d; }
-        d.prototype = b === null ? Object.create(b) : (__.prototype = b.prototype, new __());
-    };
-})();
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.User = void 0;
-var Model_1 = require("../../Models/Model");
+const Model_1 = require("../../Models/Model");
 /**
  * @export
  * @class User
  * @extends {Model}
  */
-var User = /** @class */ (function (_super) {
-    __extends(User, _super);
+class User extends Model_1.Model {
     /**
      * Creates an instance of User.
      * @memberof User
      */
-    function User() {
-        return _super.call(this) || this;
+    constructor() {
+        super();
     }
-    /**
-     * @static
-     * @type {string}
-     * @memberof User
-     */
-    User._constructorName = 'User';
-    return User;
-}(Model_1.Model));
+}
 exports.User = User;
+/**
+ * @static
+ * @type {string}
+ * @memberof User
+ */
+User._constructorName = 'User';
 //# sourceMappingURL=User.js.map

@@ -35,11 +35,11 @@ exports.addClass = addClass;
 function addClass(obj, src) {
     if (typeof src === 'string')
         return addClass(obj, src.split(' '));
-    var old = (obj.className || '').split(' ');
-    var p_1 = src.filter(function (x) { return old.indexOf(x) < 0; });
+    const old = (obj.className || '').split(' ');
+    const p_1 = src.filter((x) => old.indexOf(x) < 0);
     obj.className = old
         .concat(p_1)
-        .filter(function (x) { return x; })
+        .filter((x) => x)
         .join(' ');
 }
 globalThis.add_class = addClass;

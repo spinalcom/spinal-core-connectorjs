@@ -22,50 +22,33 @@
  * with this file. If not, see
  * <http://resources.spinalcom.com/licenses.pdf>.
  */
-var __extends = (this && this.__extends) || (function () {
-    var extendStatics = function (d, b) {
-        extendStatics = Object.setPrototypeOf ||
-            ({ __proto__: [] } instanceof Array && function (d, b) { d.__proto__ = b; }) ||
-            function (d, b) { for (var p in b) if (Object.prototype.hasOwnProperty.call(b, p)) d[p] = b[p]; };
-        return extendStatics(d, b);
-    };
-    return function (d, b) {
-        if (typeof b !== "function" && b !== null)
-            throw new TypeError("Class extends value " + String(b) + " is not a constructor or null");
-        extendStatics(d, b);
-        function __() { this.constructor = d; }
-        d.prototype = b === null ? Object.create(b) : (__.prototype = b.prototype, new __());
-    };
-})();
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.Vec = void 0;
-var Lst_1 = require("./Lst");
-var Val_1 = require("./Val");
-var Vec = /** @class */ (function (_super) {
-    __extends(Vec, _super);
+const Lst_1 = require("./Lst");
+const Val_1 = require("./Val");
+class Vec extends Lst_1.Lst {
     /**
      * Creates an instance of Vec.
      * @memberof Vec
      */
-    function Vec() {
-        return _super.call(this) || this;
+    constructor() {
+        super();
     }
     /**
      * @return {*}  {typeof Val}
      * @memberof Vec
      */
-    Vec.prototype.base_type = function () {
+    base_type() {
         return Val_1.Val;
-    };
+    }
     /**
      * @return {*}  {string}
      * @memberof Vec
      */
-    Vec.prototype._underlying_fs_type = function () {
+    _underlying_fs_type() {
         return 'Lst';
-    };
-    Vec._constructorName = 'Vec';
-    return Vec;
-}(Lst_1.Lst));
+    }
+}
 exports.Vec = Vec;
+Vec._constructorName = 'Vec';
 //# sourceMappingURL=Vec.js.map

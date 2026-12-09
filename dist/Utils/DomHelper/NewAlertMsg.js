@@ -22,29 +22,17 @@
  * with this file. If not, see
  * <http://resources.spinalcom.com/licenses.pdf>.
  */
-var __values = (this && this.__values) || function(o) {
-    var s = typeof Symbol === "function" && Symbol.iterator, m = s && o[s], i = 0;
-    if (m) return m.call(o);
-    if (o && typeof o.length === "number") return {
-        next: function () {
-            if (o && i >= o.length) o = void 0;
-            return { value: o && o[i++], done: !o };
-        }
-    };
-    throw new TypeError(s ? "Object is not iterable." : "Symbol.iterator is not defined.");
-};
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.NewAlertMsg = void 0;
-var loadingGif_1 = require("./loadingGif");
-var newDomElement_1 = require("./newDomElement");
+const loadingGif_1 = require("./loadingGif");
+const newDomElement_1 = require("./newDomElement");
 /**
  * make msg popup
  * @export
  * @class NewAlertMsg
  */
-var NewAlertMsg = /** @class */ (function () {
-    function NewAlertMsg(params) {
-        if (params === void 0) { params = {}; }
+class NewAlertMsg {
+    constructor(params = {}) {
         this.params = params;
         this.hideBtn = this.hide_btn.bind(this);
         this.showBtn = this.show_btn.bind(this);
@@ -53,25 +41,24 @@ var NewAlertMsg = /** @class */ (function () {
         this.createContent();
         this.createFooter();
     }
-    NewAlertMsg.prototype.hide_btn = function () {
+    hide_btn() {
         this.footer.style.display = 'none';
         this.img.style.display = 'inline';
-    };
-    NewAlertMsg.prototype.show_btn = function () {
+    }
+    show_btn() {
         this.footer.style.display = 'block';
         this.img.style.display = 'none';
-    };
-    NewAlertMsg.prototype.hide = function () {
+    }
+    hide() {
         this.background.style.display = 'none';
-    };
-    NewAlertMsg.prototype.show = function () {
+    }
+    show() {
         this.background.style.display = 'block';
-    };
-    NewAlertMsg.prototype.setMsg = function (msg) {
+    }
+    setMsg(msg) {
         this.msg.innerHTML = msg;
-    };
-    NewAlertMsg.prototype.createBackground = function () {
-        var _this = this;
+    }
+    createBackground() {
         this.background = (0, newDomElement_1.newDomElement)({
             nodeName: 'div',
             style: {
@@ -84,14 +71,14 @@ var NewAlertMsg = /** @class */ (function () {
                 zIndex: 100000,
                 textAlign: 'center',
             },
-            onclick: function (evt) {
-                if (evt.target != _this.background)
+            onclick: (evt) => {
+                if (evt.target != this.background)
                     return;
-                if (evt.target !== _this.background) {
+                if (evt.target !== this.background) {
                     return;
                 }
-                if (typeof _this.params.onclose === 'function')
-                    _this.params.onclose();
+                if (typeof this.params.onclose === 'function')
+                    this.params.onclose();
                 // this.hide();
                 if (typeof evt.stopPropagation === 'function')
                     evt.stopPropagation();
@@ -105,8 +92,8 @@ var NewAlertMsg = /** @class */ (function () {
         if (this.params.parent != null) {
             this.params.parent.appendChild(this.background);
         }
-    };
-    NewAlertMsg.prototype.createPopup = function () {
+    }
+    createPopup() {
         this.popup = (0, newDomElement_1.newDomElement)({
             nodeName: 'div',
             style: {
@@ -119,9 +106,9 @@ var NewAlertMsg = /** @class */ (function () {
             },
         });
         this.background.appendChild(this.popup);
-    };
-    NewAlertMsg.prototype.createContent = function () {
-        var content = (0, newDomElement_1.newDomElement)({
+    }
+    createContent() {
+        const content = (0, newDomElement_1.newDomElement)({
             style: {
                 width: '100%',
                 color: '#000',
@@ -144,9 +131,8 @@ var NewAlertMsg = /** @class */ (function () {
             nodeName: 'span',
         });
         content.appendChild(this.msg);
-    };
-    NewAlertMsg.prototype.createFooter = function () {
-        var e_1, _a;
+    }
+    createFooter() {
         this.footer = (0, newDomElement_1.newDomElement)({
             style: {
                 width: '100%',
@@ -157,60 +143,49 @@ var NewAlertMsg = /** @class */ (function () {
             },
         });
         this.popup.appendChild(this.footer);
-        try {
-            for (var _b = __values(this.params.btn), _c = _b.next(); !_c.done; _c = _b.next()) {
-                var btn = _c.value;
-                var d = (0, newDomElement_1.newDomElement)({
-                    style: {
-                        width: "".concat(100 / this.params.btn.length, "%"),
-                        paddingRight: '5px',
-                        paddingLeft: '5px',
-                        float: 'left',
-                    },
-                });
-                var b = (0, newDomElement_1.newDomElement)({
-                    nodeName: 'button',
-                    innerHTML: btn.txt,
-                    onclick: btn.click,
-                    style: {
-                        display: 'inline-block',
-                        padding: '6px 12px',
-                        marginBottom: '0',
-                        fontSize: 'x-large',
-                        fontWeight: '400',
-                        height: '70px',
-                        lineHeight: '1.42857143',
-                        textAlign: 'center',
-                        whiteSpace: 'nowrap',
-                        verticalAlign: 'middle',
-                        touchAction: 'manipulation',
-                        cursor: 'pointer',
-                        userSelect: 'none',
-                        border: '1px solid transparent',
-                        borderRadius: '4px',
-                        width: '100%',
-                        backgroundColor: btn.backgroundColor,
-                        color: '#fff',
-                    },
-                });
-                this.footer.appendChild(d);
-                d.appendChild(b);
-            }
+        for (const btn of this.params.btn) {
+            const d = (0, newDomElement_1.newDomElement)({
+                style: {
+                    width: `${100 / this.params.btn.length}%`,
+                    paddingRight: '5px',
+                    paddingLeft: '5px',
+                    float: 'left',
+                },
+            });
+            const b = (0, newDomElement_1.newDomElement)({
+                nodeName: 'button',
+                innerHTML: btn.txt,
+                onclick: btn.click,
+                style: {
+                    display: 'inline-block',
+                    padding: '6px 12px',
+                    marginBottom: '0',
+                    fontSize: 'x-large',
+                    fontWeight: '400',
+                    height: '70px',
+                    lineHeight: '1.42857143',
+                    textAlign: 'center',
+                    whiteSpace: 'nowrap',
+                    verticalAlign: 'middle',
+                    touchAction: 'manipulation',
+                    cursor: 'pointer',
+                    userSelect: 'none',
+                    border: '1px solid transparent',
+                    borderRadius: '4px',
+                    width: '100%',
+                    backgroundColor: btn.backgroundColor,
+                    color: '#fff',
+                },
+            });
+            this.footer.appendChild(d);
+            d.appendChild(b);
         }
-        catch (e_1_1) { e_1 = { error: e_1_1 }; }
-        finally {
-            try {
-                if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
-            }
-            finally { if (e_1) throw e_1.error; }
-        }
-    };
-    NewAlertMsg._constructorName = 'NewAlertMsg';
-    return NewAlertMsg;
-}());
+    }
+}
 exports.NewAlertMsg = NewAlertMsg;
+NewAlertMsg._constructorName = 'NewAlertMsg';
 // export type NewAlertMsgType = typeof NewAlertMsg;
-var NewAlertMsgType = NewAlertMsg;
+const NewAlertMsgType = NewAlertMsg;
 globalThis.NewAlertMsg = NewAlertMsg;
 globalThis.new_alert_msg = NewAlertMsg;
 //# sourceMappingURL=NewAlertMsg.js.map
