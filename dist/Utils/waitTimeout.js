@@ -22,8 +22,8 @@
  * with this file. If not, see
  * <http://resources.spinalcom.com/licenses.pdf>.
  */
-exports.__esModule = true;
-exports.waitTimeout = void 0;
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.waitTimeout = waitTimeout;
 /**
  * Wait for a timeout
  * @export
@@ -35,5 +35,4 @@ function waitTimeout(ms) {
         setTimeout(resolve, ms);
     });
 }
-exports.waitTimeout = waitTimeout;
 //# sourceMappingURL=waitTimeout.js.map

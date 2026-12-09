@@ -22,8 +22,8 @@
  * with this file. If not, see
  * <http://resources.spinalcom.com/licenses.pdf>.
  */
-exports.__esModule = true;
-exports.sendXhr = void 0;
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.sendXhr = sendXhr;
 var FileSystem_1 = require("../FileSystem/FileSystem");
 function sendXhr(options, command, httpMethod, header, body) {
     var path = '';
@@ -57,5 +57,4 @@ function sendXhr(options, command, httpMethod, header, body) {
         xhr_object.send(body);
     });
 }
-exports.sendXhr = sendXhr;
 //# sourceMappingURL=sendXhr.js.map

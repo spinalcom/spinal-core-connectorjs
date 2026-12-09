@@ -43,12 +43,12 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, P, ge
     });
 };
 var __generator = (this && this.__generator) || function (thisArg, body) {
-    var _ = { label: 0, sent: function() { if (t[0] & 1) throw t[1]; return t[1]; }, trys: [], ops: [] }, f, y, t, g;
-    return g = { next: verb(0), "throw": verb(1), "return": verb(2) }, typeof Symbol === "function" && (g[Symbol.iterator] = function() { return this; }), g;
+    var _ = { label: 0, sent: function() { if (t[0] & 1) throw t[1]; return t[1]; }, trys: [], ops: [] }, f, y, t, g = Object.create((typeof Iterator === "function" ? Iterator : Object).prototype);
+    return g.next = verb(0), g["throw"] = verb(1), g["return"] = verb(2), typeof Symbol === "function" && (g[Symbol.iterator] = function() { return this; }), g;
     function verb(n) { return function (v) { return step([n, v]); }; }
     function step(op) {
         if (f) throw new TypeError("Generator is already executing.");
-        while (_) try {
+        while (g && (g = 0, op[0] && (_ = 0)), _) try {
             if (f = 1, y && (t = op[0] & 2 ? y["return"] : op[0] ? y["throw"] || ((t = y["return"]) && t.call(y), 0) : y.next) && !(t = t.call(y, op[1])).done) return t;
             if (y = 0, t) op = [op[0] & 2, t.value];
             switch (op[0]) {
@@ -96,7 +96,7 @@ var __read = (this && this.__read) || function (o, n) {
     }
     return ar;
 };
-exports.__esModule = true;
+Object.defineProperty(exports, "__esModule", { value: true });
 exports.HubConnection = void 0;
 var getUrlPath_1 = require("../Utils/getUrlPath");
 var waitTimeout_1 = require("../Utils/waitTimeout");
@@ -193,7 +193,7 @@ var HubConnection = /** @class */ (function () {
             disconnections: this.disconnections,
             sessionsOpened: this.sessionsOpened,
             lastError: this.lastError,
-            lastResync: this.lastResync
+            lastResync: this.lastResync,
         };
     };
     /** true while the hub does not answer : see defer */
@@ -283,7 +283,7 @@ var HubConnection = /** @class */ (function () {
                             written: resent ? resent.written : written.length,
                             registered: (resent ? resent.registered : []).concat(changes ? changes.registered : []),
                             timeout: resent ? resent.timeout : FileSystem_1.FileSystem.send_timeout > 0 ? Math.max(FileSystem_1.FileSystem.send_timeout, this.sendTimeout) : 0,
-                            tooLarge: alone
+                            tooLarge: alone,
                         };
                         _a.label = 1;
                     case 1:
@@ -375,7 +375,7 @@ var HubConnection = /** @class */ (function () {
         var e_1, _a;
         if (FileSystem_1.FileSystem.replay_window > 0) {
             // moved to the end : the map stays sorted by date
-            this.recentChanges["delete"](model);
+            this.recentChanges.delete(model);
             this.recentChanges.set(model, Date.now());
             // counted from the last answer of the hub : while it does not answer, the
             // changes made just before it stopped are kept for the replay
@@ -385,13 +385,13 @@ var HubConnection = /** @class */ (function () {
                     var _d = __read(_c.value, 2), oldest = _d[0], at = _d[1];
                     if (at >= keepFrom)
                         break;
-                    this.recentChanges["delete"](oldest);
+                    this.recentChanges.delete(oldest);
                 }
             }
             catch (e_1_1) { e_1 = { error: e_1_1 }; }
             finally {
                 try {
-                    if (_c && !_c.done && (_a = _b["return"])) _a.call(_b);
+                    if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
                 }
                 finally { if (e_1) throw e_1.error; }
             }
@@ -416,13 +416,13 @@ var HubConnection = /** @class */ (function () {
                 for (var _b = __values(this.localChanges), _c = _b.next(); !_c.done; _c = _b.next()) {
                     var _d = __read(_c.value, 2), model = _d[0], tick = _d[1];
                     if (tick <= protectFrom)
-                        this.localChanges["delete"](model);
+                        this.localChanges.delete(model);
                 }
             }
             catch (e_2_1) { e_2 = { error: e_2_1 }; }
             finally {
                 try {
-                    if (_c && !_c.done && (_a = _b["return"])) _a.call(_b);
+                    if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
                 }
                 finally { if (e_2) throw e_2.error; }
             }
@@ -441,7 +441,7 @@ var HubConnection = /** @class */ (function () {
         catch (e_3_1) { e_3 = { error: e_3_1 }; }
         finally {
             try {
-                if (_c && !_c.done && (_a = _b["return"])) _a.call(_b);
+                if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
             }
             finally { if (e_3) throw e_3.error; }
         }
@@ -532,7 +532,7 @@ var HubConnection = /** @class */ (function () {
         catch (e_4_1) { e_4 = { error: e_4_1 }; }
         finally {
             try {
-                if (_c && !_c.done && (_a = _b["return"])) _a.call(_b);
+                if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
             }
             finally { if (e_4) throw e_4.error; }
         }
@@ -674,7 +674,7 @@ var HubConnection = /** @class */ (function () {
         catch (e_5_1) { e_5 = { error: e_5_1 }; }
         finally {
             try {
-                if (_c && !_c.done && (_a = _b["return"])) _a.call(_b);
+                if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
             }
             finally { if (e_5) throw e_5.error; }
         }
@@ -750,7 +750,7 @@ var HubConnection = /** @class */ (function () {
                         catch (e_6_1) { e_6 = { error: e_6_1 }; }
                         finally {
                             try {
-                                if (_b && !_b.done && (_d = _a["return"])) _d.call(_a);
+                                if (_b && !_b.done && (_d = _a.return)) _d.call(_a);
                             }
                             finally { if (e_6) throw e_6.error; }
                         }
@@ -764,7 +764,7 @@ var HubConnection = /** @class */ (function () {
                             at: Date.now(),
                             durationMs: Date.now() - startedAt,
                             reloaded: roots.length,
-                            missing: missing.length
+                            missing: missing.length,
                         };
                         if (this.state === 'resyncing')
                             this.setState('connected');
@@ -910,7 +910,7 @@ var HubConnection = /** @class */ (function () {
                             timeout: timeout,
                             signal: controller === null || controller === void 0 ? void 0 : controller.signal,
                             // the hub answers with javascript, never parse it as json
-                            responseType: 'text'
+                            responseType: 'text',
                         };
                         if (!(method === 'post')) return [3 /*break*/, 3];
                         return [4 /*yield*/, fs._axiosInst.post(url, body, __assign(__assign({}, config), { headers: __assign({ 'Content-Type': 'text/plain', authorization: fs._accessToken }, (inUrl ? {} : { 'X-Spinal-Connector': FileSystem_1.FileSystem.CONNECTOR })) }))];
@@ -926,7 +926,7 @@ var HubConnection = /** @class */ (function () {
                         return [2 /*return*/, typeof response.data === 'string' ? response.data : ''];
                     case 6:
                         if (controller)
-                            this.inFlight["delete"](controller);
+                            this.inFlight.delete(controller);
                         return [7 /*endfinally*/];
                     case 7: return [2 /*return*/];
                 }
@@ -963,7 +963,7 @@ function snapshot(model) {
     catch (e_7_1) { e_7 = { error: e_7_1 }; }
     finally {
         try {
-            if (_c && !_c.done && (_a = _b["return"])) _a.call(_b);
+            if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
         }
         finally { if (e_7) throw e_7.error; }
     }
@@ -1022,7 +1022,7 @@ function hasParentOnHub(model) {
     catch (e_8_1) { e_8 = { error: e_8_1 }; }
     finally {
         try {
-            if (_c && !_c.done && (_a = _b["return"])) _a.call(_b);
+            if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
         }
         finally { if (e_8) throw e_8.error; }
     }
@@ -1079,7 +1079,7 @@ function kb(length) {
 }
 // number of arguments of each command, in their order in the body
 var ARGUMENTS = {
-    C: 2, N: 2, L: 2, U: 2, R: 2, T: 2, l: 2, r: 2, h: 4, s: 1, S: 1, E: 0
+    C: 2, N: 2, L: 2, U: 2, R: 2, T: 2, l: 2, r: 2, h: 4, s: 1, S: 1, E: 0,
 };
 /** the loads of a batch the hub refused fail */
 function failLoads(batch) {
@@ -1098,7 +1098,7 @@ function failLoads(batch) {
     catch (e_9_1) { e_9 = { error: e_9_1 }; }
     finally {
         try {
-            if (_c && !_c.done && (_a = _b["return"])) _a.call(_b);
+            if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
         }
         finally { if (e_9) throw e_9.error; }
     }

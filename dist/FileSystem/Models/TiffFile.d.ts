@@ -36,7 +36,7 @@ export declare class TiffFile<T extends Model = any> extends File<T> {
     constructor(name?: string, ptr_or_model?: number, ptr_tiff?: number, info?: any);
     load_tiff(callback: SpinalLoadCallBack<T>): void;
 }
-declare type _TiffFile<T extends Model = any> = TiffFile<T>;
+type _TiffFile<T extends Model = any> = TiffFile<T>;
 declare global {
     export namespace spinal {
         type TiffFile<T extends Model = any> = _TiffFile<T>;

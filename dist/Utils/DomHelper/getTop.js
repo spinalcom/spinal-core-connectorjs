@@ -22,8 +22,8 @@
  * with this file. If not, see
  * <http://resources.spinalcom.com/licenses.pdf>.
  */
-exports.__esModule = true;
-exports.getTop = void 0;
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.getTop = getTop;
 /**
  * real position of an object
  * @export
@@ -38,7 +38,6 @@ function getTop(l) {
         return l.offsetLeft;
     }
 }
-exports.getTop = getTop;
 globalThis.get_top = getTop;
 globalThis.getTop = getTop;
 //# sourceMappingURL=getTop.js.map

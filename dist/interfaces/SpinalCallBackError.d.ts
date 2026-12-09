@@ -1,1 +1,1 @@
-export declare type SpinalCallBackError = () => void;
+export type SpinalCallBackError = () => void;

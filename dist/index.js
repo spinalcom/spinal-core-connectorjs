@@ -48,7 +48,7 @@ var __values = (this && this.__values) || function(o) {
     throw new TypeError(s ? "Object is not iterable." : "Symbol.iterator is not defined.");
 };
 var e_1, _a;
-exports.__esModule = true;
+Object.defineProperty(exports, "__esModule", { value: true });
 var Spinalcore_1 = require("./Spinalcore");
 __exportStar(require("./FileSystem/FileSystem"), exports);
 __exportStar(require("./FileSystem/ModelTable"), exports);
@@ -112,7 +112,7 @@ var _loop_1 = function (key) {
         get: function () {
             // @ts-ignore
             return Spinalcore_1.spinalCore[key];
-        }
+        },
     });
 };
 try {
@@ -146,7 +146,7 @@ try {
 catch (e_1_1) { e_1 = { error: e_1_1 }; }
 finally {
     try {
-        if (_c && !_c.done && (_a = _b["return"])) _a.call(_b);
+        if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
     }
     finally { if (e_1) throw e_1.error; }
 }

@@ -1,4 +1,3 @@
-/// <reference types="node" />
 import type { IFsData } from '../../interfaces/IFsData';
 import { Model } from '../../Models/Model';
 import type { Val } from '../../Models/Val';

@@ -26,7 +26,7 @@ import type { BindProcess } from '../Processes/BindProcess';
 import type { Process } from '../Processes/Process';
 import type { spinalCore } from '../Spinalcore';
 import type { SpinalUserManager } from '../SpinalUserManager';
-export declare type SpinalType = Partial<{
+export type SpinalType = Partial<{
     version: string;
     spinalCore: typeof spinalCore;
     FileSystem: typeof FileSystem;

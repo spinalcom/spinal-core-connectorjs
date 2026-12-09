@@ -43,12 +43,12 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, P, ge
     });
 };
 var __generator = (this && this.__generator) || function (thisArg, body) {
-    var _ = { label: 0, sent: function() { if (t[0] & 1) throw t[1]; return t[1]; }, trys: [], ops: [] }, f, y, t, g;
-    return g = { next: verb(0), "throw": verb(1), "return": verb(2) }, typeof Symbol === "function" && (g[Symbol.iterator] = function() { return this; }), g;
+    var _ = { label: 0, sent: function() { if (t[0] & 1) throw t[1]; return t[1]; }, trys: [], ops: [] }, f, y, t, g = Object.create((typeof Iterator === "function" ? Iterator : Object).prototype);
+    return g.next = verb(0), g["throw"] = verb(1), g["return"] = verb(2), typeof Symbol === "function" && (g[Symbol.iterator] = function() { return this; }), g;
     function verb(n) { return function (v) { return step([n, v]); }; }
     function step(op) {
         if (f) throw new TypeError("Generator is already executing.");
-        while (_) try {
+        while (g && (g = 0, op[0] && (_ = 0)), _) try {
             if (f = 1, y && (t = op[0] & 2 ? y["return"] : op[0] ? y["throw"] || ((t = y["return"]) && t.call(y), 0) : y.next) && !(t = t.call(y, op[1])).done) return t;
             if (y = 0, t) op = [op[0] & 2, t.value];
             switch (op[0]) {
@@ -96,7 +96,10 @@ var __read = (this && this.__read) || function (o, n) {
     }
     return ar;
 };
-exports.__esModule = true;
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
+Object.defineProperty(exports, "__esModule", { value: true });
 exports.FileSystem = void 0;
 var ModelProcessManager_1 = require("../ModelProcessManager");
 var ModelArrays_1 = require("../Models/ModelArrays");
@@ -105,7 +108,7 @@ var getUrlPath_1 = require("../Utils/getUrlPath");
 var Directory_1 = require("./Models/Directory");
 var HubConnection_1 = require("./HubConnection");
 var ModelTable_1 = require("./ModelTable");
-var axios_1 = require("axios");
+var axios_1 = __importDefault(require("axios"));
 var SpinalEventEmitter_1 = require("../Utils/SpinalEventEmitter");
 var debounce = require("lodash.debounce");
 var EventConnectorJS;
@@ -167,8 +170,8 @@ var FileSystem = /** @class */ (function () {
         else {
             FileSystem._insts[this._num_inst]._session_num = sessionId;
         }
-        this._axiosInst = axios_1["default"].create(__assign({ headers: {
-                authorization: this._accessToken
+        this._axiosInst = axios_1.default.create(__assign({ headers: {
+                authorization: this._accessToken,
             }, maxBodyLength: Infinity, maxContentLength: Infinity }, FileSystem._get_keep_alive_agents()));
         // the credentials open a new session when the hub restarts
         this._hub = new HubConnection_1.HubConnection(this, userid, password);
@@ -205,7 +208,7 @@ var FileSystem = /** @class */ (function () {
                 maxFreeSockets: 16,
                 // an idle connection is closed before the hub closes it (after 3 minutes) : a request sent on it as
                 // the hub closes it gets no answer (socket hang up)
-                timeout: 60000
+                timeout: 60000,
             };
             var http = require('http');
             var https = require('https');
@@ -218,7 +221,7 @@ var FileSystem = /** @class */ (function () {
         }
         return {
             httpAgent: FileSystem._httpAgent,
-            httpsAgent: FileSystem._httpsAgent
+            httpsAgent: FileSystem._httpsAgent,
         };
     };
     /**
@@ -440,7 +443,7 @@ var FileSystem = /** @class */ (function () {
         catch (e_1_1) { e_1 = { error: e_1_1 }; }
         finally {
             try {
-                if (_d && !_d.done && (_a = _b["return"])) _a.call(_b);
+                if (_d && !_d.done && (_a = _b.return)) _a.call(_b);
             }
             finally { if (e_1) throw e_1.error; }
         }
@@ -501,7 +504,7 @@ var FileSystem = /** @class */ (function () {
                         catch (e_2_1) { e_2 = { error: e_2_1 }; }
                         finally {
                             try {
-                                if (takers_1_1 && !takers_1_1.done && (_a = takers_1["return"])) _a.call(takers_1);
+                                if (takers_1_1 && !takers_1_1.done && (_a = takers_1.return)) _a.call(takers_1);
                             }
                             finally { if (e_2) throw e_2.error; }
                         }
@@ -599,7 +602,7 @@ var FileSystem = /** @class */ (function () {
                 catch (e_5_1) { e_5 = { error: e_5_1 }; }
                 finally {
                     try {
-                        if (_d && !_d.done && (_a = _b["return"])) _a.call(_b);
+                        if (_d && !_d.done && (_a = _b.return)) _a.call(_b);
                     }
                     finally { if (e_5) throw e_5.error; }
                 }
@@ -633,7 +636,7 @@ var FileSystem = /** @class */ (function () {
         catch (e_3_1) { e_3 = { error: e_3_1 }; }
         finally {
             try {
-                if (created_1_1 && !created_1_1.done && (_a = created_1["return"])) _a.call(created_1);
+                if (created_1_1 && !created_1_1.done && (_a = created_1.return)) _a.call(created_1);
             }
             finally { if (e_3) throw e_3.error; }
         }
@@ -671,7 +674,7 @@ var FileSystem = /** @class */ (function () {
         catch (e_4_1) { e_4 = { error: e_4_1 }; }
         finally {
             try {
-                if (_c_1_1 && !_c_1_1.done && (_b = _c_1["return"])) _b.call(_c_1);
+                if (_c_1_1 && !_c_1_1.done && (_b = _c_1.return)) _b.call(_c_1);
             }
             finally { if (e_4) throw e_4.error; }
         }
@@ -826,16 +829,16 @@ var FileSystem = /** @class */ (function () {
                         {
                             txt: 'reload page',
                             click: window.location.reload.bind(window.location),
-                            backgroundColor: '#ff5b57'
+                            backgroundColor: '#ff5b57',
                         },
                         {
                             txt: 'close',
                             backgroundColor: '#348fe2',
                             click: function () {
                                 return FileSystem.popup.hide();
-                            }
+                            },
                         },
-                    ]
+                    ],
                 });
             }
             else {
@@ -965,8 +968,8 @@ var FileSystem = /** @class */ (function () {
                             : 'application/octet-stream';
                         return [4 /*yield*/, fs._axiosInst.put(path, tmp.file, {
                                 headers: {
-                                    'X-Content-Type': contentType
-                                }
+                                    'X-Content-Type': contentType,
+                                },
                             })];
                     case 2:
                         _a.sent();
@@ -1068,7 +1071,7 @@ var FileSystem = /** @class */ (function () {
                 if (nb_model >= FileSystem.send_model_limit || out.cre.length + out.mod.length >= budget)
                     break;
                 nb_model++;
-                FileSystem._objects_to_send["delete"](id);
+                FileSystem._objects_to_send.delete(id);
                 out.taken.push(model);
                 try {
                     model._get_fs_data(out);
@@ -1082,7 +1085,7 @@ var FileSystem = /** @class */ (function () {
         catch (e_6_1) { e_6 = { error: e_6_1 }; }
         finally {
             try {
-                if (_e && !_e.done && (_a = _d["return"])) _a.call(_d);
+                if (_e && !_e.done && (_a = _d.return)) _a.call(_d);
             }
             finally { if (e_6) throw e_6.error; }
         }
@@ -1096,7 +1099,7 @@ var FileSystem = /** @class */ (function () {
         catch (e_7_1) { e_7 = { error: e_7_1 }; }
         finally {
             try {
-                if (_h && !_h.done && (_b = _g["return"])) _b.call(_g);
+                if (_h && !_h.done && (_b = _g.return)) _b.call(_g);
             }
             finally { if (e_7) throw e_7.error; }
         }

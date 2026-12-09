@@ -22,8 +22,8 @@
  * with this file. If not, see
  * <http://resources.spinalcom.com/licenses.pdf>.
  */
-exports.__esModule = true;
-exports.newDomElement = void 0;
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.newDomElement = newDomElement;
 /**
  * create a new dom element
  * nodeName to specify kind (div by default)
@@ -64,7 +64,6 @@ function newDomElement(params, nodeName) {
     }
     return n;
 }
-exports.newDomElement = newDomElement;
 globalThis.new_dom_element = newDomElement;
 globalThis.newDomElement = newDomElement;
 //# sourceMappingURL=newDomElement.js.map

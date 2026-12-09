@@ -33,7 +33,7 @@ var __values = (this && this.__values) || function(o) {
     };
     throw new TypeError(s ? "Object is not iterable." : "Symbol.iterator is not defined.");
 };
-exports.__esModule = true;
+Object.defineProperty(exports, "__esModule", { value: true });
 exports.ModelTable = void 0;
 var SHARD_BITS = 6;
 /**
@@ -61,9 +61,9 @@ var ModelTable = /** @class */ (function () {
         var sid = +server_id;
         return this._shard(sid).has(sid);
     };
-    ModelTable.prototype["delete"] = function (server_id) {
+    ModelTable.prototype.delete = function (server_id) {
         var sid = +server_id;
-        return this._shard(sid)["delete"](sid);
+        return this._shard(sid).delete(sid);
     };
     ModelTable.prototype.count = function () {
         var e_1, _a;
@@ -77,7 +77,7 @@ var ModelTable = /** @class */ (function () {
         catch (e_1_1) { e_1 = { error: e_1_1 }; }
         finally {
             try {
-                if (_c && !_c.done && (_a = _b["return"])) _a.call(_b);
+                if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
             }
             finally { if (e_1) throw e_1.error; }
         }
@@ -94,7 +94,7 @@ var ModelTable = /** @class */ (function () {
         catch (e_2_1) { e_2 = { error: e_2_1 }; }
         finally {
             try {
-                if (_c && !_c.done && (_a = _b["return"])) _a.call(_b);
+                if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
             }
             finally { if (e_2) throw e_2.error; }
         }
@@ -128,7 +128,7 @@ var ModelTable = /** @class */ (function () {
                 var sid = serverIdOf(key);
                 if (sid !== sid)
                     return Reflect.deleteProperty(target, key);
-                table["delete"](sid);
+                table.delete(sid);
                 return true;
             },
             defineProperty: function (target, key, descriptor) {
@@ -157,9 +157,9 @@ var ModelTable = /** @class */ (function () {
                     value: table.get(sid),
                     writable: true,
                     enumerable: true,
-                    configurable: true
+                    configurable: true,
                 };
-            }
+            },
         };
         return new Proxy({}, handler);
     };

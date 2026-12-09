@@ -9,7 +9,7 @@
  * - closed       : the connection gave up (see FileSystem.onConnectionError)
  *                  or was closed
  */
-export declare type ConnectionState = 'connecting' | 'connected' | 'disconnected' | 'reconnecting' | 'resyncing' | 'closed';
+export type ConnectionState = 'connecting' | 'connected' | 'disconnected' | 'reconnecting' | 'resyncing' | 'closed';
 export interface IConnectionStatus {
     state: ConnectionState;
     /** when the connection entered this state (ms timestamp) */

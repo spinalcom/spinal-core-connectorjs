@@ -33,7 +33,7 @@ var __values = (this && this.__values) || function(o) {
     };
     throw new TypeError(s ? "Object is not iterable." : "Symbol.iterator is not defined.");
 };
-exports.__esModule = true;
+Object.defineProperty(exports, "__esModule", { value: true });
 exports.Process = void 0;
 var ModelProcessManager_1 = require("../ModelProcessManager");
 var Model_1 = require("../Models/Model");
@@ -58,7 +58,7 @@ var Process = /** @class */ (function () {
             catch (e_1_1) { e_1 = { error: e_1_1 }; }
             finally {
                 try {
-                    if (m_1_1 && !m_1_1.done && (_a = m_1["return"])) _a.call(m_1);
+                    if (m_1_1 && !m_1_1.done && (_a = m_1.return)) _a.call(m_1);
                 }
                 finally { if (e_1) throw e_1.error; }
             }
@@ -80,7 +80,7 @@ var Process = /** @class */ (function () {
         catch (e_2_1) { e_2 = { error: e_2_1 }; }
         finally {
             try {
-                if (_c && !_c.done && (_a = _b["return"])) _a.call(_b);
+                if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
             }
             finally { if (e_2) throw e_2.error; }
         }

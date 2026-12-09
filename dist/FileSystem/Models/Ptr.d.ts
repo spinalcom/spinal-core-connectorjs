@@ -64,7 +64,7 @@ export declare class Ptr<T extends Model = any> extends Model {
      */
     _set_state(str: string, _map: unknown): boolean;
 }
-declare type _Ptr<T extends Model = any> = Ptr<T>;
+type _Ptr<T extends Model = any> = Ptr<T>;
 declare global {
     export namespace spinal {
         type Ptr<T extends Model = any> = _Ptr<T>;
