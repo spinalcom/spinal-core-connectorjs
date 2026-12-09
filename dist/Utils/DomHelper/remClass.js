@@ -35,9 +35,9 @@ exports.remClass = remClass;
 function remClass(obj, src) {
     if (typeof src === 'string')
         return remClass(obj, src.split(' '));
-    var old = (obj.className || '').split(' ');
+    const old = (obj.className || '').split(' ');
     obj.className = old
-        .filter(function (x) { return src.indexOf(x) < 0; })
+        .filter((x) => src.indexOf(x) < 0)
         .join(' ');
 }
 globalThis.rem_class = remClass;

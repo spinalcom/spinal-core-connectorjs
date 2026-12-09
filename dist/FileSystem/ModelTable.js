@@ -22,20 +22,9 @@
  * with this file. If not, see
  * <http://resources.spinalcom.com/licenses.pdf>.
  */
-var __values = (this && this.__values) || function(o) {
-    var s = typeof Symbol === "function" && Symbol.iterator, m = s && o[s], i = 0;
-    if (m) return m.call(o);
-    if (o && typeof o.length === "number") return {
-        next: function () {
-            if (o && i >= o.length) o = void 0;
-            return { value: o && o[i++], done: !o };
-        }
-    };
-    throw new TypeError(s ? "Object is not iterable." : "Symbol.iterator is not defined.");
-};
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.ModelTable = void 0;
-var SHARD_BITS = 6;
+const SHARD_BITS = 6;
 /**
  * The models of the hub in memory, by server id. V8 makes an object with more
  * than 2^23 keys unusable (each new key renumbers all of them, ~2.5 s) and a Map
@@ -43,84 +32,61 @@ var SHARD_BITS = 6;
  * @export
  * @class ModelTable
  */
-var ModelTable = /** @class */ (function () {
-    function ModelTable() {
+class ModelTable {
+    constructor() {
         /** ids below 2^34 of one group (id / 2^34), keyed by (id mod 2^34) / 16 : a Smi, not a boxed number */
         this._groups = new Map();
         this._last_high = NaN;
         this._last_group = undefined;
     }
-    ModelTable.prototype.get = function (server_id) {
-        var sid = +server_id; // an id given as a string is the same model, as in an object
-        var high = Math.floor(sid / LOW_SPAN);
-        var group = this._group(high, false);
+    get(server_id) {
+        const sid = +server_id; // an id given as a string is the same model, as in an object
+        const high = Math.floor(sid / LOW_SPAN);
+        const group = this._group(high, false);
         if (group === undefined)
             return undefined;
-        var key = (sid - high * LOW_SPAN) / 16;
+        const key = (sid - high * LOW_SPAN) / 16;
         return group[shardOf(key)].get(key);
-    };
-    ModelTable.prototype.set = function (server_id, model) {
-        var sid = +server_id;
-        var high = Math.floor(sid / LOW_SPAN);
-        var key = (sid - high * LOW_SPAN) / 16;
+    }
+    set(server_id, model) {
+        const sid = +server_id;
+        const high = Math.floor(sid / LOW_SPAN);
+        const key = (sid - high * LOW_SPAN) / 16;
         this._group(high, true)[shardOf(key)].set(key, model);
-    };
-    ModelTable.prototype.has = function (server_id) {
-        var sid = +server_id;
-        var high = Math.floor(sid / LOW_SPAN);
-        var group = this._group(high, false);
+    }
+    has(server_id) {
+        const sid = +server_id;
+        const high = Math.floor(sid / LOW_SPAN);
+        const group = this._group(high, false);
         if (group === undefined)
             return false;
-        var key = (sid - high * LOW_SPAN) / 16;
+        const key = (sid - high * LOW_SPAN) / 16;
         return group[shardOf(key)].has(key);
-    };
-    ModelTable.prototype.delete = function (server_id) {
-        var sid = +server_id;
-        var high = Math.floor(sid / LOW_SPAN);
-        var group = this._group(high, false);
+    }
+    delete(server_id) {
+        const sid = +server_id;
+        const high = Math.floor(sid / LOW_SPAN);
+        const group = this._group(high, false);
         if (group === undefined)
             return false;
-        var key = (sid - high * LOW_SPAN) / 16;
+        const key = (sid - high * LOW_SPAN) / 16;
         return group[shardOf(key)].delete(key);
-    };
-    ModelTable.prototype.count = function () {
-        var count = 0;
-        this._groups.forEach(function (group) {
-            var e_1, _a;
-            try {
-                for (var group_1 = __values(group), group_1_1 = group_1.next(); !group_1_1.done; group_1_1 = group_1.next()) {
-                    var shard = group_1_1.value;
-                    count += shard.size;
-                }
-            }
-            catch (e_1_1) { e_1 = { error: e_1_1 }; }
-            finally {
-                try {
-                    if (group_1_1 && !group_1_1.done && (_a = group_1.return)) _a.call(group_1);
-                }
-                finally { if (e_1) throw e_1.error; }
-            }
+    }
+    count() {
+        let count = 0;
+        this._groups.forEach((group) => {
+            for (const shard of group)
+                count += shard.size;
         });
         return count;
-    };
-    ModelTable.prototype.forEach = function (callback) {
-        this._groups.forEach(function (group, high) {
-            var e_2, _a;
-            try {
-                for (var group_2 = __values(group), group_2_1 = group_2.next(); !group_2_1.done; group_2_1 = group_2.next()) {
-                    var shard = group_2_1.value;
-                    shard.forEach(function (model, key) { return callback(model, high * LOW_SPAN + key * 16); });
-                }
-            }
-            catch (e_2_1) { e_2 = { error: e_2_1 }; }
-            finally {
-                try {
-                    if (group_2_1 && !group_2_1.done && (_a = group_2.return)) _a.call(group_2);
-                }
-                finally { if (e_2) throw e_2.error; }
+    }
+    forEach(callback) {
+        this._groups.forEach((group, high) => {
+            for (const shard of group) {
+                shard.forEach((model, key) => callback(model, high * LOW_SPAN + key * 16));
             }
         });
-    };
+    }
     /**
      * the table seen as an object { [server_id]: model }, for the programs and
      * the answers of the hub (FSo[id]). Object.keys and for...in on it can't go
@@ -128,33 +94,33 @@ var ModelTable = /** @class */ (function () {
      * @return {*}  {{ [server_id: number]: Model }}
      * @memberof ModelTable
      */
-    ModelTable.prototype.asObject = function () {
-        var table = this;
-        var handler = {
-            get: function (target, key) {
-                var sid = serverIdOf(key);
+    asObject() {
+        const table = this;
+        const handler = {
+            get(target, key) {
+                const sid = serverIdOf(key);
                 return sid === sid ? table.get(sid) : Reflect.get(target, key);
             },
-            set: function (target, key, value) {
-                var sid = serverIdOf(key);
+            set(target, key, value) {
+                const sid = serverIdOf(key);
                 if (sid !== sid)
                     return Reflect.set(target, key, value);
                 table.set(sid, value);
                 return true;
             },
-            has: function (target, key) {
-                var sid = serverIdOf(key);
+            has(target, key) {
+                const sid = serverIdOf(key);
                 return sid === sid ? table.has(sid) : Reflect.has(target, key);
             },
-            deleteProperty: function (target, key) {
-                var sid = serverIdOf(key);
+            deleteProperty(target, key) {
+                const sid = serverIdOf(key);
                 if (sid !== sid)
                     return Reflect.deleteProperty(target, key);
                 table.delete(sid);
                 return true;
             },
-            defineProperty: function (target, key, descriptor) {
-                var sid = serverIdOf(key);
+            defineProperty(target, key, descriptor) {
+                const sid = serverIdOf(key);
                 if (sid !== sid)
                     return Reflect.defineProperty(target, key, descriptor);
                 // a model is a plain property : writable, enumerable and configurable
@@ -164,13 +130,13 @@ var ModelTable = /** @class */ (function () {
                 table.set(sid, descriptor.value);
                 return true;
             },
-            ownKeys: function (target) {
-                var keys = [];
-                table.forEach(function (model, sid) { return keys.push(String(sid)); });
+            ownKeys(target) {
+                const keys = [];
+                table.forEach((model, sid) => keys.push(String(sid)));
                 return keys.concat(Reflect.ownKeys(target));
             },
-            getOwnPropertyDescriptor: function (target, key) {
-                var sid = serverIdOf(key);
+            getOwnPropertyDescriptor(target, key) {
+                const sid = serverIdOf(key);
                 if (sid !== sid)
                     return Reflect.getOwnPropertyDescriptor(target, key);
                 if (!table.has(sid))
@@ -184,27 +150,26 @@ var ModelTable = /** @class */ (function () {
             },
         };
         return new Proxy({}, handler);
-    };
-    ModelTable.prototype._group = function (high, create) {
+    }
+    _group(high, create) {
         if (high === this._last_high)
             return this._last_group;
-        var group = this._groups.get(high);
+        let group = this._groups.get(high);
         if (group === undefined) {
             if (!create)
                 return undefined;
             group = [];
-            for (var i = 0; i < 1 << SHARD_BITS; i++)
+            for (let i = 0; i < 1 << SHARD_BITS; i++)
                 group.push(new Map());
             this._groups.set(high, group);
         }
         this._last_high = high;
         this._last_group = group;
         return group;
-    };
-    return ModelTable;
-}());
+    }
+}
 exports.ModelTable = ModelTable;
-var LOW_SPAN = 17179869184; // 2^34
+const LOW_SPAN = 17179869184; // 2^34
 /**
  * the ids of the hub are addresses, multiples of 16 : hashed, so that no
  * pattern of them fills one Map
@@ -221,7 +186,7 @@ function shardOf(key) {
 function serverIdOf(key) {
     if (typeof key !== 'string')
         return NaN;
-    var sid = Number(key);
+    const sid = Number(key);
     return Number.isSafeInteger(sid) && String(sid) === key ? sid : NaN;
 }
 //# sourceMappingURL=ModelTable.js.map

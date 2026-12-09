@@ -22,115 +22,97 @@
  * with this file. If not, see
  * <http://resources.spinalcom.com/licenses.pdf>.
  */
-var __extends = (this && this.__extends) || (function () {
-    var extendStatics = function (d, b) {
-        extendStatics = Object.setPrototypeOf ||
-            ({ __proto__: [] } instanceof Array && function (d, b) { d.__proto__ = b; }) ||
-            function (d, b) { for (var p in b) if (Object.prototype.hasOwnProperty.call(b, p)) d[p] = b[p]; };
-        return extendStatics(d, b);
-    };
-    return function (d, b) {
-        if (typeof b !== "function" && b !== null)
-            throw new TypeError("Class extends value " + String(b) + " is not a constructor or null");
-        extendStatics(d, b);
-        function __() { this.constructor = d; }
-        d.prototype = b === null ? Object.create(b) : (__.prototype = b.prototype, new __());
-    };
-})();
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.Choice = void 0;
-var Model_1 = require("./Model");
+const Model_1 = require("./Model");
 /**
  * @export
  * @class Choice
  * @extends {Model}
  */
-var Choice = /** @class */ (function (_super) {
-    __extends(Choice, _super);
+class Choice extends Model_1.Model {
     /**
      * Creates an instance of Choice.
      * @param {(Val | number)} [InitIdx]
      * @param {((string | Str)[])} [stringChoises]
      * @memberof Choice
      */
-    function Choice(InitIdx, stringChoises) {
-        var _this = _super.call(this) || this;
+    constructor(InitIdx, stringChoises) {
+        super();
         // default
-        _this.add_attr({
+        this.add_attr({
             num: 0,
             lst: stringChoises,
         });
         // init
         if (InitIdx != null) {
-            _this.num.set(InitIdx);
+            this.num.set(InitIdx);
         }
-        return _this;
     }
     /**
      * @return {*}  {boolean}
      * @memberof Choice
      */
-    Choice.prototype.filter = function () {
+    filter() {
         return true;
-    };
+    }
     /**
      * @return {*}  {Str} the seleected value
      * @memberof Choice
      */
-    Choice.prototype.item = function () {
+    item() {
         return this.lst[this.num.get()];
-    };
+    }
     /**
      * @return {*}  {string} the seleected value
      * @memberof Choice
      */
-    Choice.prototype.get = function () {
+    get() {
         var _a;
         return (_a = this.item()) === null || _a === void 0 ? void 0 : _a.get();
-    };
+    }
     /**
      * @return {*}  {string}
      * @memberof Choice
      */
-    Choice.prototype.toString = function () {
+    toString() {
         var _a;
         return (_a = this.item()) === null || _a === void 0 ? void 0 : _a.toString();
-    };
+    }
     /**
      * @param {(Choice | Str)} a
      * @return {*}  {boolean}
      * @memberof Choice
      */
-    Choice.prototype.equals = function (a) {
+    equals(a) {
         if (a instanceof Choice) {
-            return _super.prototype.equals.call(this, a);
+            return super.equals(a);
         }
         else {
             return this.item().equals(a);
         }
-    };
+    }
     /**
      * @protected
      * @param {(string | number)} value
      * @return {*}  {boolean}
      * @memberof Choice
      */
-    Choice.prototype._set = function (value) {
-        for (var idx = 0; idx < this.lst.length; idx++) {
-            var itm = this.lst[idx];
+    _set(value) {
+        for (let idx = 0; idx < this.lst.length; idx++) {
+            const itm = this.lst[idx];
             if (itm.equals(value)) {
                 return this.num.set(idx);
             }
         }
         return this.num.set(value);
-    };
-    /**
-     * @static
-     * @type {string}
-     * @memberof Choice
-     */
-    Choice._constructorName = 'Choice';
-    return Choice;
-}(Model_1.Model));
+    }
+}
 exports.Choice = Choice;
+/**
+ * @static
+ * @type {string}
+ * @memberof Choice
+ */
+Choice._constructorName = 'Choice';
 //# sourceMappingURL=Choice.js.map

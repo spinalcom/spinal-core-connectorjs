@@ -22,32 +22,6 @@
  * with this file. If not, see
  * <http://resources.spinalcom.com/licenses.pdf>.
  */
-var __extends = (this && this.__extends) || (function () {
-    var extendStatics = function (d, b) {
-        extendStatics = Object.setPrototypeOf ||
-            ({ __proto__: [] } instanceof Array && function (d, b) { d.__proto__ = b; }) ||
-            function (d, b) { for (var p in b) if (Object.prototype.hasOwnProperty.call(b, p)) d[p] = b[p]; };
-        return extendStatics(d, b);
-    };
-    return function (d, b) {
-        if (typeof b !== "function" && b !== null)
-            throw new TypeError("Class extends value " + String(b) + " is not a constructor or null");
-        extendStatics(d, b);
-        function __() { this.constructor = d; }
-        d.prototype = b === null ? Object.create(b) : (__.prototype = b.prototype, new __());
-    };
-})();
-var __values = (this && this.__values) || function(o) {
-    var s = typeof Symbol === "function" && Symbol.iterator, m = s && o[s], i = 0;
-    if (m) return m.call(o);
-    if (o && typeof o.length === "number") return {
-        next: function () {
-            if (o && i >= o.length) o = void 0;
-            return { value: o && o[i++], done: !o };
-        }
-    };
-    throw new TypeError(s ? "Object is not iterable." : "Symbol.iterator is not defined.");
-};
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.AnswerError = exports.JSON_CONTENT_TYPE = exports.BINARY_CONTENT_TYPE = void 0;
 exports.readAnswer = readAnswer;
@@ -57,19 +31,16 @@ exports.applyJson = applyJson;
 exports.BINARY_CONTENT_TYPE = 'application/x-spinal-answer';
 exports.JSON_CONTENT_TYPE = 'application/json';
 /** a malformed answer: the operations before the fault are applied */
-var AnswerError = /** @class */ (function (_super) {
-    __extends(AnswerError, _super);
-    function AnswerError(message) {
-        var _this = _super.call(this, message) || this;
-        _this.name = 'AnswerError';
+class AnswerError extends Error {
+    constructor(message) {
+        super(message);
+        this.name = 'AnswerError';
         // ES3 target: keep instanceof working
-        Object.setPrototypeOf(_this, AnswerError.prototype);
-        return _this;
+        Object.setPrototypeOf(this, AnswerError.prototype);
     }
-    return AnswerError;
-}(Error));
+}
 exports.AnswerError = AnswerError;
-var textDecoder = null;
+let textDecoder = null;
 function utf8(bytes) {
     if (bytes.length === 0)
         return '';
@@ -84,15 +55,15 @@ function utf8(bytes) {
 function readAnswer(contentType, body) {
     if (body == null)
         return null;
-    var bytes = typeof body === 'string' ? null : body instanceof Uint8Array ? body : new Uint8Array(body);
+    const bytes = typeof body === 'string' ? null : body instanceof Uint8Array ? body : new Uint8Array(body);
     if (bytes !== null && bytes.length === 0)
         return null;
     if (typeof body === 'string' && body.length === 0)
         return null;
-    var type = typeof contentType === 'string' ? contentType.toLowerCase() : '';
+    const type = typeof contentType === 'string' ? contentType.toLowerCase() : '';
     if (type.indexOf(exports.BINARY_CONTENT_TYPE) === 0 && bytes !== null)
         return { format: 'binary', data: bytes };
-    var text = bytes === null ? body : utf8(bytes);
+    const text = bytes === null ? body : utf8(bytes);
     if (type.indexOf(exports.JSON_CONTENT_TYPE) === 0) {
         // a broken answer fails when applied (reported like an error of the JavaScript), not as a failed request
         try {
@@ -104,10 +75,10 @@ function readAnswer(contentType, body) {
     }
     return text;
 }
-var TWO_32 = 4294967296;
-var TWO_53 = 9007199254740992;
+const TWO_32 = 4294967296;
+const TWO_53 = 9007199254740992;
 // exact doubles
-var POW10 = [1, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18,
+const POW10 = [1, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18,
     1e19, 1e20, 1e21, 1e22];
 /**
  * The number written <man>e<exp>, rounded once as JavaScript reads that literal (the hub stores a Val as the decimal
@@ -127,13 +98,13 @@ function decimalValue(man, exp, manText) {
 }
 /** the decimal digits of hi * 2^32 + lo (unsigned), exact: 16-bit limbs divided by 10000 */
 function u64Decimal(hi, lo) {
-    var limbs = [hi >>> 16, hi & 0xffff, lo >>> 16, lo & 0xffff];
-    var out = '';
+    const limbs = [hi >>> 16, hi & 0xffff, lo >>> 16, lo & 0xffff];
+    let out = '';
     for (;;) {
-        var rem = 0;
-        var zero = true;
-        for (var i = 0; i < 4; i++) {
-            var cur = rem * 65536 + limbs[i];
+        let rem = 0;
+        let zero = true;
+        for (let i = 0; i < 4; i++) {
+            const cur = rem * 65536 + limbs[i];
             limbs[i] = Math.floor(cur / 10000);
             rem = cur % 10000;
             if (limbs[i])
@@ -150,32 +121,32 @@ function u64Decimal(hi, lo) {
  * Throws AnswerError on a malformed answer, after applying the operations before it.
  */
 function applyBinary(data, target) {
-    var end = data.length;
+    const end = data.length;
     if (end === 0)
         return 0;
     if (data[0] !== 1)
-        throw new AnswerError("unknown version ".concat(data[0], " of a binary answer"));
-    var pos = 1;
-    var lo = 0;
-    var hi = 0;
+        throw new AnswerError(`unknown version ${data[0]} of a binary answer`);
+    let pos = 1;
+    let lo = 0;
+    let hi = 0;
     // the digits of the last signed integer read when past 2^53
-    var bigText;
-    var missing = 0;
-    var names = [];
-    var fail = function (what) {
-        throw new AnswerError("malformed binary answer (".concat(what, ") at byte ").concat(pos));
+    let bigText;
+    let missing = 0;
+    const names = [];
+    const fail = (what) => {
+        throw new AnswerError(`malformed binary answer (${what}) at byte ${pos}`);
     };
     // an unsigned 64-bit integer in lo / hi
-    var uv64 = function () {
+    const uv64 = () => {
         lo = 0;
         hi = 0;
-        for (var shift = 0;; shift += 7) {
+        for (let shift = 0;; shift += 7) {
             if (pos >= end)
                 fail('cut');
             if (shift > 63)
                 fail('integer over 64 bits');
-            var b = data[pos++];
-            var bits = b & 0x7f;
+            const b = data[pos++];
+            const bits = b & 0x7f;
             if (shift < 28)
                 lo = (lo | (bits << shift)) >>> 0;
             else if (shift === 28) {
@@ -193,16 +164,16 @@ function applyBinary(data, target) {
                 return;
         }
     };
-    var uv = function () {
+    const uv = () => {
         uv64();
         return hi * TWO_32 + lo;
     };
     // zigzag
-    var sv = function () {
+    const sv = () => {
         uv64();
-        var negative = lo & 1;
-        var l = ((lo >>> 1) | ((hi & 1) << 31)) >>> 0;
-        var h = hi >>> 1;
+        const negative = lo & 1;
+        let l = ((lo >>> 1) | ((hi & 1) << 31)) >>> 0;
+        let h = hi >>> 1;
         if (negative) {
             l = (l + 1) >>> 0;
             if (l === 0)
@@ -211,26 +182,26 @@ function applyBinary(data, target) {
         bigText = h >= 0x200000 ? (negative ? '-' : '') + u64Decimal(h, l) : undefined;
         return negative ? -(h * TWO_32 + l) : h * TWO_32 + l;
     };
-    var u8 = function () {
+    const u8 = () => {
         if (pos >= end)
             fail('cut');
         return data[pos++];
     };
-    var bytes = function () {
-        var n = uv();
+    const bytes = () => {
+        const n = uv();
         if (n > end - pos)
             fail('string past the end');
         pos += n;
         return data.subarray(pos - n, pos);
     };
-    var str = function () { return utf8(bytes()); };
-    var name = function () {
-        var k = uv();
+    const str = () => utf8(bytes());
+    const name = () => {
+        const k = uv();
         if (k === 0)
             return str();
         if (k === 1) {
-            var i = uv();
-            var s = str();
+            const i = uv();
+            const s = str();
             if (i > names.length)
                 fail('name index');
             names[i] = s;
@@ -240,85 +211,85 @@ function applyBinary(data, target) {
             fail('name never given');
         return names[k - 2];
     };
-    var model = function (id) {
-        var m = target.values ? target.values(id) : target.model(id);
+    const model = (id) => {
+        const m = target.values ? target.values(id) : target.model(id);
         if (m === undefined || m === null)
             missing++;
         return m;
     };
     while (pos < end) {
-        var op = u8();
+        const op = u8();
         switch (op) {
             case 1: {
-                var id = uv();
+                const id = uv();
                 target.create(id, name());
                 break;
             }
             case 2: {
-                var id = uv();
-                var man = sv();
-                var manText = bigText;
-                var exp = sv();
-                var m = model(id);
+                const id = uv();
+                const man = sv();
+                const manText = bigText;
+                const exp = sv();
+                const m = model(id);
                 if (m)
                     m.set(decimalValue(man, exp, manText));
                 break;
             }
             case 3: {
-                var m = model(uv());
+                const m = model(uv());
                 if (m)
                     m.set(NaN);
                 break;
             }
             case 4: {
-                var id = uv();
-                var text = str();
-                var m = model(id);
+                const id = uv();
+                const text = str();
+                const m = model(id);
                 if (m)
                     m.set(text);
                 break;
             }
             case 5: {
-                var id = uv();
-                var v = u8() ? 1 : 0;
-                var m = model(id);
+                const id = uv();
+                const v = u8() ? 1 : 0;
+                const m = model(id);
                 if (m)
                     m.set(v);
                 break;
             }
             case 6: {
-                var id = uv();
-                var to = uv();
-                var m = model(id);
+                const id = uv();
+                const to = uv();
+                const m = model(id);
                 if (m)
                     m.set(to);
                 break;
             }
             case 7:
             case 8: {
-                var id = uv();
-                var n = uv();
-                var attrs = {};
-                for (var i = 0; i < n; i++) {
-                    var key = str();
+                const id = uv();
+                const n = uv();
+                const attrs = {};
+                for (let i = 0; i < n; i++) {
+                    const key = str();
                     attrs[key] = target.model(uv());
                 }
-                var m = model(id);
+                const m = model(id);
                 if (m)
                     m.set_attr(attrs);
                 break;
             }
             case 9: {
-                var id = uv();
-                var n = uv();
+                const id = uv();
+                const n = uv();
                 if (n > end - pos)
                     fail('list past the end');
-                var items = [];
-                for (var i = 0; i < n; i++)
+                const items = [];
+                for (let i = 0; i < n; i++)
                     items.push(uv());
-                var m = model(id);
+                const m = model(id);
                 if (m) {
-                    for (var i = 0; i < n; i++)
+                    for (let i = 0; i < n; i++)
                         if (items[i])
                             m.set_or_push(i, target.model(items[i]));
                     m.trim(n);
@@ -326,26 +297,26 @@ function applyBinary(data, target) {
                 break;
             }
             case 10: {
-                var id = uv();
-                var text = str();
-                var m = model(id);
+                const id = uv();
+                const text = str();
+                const m = model(id);
                 if (m)
                     m.set(text);
                 break;
             }
             case 11: {
-                var cb = uv();
-                var id = uv();
+                const cb = uv();
+                const id = uv();
                 target.callback(cb, id, u8() !== 0);
                 break;
             }
             case 12: {
-                var tmp = uv();
+                const tmp = uv();
                 target.tmpId(tmp, uv());
                 break;
             }
             case 13: {
-                var inst = uv();
+                const inst = uv();
                 target.session(inst, str());
                 break;
             }
@@ -353,215 +324,144 @@ function applyBinary(data, target) {
                 target.poll(uv());
                 break;
             case 15: {
-                var id = uv();
-                var order = uv();
+                const id = uv();
+                const order = uv();
                 if (target.seq)
                     target.seq(id, order);
                 break;
             }
             case 16: {
-                var cb = uv();
-                var ids = [];
-                for (var n = uv(); n > 0; n--)
+                const cb = uv();
+                const ids = [];
+                for (let n = uv(); n > 0; n--)
                     ids.push(uv());
                 if (target.same)
                     target.same(cb, ids);
                 break;
             }
             case 17: {
-                var cb = uv();
-                var chunks = [];
-                for (var n = uv(); n > 0; n--)
+                const cb = uv();
+                const chunks = [];
+                for (let n = uv(); n > 0; n--)
                     chunks.push([uv(), uv(), uv()]);
                 if (target.sameChunks)
                     target.sameChunks(cb, chunks);
                 break;
             }
             default:
-                fail("unknown operation ".concat(op));
+                fail(`unknown operation ${op}`);
         }
     }
     return missing;
 }
-var isId = function (x) { return typeof x === 'number' && x >= 0 && x === Math.floor(x); };
+const isId = (x) => typeof x === 'number' && x >= 0 && x === Math.floor(x);
 /**
  * Applies a JSON answer (version 1): the session, the temporary ids, the order of the changes, every creation, every
  * value, the callbacks, the poll. Returns the number of values of a model not in memory (skipped). Throws AnswerError on a malformed answer.
  */
 function applyJson(doc, target) {
-    var e_1, _a, e_2, _b, e_3, _c, e_4, _d, e_5, _e, e_6, _f, e_7, _g;
     if (doc === null || typeof doc !== 'object' || doc.v !== 1) {
-        throw new AnswerError(doc && doc.malformed ? "malformed JSON answer: ".concat(doc.malformed) : 'unknown version of a JSON answer');
+        throw new AnswerError(doc && doc.malformed ? `malformed JSON answer: ${doc.malformed}` : 'unknown version of a JSON answer');
     }
-    var missing = 0;
+    let missing = 0;
     if (doc.s !== undefined) {
         if (!(doc.s instanceof Array) || !isId(doc.s[0]) || typeof doc.s[1] !== 'string')
             throw new AnswerError('JSON answer: s');
         target.session(doc.s[0], doc.s[1]);
     }
-    var list = function (key) {
-        var v = doc[key];
+    const list = (key) => {
+        const v = doc[key];
         if (v === undefined)
             return [];
         if (!(v instanceof Array))
-            throw new AnswerError("JSON answer: ".concat(key));
+            throw new AnswerError(`JSON answer: ${key}`);
         return v;
     };
-    try {
-        for (var _h = __values(list('t')), _j = _h.next(); !_j.done; _j = _h.next()) {
-            var t = _j.value;
-            if (!(t instanceof Array) || !isId(t[0]) || !isId(t[1]))
-                throw new AnswerError('JSON answer: t');
-            target.tmpId(t[0], t[1]);
-        }
+    for (const t of list('t')) {
+        if (!(t instanceof Array) || !isId(t[0]) || !isId(t[1]))
+            throw new AnswerError('JSON answer: t');
+        target.tmpId(t[0], t[1]);
     }
-    catch (e_1_1) { e_1 = { error: e_1_1 }; }
-    finally {
-        try {
-            if (_j && !_j.done && (_a = _h.return)) _a.call(_h);
-        }
-        finally { if (e_1) throw e_1.error; }
+    for (const q of list('q')) {
+        if (!(q instanceof Array) || !isId(q[0]) || !isId(q[1]))
+            throw new AnswerError('JSON answer: q');
+        if (target.seq)
+            target.seq(q[0], q[1]);
     }
-    try {
-        for (var _k = __values(list('q')), _l = _k.next(); !_l.done; _l = _k.next()) {
-            var q = _l.value;
-            if (!(q instanceof Array) || !isId(q[0]) || !isId(q[1]))
-                throw new AnswerError('JSON answer: q');
-            if (target.seq)
-                target.seq(q[0], q[1]);
+    for (const h of list('h')) {
+        if (!(h instanceof Array) || !isId(h[0]) || !(h[1] instanceof Array) || !h[1].every(isId)) {
+            throw new AnswerError('JSON answer: h');
         }
+        if (target.same)
+            target.same(h[0], h[1]);
     }
-    catch (e_2_1) { e_2 = { error: e_2_1 }; }
-    finally {
-        try {
-            if (_l && !_l.done && (_b = _k.return)) _b.call(_k);
+    for (const h of list('hk')) {
+        const chunk = (c) => c instanceof Array && c.length === 3 && c.every(isId);
+        if (!(h instanceof Array) || !isId(h[0]) || !(h[1] instanceof Array) || !h[1].every(chunk)) {
+            throw new AnswerError('JSON answer: hk');
         }
-        finally { if (e_2) throw e_2.error; }
+        if (target.sameChunks)
+            target.sameChunks(h[0], h[1]);
     }
-    try {
-        for (var _m = __values(list('h')), _o = _m.next(); !_o.done; _o = _m.next()) {
-            var h = _o.value;
-            if (!(h instanceof Array) || !isId(h[0]) || !(h[1] instanceof Array) || !h[1].every(isId)) {
-                throw new AnswerError('JSON answer: h');
+    const models = list('m');
+    for (const e of models) {
+        if (!(e instanceof Array) || !isId(e[0]) || (e[1] !== null && typeof e[1] !== 'string')) {
+            throw new AnswerError('JSON answer: m');
+        }
+        if (e[1] !== null)
+            target.create(e[0], e[1]);
+    }
+    for (const e of models) {
+        if (e.length < 3)
+            continue;
+        const m = target.values ? target.values(e[0]) : target.model(e[0]);
+        if (m === undefined || m === null) {
+            missing++;
+            continue;
+        }
+        switch (e[2]) {
+            case 'V':
+                // a mantissa past 2^53 comes as a string
+                m.set(typeof e[3] === 'string' ? decimalValue(0, e[4], e[3]) : decimalValue(e[3], e[4]));
+                break;
+            case 'N':
+                m.set(NaN);
+                break;
+            case 'C':
+            case 'Y':
+                m.set(String(e[3]));
+                break;
+            case 'B':
+                m.set(e[3] ? 1 : 0);
+                break;
+            case 'P':
+                m.set(e[3]);
+                break;
+            case 'A': {
+                const attrs = {};
+                const given = e[3] || {};
+                for (const key in given)
+                    if (Object.prototype.hasOwnProperty.call(given, key))
+                        attrs[key] = target.model(given[key]);
+                m.set_attr(attrs);
+                break;
             }
-            if (target.same)
-                target.same(h[0], h[1]);
-        }
-    }
-    catch (e_3_1) { e_3 = { error: e_3_1 }; }
-    finally {
-        try {
-            if (_o && !_o.done && (_c = _m.return)) _c.call(_m);
-        }
-        finally { if (e_3) throw e_3.error; }
-    }
-    try {
-        for (var _p = __values(list('hk')), _q = _p.next(); !_q.done; _q = _p.next()) {
-            var h = _q.value;
-            var chunk = function (c) { return c instanceof Array && c.length === 3 && c.every(isId); };
-            if (!(h instanceof Array) || !isId(h[0]) || !(h[1] instanceof Array) || !h[1].every(chunk)) {
-                throw new AnswerError('JSON answer: hk');
+            case 'L': {
+                const items = e[3] || [];
+                for (let i = 0; i < items.length; i++)
+                    if (items[i])
+                        m.set_or_push(i, target.model(items[i]));
+                m.trim(items.length);
+                break;
             }
-            if (target.sameChunks)
-                target.sameChunks(h[0], h[1]);
+            default:
+                throw new AnswerError(`JSON answer: kind ${e[2]}`);
         }
     }
-    catch (e_4_1) { e_4 = { error: e_4_1 }; }
-    finally {
-        try {
-            if (_q && !_q.done && (_d = _p.return)) _d.call(_p);
-        }
-        finally { if (e_4) throw e_4.error; }
-    }
-    var models = list('m');
-    try {
-        for (var models_1 = __values(models), models_1_1 = models_1.next(); !models_1_1.done; models_1_1 = models_1.next()) {
-            var e = models_1_1.value;
-            if (!(e instanceof Array) || !isId(e[0]) || (e[1] !== null && typeof e[1] !== 'string')) {
-                throw new AnswerError('JSON answer: m');
-            }
-            if (e[1] !== null)
-                target.create(e[0], e[1]);
-        }
-    }
-    catch (e_5_1) { e_5 = { error: e_5_1 }; }
-    finally {
-        try {
-            if (models_1_1 && !models_1_1.done && (_e = models_1.return)) _e.call(models_1);
-        }
-        finally { if (e_5) throw e_5.error; }
-    }
-    try {
-        for (var models_2 = __values(models), models_2_1 = models_2.next(); !models_2_1.done; models_2_1 = models_2.next()) {
-            var e = models_2_1.value;
-            if (e.length < 3)
-                continue;
-            var m = target.values ? target.values(e[0]) : target.model(e[0]);
-            if (m === undefined || m === null) {
-                missing++;
-                continue;
-            }
-            switch (e[2]) {
-                case 'V':
-                    // a mantissa past 2^53 comes as a string
-                    m.set(typeof e[3] === 'string' ? decimalValue(0, e[4], e[3]) : decimalValue(e[3], e[4]));
-                    break;
-                case 'N':
-                    m.set(NaN);
-                    break;
-                case 'C':
-                case 'Y':
-                    m.set(String(e[3]));
-                    break;
-                case 'B':
-                    m.set(e[3] ? 1 : 0);
-                    break;
-                case 'P':
-                    m.set(e[3]);
-                    break;
-                case 'A': {
-                    var attrs = {};
-                    var given = e[3] || {};
-                    for (var key in given)
-                        if (Object.prototype.hasOwnProperty.call(given, key))
-                            attrs[key] = target.model(given[key]);
-                    m.set_attr(attrs);
-                    break;
-                }
-                case 'L': {
-                    var items = e[3] || [];
-                    for (var i = 0; i < items.length; i++)
-                        if (items[i])
-                            m.set_or_push(i, target.model(items[i]));
-                    m.trim(items.length);
-                    break;
-                }
-                default:
-                    throw new AnswerError("JSON answer: kind ".concat(e[2]));
-            }
-        }
-    }
-    catch (e_6_1) { e_6 = { error: e_6_1 }; }
-    finally {
-        try {
-            if (models_2_1 && !models_2_1.done && (_f = models_2.return)) _f.call(models_2);
-        }
-        finally { if (e_6) throw e_6.error; }
-    }
-    try {
-        for (var _r = __values(list('c')), _s = _r.next(); !_s.done; _s = _r.next()) {
-            var c = _s.value;
-            if (!(c instanceof Array) || !isId(c[0]) || !isId(c[1]))
-                throw new AnswerError('JSON answer: c');
-            target.callback(c[0], c[1], !!c[2]);
-        }
-    }
-    catch (e_7_1) { e_7 = { error: e_7_1 }; }
-    finally {
-        try {
-            if (_s && !_s.done && (_g = _r.return)) _g.call(_r);
-        }
-        finally { if (e_7) throw e_7.error; }
+    for (const c of list('c')) {
+        if (!(c instanceof Array) || !isId(c[0]) || !isId(c[1]))
+            throw new AnswerError('JSON answer: c');
+        target.callback(c[0], c[1], !!c[2]);
     }
     if (doc.p !== undefined)
         target.poll(doc.p);

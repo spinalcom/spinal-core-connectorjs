@@ -31,7 +31,7 @@ exports.waitTimeout = waitTimeout;
  * @return {*}  {Promise<void>}
  */
 function waitTimeout(ms) {
-    return new Promise(function (resolve) {
+    return new Promise((resolve) => {
         setTimeout(resolve, ms);
     });
 }
