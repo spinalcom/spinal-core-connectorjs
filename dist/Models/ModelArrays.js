@@ -24,10 +24,10 @@
  */
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.ModelArrays = void 0;
-var NO_NAMES = Object.freeze([]);
-var root = { names: NO_NAMES, next: undefined };
+const NO_NAMES = Object.freeze([]);
+const root = { names: NO_NAMES, next: undefined };
 // shared array of names -> its layout
-var layouts = new Map([[NO_NAMES, root]]);
+const layouts = new Map([[NO_NAMES, root]]);
 /**
  * The arrays of a model the others share. Most models of a graph have the same
  * attribute names as many others (a node, its info, a relation...), the same
@@ -41,9 +41,7 @@ var layouts = new Map([[NO_NAMES, root]]);
  * @export
  * @class ModelArrays
  */
-var ModelArrays = /** @class */ (function () {
-    function ModelArrays() {
-    }
+class ModelArrays {
     /**
      * the attribute names of a model with one more name
      * @static
@@ -52,16 +50,16 @@ var ModelArrays = /** @class */ (function () {
      * @return {*}  {string[]}
      * @memberof ModelArrays
      */
-    ModelArrays.withName = function (names, name) {
-        var layout = layouts.get(names);
+    static withName(names, name) {
+        const layout = layouts.get(names);
         if (layout === undefined) {
             // an array of its own
             names.push(name);
             return names;
         }
-        var next = layout.next === undefined ? undefined : layout.next.get(name);
+        let next = layout.next === undefined ? undefined : layout.next.get(name);
         if (next === undefined) {
-            var longer = names.concat([name]);
+            const longer = names.concat([name]);
             if (longer.length > ModelArrays.max_shared_names ||
                 layouts.size >= ModelArrays.max_layouts) {
                 return longer;
@@ -73,7 +71,7 @@ var ModelArrays = /** @class */ (function () {
             layouts.set(next.names, next);
         }
         return next.names;
-    };
+    }
     /**
      * the attribute names of a model without the one at index
      * @static
@@ -82,18 +80,18 @@ var ModelArrays = /** @class */ (function () {
      * @return {*}  {string[]}
      * @memberof ModelArrays
      */
-    ModelArrays.withoutName = function (names, index) {
+    static withoutName(names, index) {
         if (!layouts.has(names)) {
             names.splice(index, 1);
             return names;
         }
-        var fewer = NO_NAMES;
-        for (var i = 0; i < names.length; i++) {
+        let fewer = NO_NAMES;
+        for (let i = 0; i < names.length; i++) {
             if (i !== index)
                 fewer = ModelArrays.withName(fewer, names[i]);
         }
         return fewer;
-    };
+    }
     /**
      * the parents of a model with one more parent. A model added next to brother
      * (the previous attribute or item of parent) shares its array when it holds
@@ -105,9 +103,9 @@ var ModelArrays = /** @class */ (function () {
      * @return {*}  {Model[]}
      * @memberof ModelArrays
      */
-    ModelArrays.withParent = function (parents, parent, brother) {
+    static withParent(parents, parent, brother) {
         if (parents.length === 0) {
-            var shared = brother != null ? brother._parents : undefined;
+            const shared = brother != null ? brother._parents : undefined;
             if (shared !== undefined &&
                 shared.length === 1 &&
                 shared[0] === parent &&
@@ -120,7 +118,7 @@ var ModelArrays = /** @class */ (function () {
             return parents.concat([parent]);
         parents.push(parent);
         return parents;
-    };
+    }
     /**
      * the parents of a model without the one at index
      * @static
@@ -129,17 +127,17 @@ var ModelArrays = /** @class */ (function () {
      * @return {*}  {Model[]}
      * @memberof ModelArrays
      */
-    ModelArrays.withoutParent = function (parents, index) {
+    static withoutParent(parents, index) {
         if (!Object.isFrozen(parents)) {
             parents.splice(index, 1);
             return parents;
         }
         if (parents.length === 1)
             return ModelArrays.NO_PARENTS;
-        var fewer = parents.slice();
+        const fewer = parents.slice();
         fewer.splice(index, 1);
         return fewer;
-    };
+    }
     /**
      * the processes of a model with one more process
      * @static
@@ -148,12 +146,12 @@ var ModelArrays = /** @class */ (function () {
      * @return {*}  {Process[]}
      * @memberof ModelArrays
      */
-    ModelArrays.withProcess = function (processes, process) {
+    static withProcess(processes, process) {
         if (processes === ModelArrays.NO_PROCESSES)
             return [process];
         processes.push(process);
         return processes;
-    };
+    }
     /**
      * a model of an answer of the hub keeps only what its own arrays hold
      * (attribute names past max_shared_names, several parents)
@@ -161,23 +159,22 @@ var ModelArrays = /** @class */ (function () {
      * @param {Model} model
      * @memberof ModelArrays
      */
-    ModelArrays.compact = function (model) {
+    static compact(model) {
         if (model._parents.length > 0 && !Object.isFrozen(model._parents)) {
             model._parents = model._parents.slice();
         }
-        var names = model._attribute_names;
+        const names = model._attribute_names;
         if (names.length > 0 && !layouts.has(names)) {
             model._attribute_names = names.slice();
         }
-    };
-    /** names beyond which a model (a map, a set) gets an array of its own */
-    ModelArrays.max_shared_names = 32;
-    /** layouts of names known at most, the next ones are not shared */
-    ModelArrays.max_layouts = 16384;
-    ModelArrays.NO_NAMES = NO_NAMES;
-    ModelArrays.NO_PARENTS = Object.freeze([]);
-    ModelArrays.NO_PROCESSES = Object.freeze([]);
-    return ModelArrays;
-}());
+    }
+}
 exports.ModelArrays = ModelArrays;
+/** names beyond which a model (a map, a set) gets an array of its own */
+ModelArrays.max_shared_names = 32;
+/** layouts of names known at most, the next ones are not shared */
+ModelArrays.max_layouts = 16384;
+ModelArrays.NO_NAMES = NO_NAMES;
+ModelArrays.NO_PARENTS = Object.freeze([]);
+ModelArrays.NO_PROCESSES = Object.freeze([]);
 //# sourceMappingURL=ModelArrays.js.map

@@ -1,19 +1,4 @@
 "use strict";
-var __extends = (this && this.__extends) || (function () {
-    var extendStatics = function (d, b) {
-        extendStatics = Object.setPrototypeOf ||
-            ({ __proto__: [] } instanceof Array && function (d, b) { d.__proto__ = b; }) ||
-            function (d, b) { for (var p in b) if (Object.prototype.hasOwnProperty.call(b, p)) d[p] = b[p]; };
-        return extendStatics(d, b);
-    };
-    return function (d, b) {
-        if (typeof b !== "function" && b !== null)
-            throw new TypeError("Class extends value " + String(b) + " is not a constructor or null");
-        extendStatics(d, b);
-        function __() { this.constructor = d; }
-        d.prototype = b === null ? Object.create(b) : (__.prototype = b.prototype, new __());
-    };
-})();
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.Bool = void 0;
 /*
@@ -39,49 +24,46 @@ exports.Bool = void 0;
  * with this file. If not, see
  * <http://resources.spinalcom.com/licenses.pdf>.
  */
-var FileSystem_1 = require("../FileSystem/FileSystem");
-var Obj_1 = require("./Obj");
+const FileSystem_1 = require("../FileSystem/FileSystem");
+const Obj_1 = require("./Obj");
 /**
  * Bese representation of a Boolean
  * @export
  * @class Bool
  * @extends {Obj<boolean>}
  */
-var Bool = /** @class */ (function (_super) {
-    __extends(Bool, _super);
+class Bool extends Obj_1.Obj {
     /**
      * Creates an instance of Bool.
      * @param {(boolean | Bool)} [data=false]
      * @memberof Bool
      */
-    function Bool(data) {
-        if (data === void 0) { data = false; }
-        var _this = _super.call(this) || this;
-        _this._set(data);
-        return _this;
+    constructor(data = false) {
+        super();
+        this._set(data);
     }
     /**
      * toggle true / false ( 1 / 0 )
      * @return {*}  {boolean}
      * @memberof Bool
      */
-    Bool.prototype.toggle = function () {
+    toggle() {
         return this.set(!this._data);
-    };
+    }
     /**
      * @return {*}  {boolean}
      * @memberof Bool
      */
-    Bool.prototype.toBoolean = function () {
+    toBoolean() {
         return this._data;
-    };
+    }
     /**
      * @return {*}  {Bool}
      * @memberof Bool
      */
-    Bool.prototype.deep_copy = function () {
+    deep_copy() {
         return new Bool(this._data);
-    };
+    }
     /**
      * we do not take _set from Obj because we want a conversion if value is not a boolean
      * @protected
@@ -89,8 +71,8 @@ var Bool = /** @class */ (function (_super) {
      * @return {*}  {boolean}
      * @memberof Bool
      */
-    Bool.prototype._set = function (value) {
-        var n;
+    _set(value) {
+        let n;
         if (value === 'false')
             n = false;
         else if (value === 'true')
@@ -104,22 +86,21 @@ var Bool = /** @class */ (function (_super) {
             return true;
         }
         return false;
-    };
+    }
     /**
      * @param {IFsData} out
      * @memberof Bool
      */
-    Bool.prototype._get_fs_data = function (out) {
+    _get_fs_data(out) {
         FileSystem_1.FileSystem.set_server_id_if_necessary(out, this);
-        out.mod += "C ".concat(this._server_id, " ").concat(this._data ? 1 : 0, " ");
-    };
-    /**
-     * @static
-     * @type {string}
-     * @memberof Bool
-     */
-    Bool._constructorName = 'Bool';
-    return Bool;
-}(Obj_1.Obj));
+        out.mod += `C ${this._server_id} ${this._data ? 1 : 0} `;
+    }
+}
 exports.Bool = Bool;
+/**
+ * @static
+ * @type {string}
+ * @memberof Bool
+ */
+Bool._constructorName = 'Bool';
 //# sourceMappingURL=Bool.js.map

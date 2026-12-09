@@ -36,20 +36,18 @@ exports.newDomElement = newDomElement;
  * @param {string} [nodeName='div']
  * @return {*}  {HTMLElement}
  */
-function newDomElement(params, nodeName) {
-    if (params === void 0) { params = {}; }
-    if (nodeName === void 0) { nodeName = 'div'; }
-    var n = document.createElement(params.nodeName || nodeName);
-    for (var name_1 in params) {
-        var val = params[name_1];
-        switch (name_1) {
+function newDomElement(params = {}, nodeName = 'div') {
+    const n = document.createElement(params.nodeName || nodeName);
+    for (const name in params) {
+        const val = params[name];
+        switch (name) {
             case 'parentNode':
                 val.appendChild(n);
                 break;
             case 'nodeName':
                 break;
             case 'style':
-                for (var k in val) {
+                for (const k in val) {
                     // @ts-ignore
                     n.style[k] = val[k];
                 }
@@ -59,7 +57,7 @@ function newDomElement(params, nodeName) {
                 break;
             default:
                 // @ts-ignore
-                n[name_1] = val;
+                n[name] = val;
         }
     }
     return n;

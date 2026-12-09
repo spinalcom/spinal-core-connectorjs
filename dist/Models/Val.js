@@ -22,75 +22,57 @@
  * with this file. If not, see
  * <http://resources.spinalcom.com/licenses.pdf>.
  */
-var __extends = (this && this.__extends) || (function () {
-    var extendStatics = function (d, b) {
-        extendStatics = Object.setPrototypeOf ||
-            ({ __proto__: [] } instanceof Array && function (d, b) { d.__proto__ = b; }) ||
-            function (d, b) { for (var p in b) if (Object.prototype.hasOwnProperty.call(b, p)) d[p] = b[p]; };
-        return extendStatics(d, b);
-    };
-    return function (d, b) {
-        if (typeof b !== "function" && b !== null)
-            throw new TypeError("Class extends value " + String(b) + " is not a constructor or null");
-        extendStatics(d, b);
-        function __() { this.constructor = d; }
-        d.prototype = b === null ? Object.create(b) : (__.prototype = b.prototype, new __());
-    };
-})();
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.Val = void 0;
-var Obj_1 = require("./Obj");
+const Obj_1 = require("./Obj");
 /**
  * representation of a number
  * @export
  * @class Val
  * @extends {Obj<number>}
  */
-var Val = /** @class */ (function (_super) {
-    __extends(Val, _super);
+class Val extends Obj_1.Obj {
     /**
      * Creates an instance of Val.
      * @param {(number | Val)} [data=0]
      * @memberof Val
      */
-    function Val(data) {
-        if (data === void 0) { data = 0; }
-        var _this = _super.call(this) || this;
-        _this._set(data);
-        return _this;
+    constructor(data = 0) {
+        super();
+        this._set(data);
     }
     /**
      * toggle true / false ( 1 / 0 )
      * @return {*}  {boolean}
      * @memberof Val
      */
-    Val.prototype.toggle = function () {
+    toggle() {
         return this.set(!this._data);
-    };
+    }
     /**
      * @return {*}  {boolean}
      * @memberof Val
      */
-    Val.prototype.toBoolean = function () {
+    toBoolean() {
         return Boolean(this._data);
-    };
+    }
     /**
      * @return {*}  {Val}
      * @memberof Val
      */
-    Val.prototype.deep_copy = function () {
+    deep_copy() {
         return new Val(this._data);
-    };
+    }
     /**
      * @param {number} v
      * @memberof Val
      */
-    Val.prototype.add = function (v) {
+    add(v) {
         if (v) {
             this._data += v;
             this._signal_change();
         }
-    };
+    }
     /**
      * we do not take _set from Obj because we want a conversion if value is not a number
      * @protected
@@ -98,27 +80,26 @@ var Val = /** @class */ (function (_super) {
      * @return {*}  {boolean}
      * @memberof Val
      */
-    Val.prototype._set = function (value) {
-        var n;
+    _set(value) {
+        let n;
         if (typeof value === 'string' || typeof value === 'boolean') {
             n = Number(value);
             if (isNaN(n))
-                console.log("Don't know how to transform ".concat(value, " to a Val"));
+                console.log(`Don't know how to transform ${value} to a Val`);
         }
         else if (value instanceof Val)
             n = value._data;
         else if (typeof value === 'number')
             n = value;
         else
-            throw new Error("Don't know how to transform ".concat(value, " to a Val"));
+            throw new Error(`Don't know how to transform ${value} to a Val`);
         if (this._data !== n) {
             this._data = n;
             return true;
         }
         return false;
-    };
-    Val._constructorName = 'Val';
-    return Val;
-}(Obj_1.Obj));
+    }
+}
 exports.Val = Val;
+Val._constructorName = 'Val';
 //# sourceMappingURL=Val.js.map

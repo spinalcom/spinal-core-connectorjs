@@ -29,31 +29,29 @@ exports.SpinalEventEmitter = void 0;
  * @export
  * @class SpinalEventEmitter
  */
-var SpinalEventEmitter = /** @class */ (function () {
-    function SpinalEventEmitter() {
+class SpinalEventEmitter {
+    constructor() {
         this.emitter = mitt();
         this.on = this.emitter.on;
         this.off = this.emitter.off;
         this.emit = this.emitter.emit;
     }
-    SpinalEventEmitter.getInstance = function () {
+    static getInstance() {
         if (!SpinalEventEmitter.instance)
             SpinalEventEmitter.instance = new SpinalEventEmitter();
         return SpinalEventEmitter.instance;
-    };
-    SpinalEventEmitter.prototype.waitEvt = function (evt) {
-        var _this = this;
-        var ev = this.emitter;
-        return new Promise(function (resolve) {
+    }
+    waitEvt(evt) {
+        const ev = this.emitter;
+        return new Promise((resolve) => {
             function listener() {
                 ev.off(evt, listener);
                 resolve(arguments);
             }
-            _this.emitter.on(evt, listener);
+            this.emitter.on(evt, listener);
         });
-    };
-    return SpinalEventEmitter;
-}());
+    }
+}
 exports.SpinalEventEmitter = SpinalEventEmitter;
 /**
  * Mitt: Tiny (~200b) functional event emitter / pubsub.
@@ -66,15 +64,15 @@ function mitt(all) {
         /**
          * A Map of event names to registered handler functions.
          */
-        all: all,
+        all,
         /**
          * Register an event handler for the given type.
          * @param {string|symbol} type Type of event to listen for, or `'*'` for all events
          * @param {Function} handler Function to call in response to given event
          * @memberOf mitt
          */
-        on: function (type, handler) {
-            var handlers = all.get(type);
+        on(type, handler) {
+            const handlers = all.get(type);
             if (handlers) {
                 handlers.push(handler);
             }
@@ -89,8 +87,8 @@ function mitt(all) {
          * @param {Function} [handler] Handler function to remove
          * @memberOf mitt
          */
-        off: function (type, handler) {
-            var handlers = all.get(type);
+        off(type, handler) {
+            const handlers = all.get(type);
             if (handlers) {
                 if (handler) {
                     handlers.splice(handlers.indexOf(handler) >>> 0, 1);
@@ -110,12 +108,12 @@ function mitt(all) {
          * @param {Any} [evt] Any value (object is recommended and powerful), passed to each handler
          * @memberOf mitt
          */
-        emit: function (type, evt) {
-            var handlers = all.get(type);
+        emit(type, evt) {
+            let handlers = all.get(type);
             if (handlers) {
                 handlers
                     .slice()
-                    .map(function (handler) {
+                    .map((handler) => {
                     handler(evt);
                 });
             }
@@ -123,7 +121,7 @@ function mitt(all) {
             if (handlers) {
                 handlers
                     .slice()
-                    .map(function (handler) {
+                    .map((handler) => {
                     handler(type, evt);
                 });
             }
