@@ -57,14 +57,16 @@ export class Model {
    * @type {Process[]}
    * @memberof Model
    */
-  public _processes: Process[] = ModelArrays.NO_PROCESSES;
+  public _processes: Process[];
   /**
    * parent models (depending on this). Shared with the brothers having only the
    * same parent : replaced on a change, never changed (ModelArrays)
    * @type {Model[]}
    * @memberof Model
    */
-  public _parents: Model[] = ModelArrays.NO_PARENTS;
+  public _parents: Model[];
+  /** the parent, or the parents when there are several (ModelArrays.addParent) */
+  public _par: Model | Model[] | undefined = undefined;
   /**
    * "date" of previous change. We start at + 2 because
    * we consider that an initialisation is a modification.
@@ -313,12 +315,7 @@ export class Model {
         Model._check_attribute_name(name);
         FileSystem.before_change(this);
         const model: Model = ModelProcessManager.conv(instanceOfModel);
-        if (model._parents.indexOf(this) < 0) {
-          const names = this._attribute_names;
-          // the previous attribute : the brother sharing its [this]
-          const brother = names.length > 0 ? this[names[names.length - 1]] : undefined;
-          model._parents = ModelArrays.withParent(model._parents, this, brother);
-        }
+        if (!ModelArrays.hasParent(model, this)) ModelArrays.addParent(model, this);
         this._attribute_names = ModelArrays.withName(this._attribute_names, name);
         this[name] = model;
         if (signal_change) {
@@ -363,15 +360,11 @@ export class Model {
     const item = this[name];
     if (item instanceof Model) {
       FileSystem.before_change(this);
-      let i = item._parents.indexOf(this);
-      if (i >= 0) {
-        item._parents = ModelArrays.withoutParent(item._parents, i);
-        if (item._parents.length === 0) {
-          item.destructor();
-        }
+      if (ModelArrays.removeParent(item, this) && item._par === undefined) {
+        item.destructor();
       }
       delete this[name];
-      i = this._attribute_names.indexOf(name);
+      const i = this._attribute_names.indexOf(name);
       if (i >= 0) {
         this._attribute_names = ModelArrays.withoutName(this._attribute_names, i);
       }
@@ -635,8 +628,11 @@ export class Model {
     if (this._date_last_modification <= ModelProcessManager._counter) {
       this._date_last_modification =
         ModelProcessManager._counter + change_level;
-      for (const parent of this._parents) {
-        parent._signal_change(1);
+      const par = this._par;
+      if (par !== undefined) {
+        if (Array.isArray(par)) {
+          for (let i = 0; i < par.length; i++) par[i]._signal_change(1);
+        } else par._signal_change(1);
       }
     }
     // start if not done a timer
@@ -701,8 +697,12 @@ export class Model {
       if (func_to_check(this)) {
         res.push(this);
       } else {
-        for (const parent of this._parents) {
-          parent._get_parents_that_check_rec(res, visited, func_to_check);
+        const par = this._par;
+        if (Array.isArray(par)) {
+          for (let i = 0; i < par.length; i++)
+            par[i]._get_parents_that_check_rec(res, visited, func_to_check);
+        } else if (par !== undefined) {
+          par._get_parents_that_check_rec(res, visited, func_to_check);
         }
       }
     }
@@ -761,3 +761,25 @@ declare global {
     export type Model = ModelAlias;
   }
 }
+
+// no process : the shared empty list, on the prototype (bind gives an own array)
+Model.prototype._processes = ModelArrays.NO_PROCESSES;
+
+// _parents for the programs : an array made from _par (frozen for one parent)
+Object.defineProperty(Model.prototype, '_parents', {
+  get(this: Model): Model[] {
+    const par = this._par;
+    if (par === undefined) return ModelArrays.NO_PARENTS;
+    return Array.isArray(par) ? par : <Model[]>Object.freeze([par]);
+  },
+  set(this: Model, parents: Model[]): void {
+    this._par =
+      parents == null || parents.length === 0
+        ? undefined
+        : parents.length === 1
+        ? parents[0]
+        : parents.slice();
+  },
+  configurable: true,
+  enumerable: false,
+});

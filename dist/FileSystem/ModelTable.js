@@ -45,59 +45,81 @@ var SHARD_BITS = 6;
  */
 var ModelTable = /** @class */ (function () {
     function ModelTable() {
-        this._shards = [];
-        for (var i = 0; i < 1 << SHARD_BITS; i++)
-            this._shards.push(new Map());
+        /** ids below 2^34 of one group (id / 2^34), keyed by (id mod 2^34) / 16 : a Smi, not a boxed number */
+        this._groups = new Map();
+        this._last_high = NaN;
+        this._last_group = undefined;
     }
     ModelTable.prototype.get = function (server_id) {
         var sid = +server_id; // an id given as a string is the same model, as in an object
-        return this._shard(sid).get(sid);
+        var high = Math.floor(sid / LOW_SPAN);
+        var group = this._group(high, false);
+        if (group === undefined)
+            return undefined;
+        var key = (sid - high * LOW_SPAN) / 16;
+        return group[shardOf(key)].get(key);
     };
     ModelTable.prototype.set = function (server_id, model) {
         var sid = +server_id;
-        this._shard(sid).set(sid, model);
+        var high = Math.floor(sid / LOW_SPAN);
+        var key = (sid - high * LOW_SPAN) / 16;
+        this._group(high, true)[shardOf(key)].set(key, model);
     };
     ModelTable.prototype.has = function (server_id) {
         var sid = +server_id;
-        return this._shard(sid).has(sid);
+        var high = Math.floor(sid / LOW_SPAN);
+        var group = this._group(high, false);
+        if (group === undefined)
+            return false;
+        var key = (sid - high * LOW_SPAN) / 16;
+        return group[shardOf(key)].has(key);
     };
     ModelTable.prototype["delete"] = function (server_id) {
         var sid = +server_id;
-        return this._shard(sid)["delete"](sid);
+        var high = Math.floor(sid / LOW_SPAN);
+        var group = this._group(high, false);
+        if (group === undefined)
+            return false;
+        var key = (sid - high * LOW_SPAN) / 16;
+        return group[shardOf(key)]["delete"](key);
     };
     ModelTable.prototype.count = function () {
-        var e_1, _a;
         var count = 0;
-        try {
-            for (var _b = __values(this._shards), _c = _b.next(); !_c.done; _c = _b.next()) {
-                var shard = _c.value;
-                count += shard.size;
-            }
-        }
-        catch (e_1_1) { e_1 = { error: e_1_1 }; }
-        finally {
+        this._groups.forEach(function (group) {
+            var e_1, _a;
             try {
-                if (_c && !_c.done && (_a = _b["return"])) _a.call(_b);
+                for (var group_1 = __values(group), group_1_1 = group_1.next(); !group_1_1.done; group_1_1 = group_1.next()) {
+                    var shard = group_1_1.value;
+                    count += shard.size;
+                }
             }
-            finally { if (e_1) throw e_1.error; }
-        }
+            catch (e_1_1) { e_1 = { error: e_1_1 }; }
+            finally {
+                try {
+                    if (group_1_1 && !group_1_1.done && (_a = group_1["return"])) _a.call(group_1);
+                }
+                finally { if (e_1) throw e_1.error; }
+            }
+        });
         return count;
     };
     ModelTable.prototype.forEach = function (callback) {
-        var e_2, _a;
-        try {
-            for (var _b = __values(this._shards), _c = _b.next(); !_c.done; _c = _b.next()) {
-                var shard = _c.value;
-                shard.forEach(function (model, sid) { return callback(model, sid); });
-            }
-        }
-        catch (e_2_1) { e_2 = { error: e_2_1 }; }
-        finally {
+        this._groups.forEach(function (group, high) {
+            var e_2, _a;
             try {
-                if (_c && !_c.done && (_a = _b["return"])) _a.call(_b);
+                for (var group_2 = __values(group), group_2_1 = group_2.next(); !group_2_1.done; group_2_1 = group_2.next()) {
+                    var shard = group_2_1.value;
+                    shard.forEach(function (model, key) { return callback(model, high * LOW_SPAN + key * 16); });
+                }
             }
-            finally { if (e_2) throw e_2.error; }
-        }
+            catch (e_2_1) { e_2 = { error: e_2_1 }; }
+            finally {
+                try {
+                    if (group_2_1 && !group_2_1.done && (_a = group_2["return"])) _a.call(group_2);
+                }
+                finally { if (e_2) throw e_2.error; }
+            }
+        });
     };
     /**
      * the table seen as an object { [server_id]: model }, for the programs and
@@ -163,22 +185,33 @@ var ModelTable = /** @class */ (function () {
         };
         return new Proxy({}, handler);
     };
-    /**
-     * the ids of the hub are addresses, multiples of 16 : hashed, so that no
-     * pattern of them fills one Map
-     * @private
-     * @param {number} sid
-     * @return {*}  {Map<number, Model>}
-     * @memberof ModelTable
-     */
-    ModelTable.prototype._shard = function (sid) {
-        var low = (sid / 16) | 0;
-        var high = (sid / 68719476736) | 0; // 2^36
-        return this._shards[Math.imul(low ^ high, 0x9e3779b1) >>> (32 - SHARD_BITS)];
+    ModelTable.prototype._group = function (high, create) {
+        if (high === this._last_high)
+            return this._last_group;
+        var group = this._groups.get(high);
+        if (group === undefined) {
+            if (!create)
+                return undefined;
+            group = [];
+            for (var i = 0; i < 1 << SHARD_BITS; i++)
+                group.push(new Map());
+            this._groups.set(high, group);
+        }
+        this._last_high = high;
+        this._last_group = group;
+        return group;
     };
     return ModelTable;
 }());
 exports.ModelTable = ModelTable;
+var LOW_SPAN = 17179869184; // 2^34
+/**
+ * the ids of the hub are addresses, multiples of 16 : hashed, so that no
+ * pattern of them fills one Map
+ */
+function shardOf(key) {
+    return Math.imul(key, 0x9e3779b1) >>> (32 - SHARD_BITS);
+}
 /**
  * the server id a property name stands for : its canonical decimal form only,
  * the one of FSo[id]. "1e3" or "012" stay properties of their own, as in an object

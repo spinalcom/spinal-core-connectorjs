@@ -7,8 +7,10 @@ import type { Model } from '../Models/Model';
  * @class ModelTable
  */
 export declare class ModelTable {
-    private _shards;
-    constructor();
+    /** ids below 2^34 of one group (id / 2^34), keyed by (id mod 2^34) / 16 : a Smi, not a boxed number */
+    private _groups;
+    private _last_high;
+    private _last_group;
     get(server_id: number): Model | undefined;
     set(server_id: number, model: Model): void;
     has(server_id: number): boolean;
@@ -25,13 +27,5 @@ export declare class ModelTable {
     asObject(): {
         [server_id: number]: Model;
     };
-    /**
-     * the ids of the hub are addresses, multiples of 16 : hashed, so that no
-     * pattern of them fills one Map
-     * @private
-     * @param {number} sid
-     * @return {*}  {Map<number, Model>}
-     * @memberof ModelTable
-     */
-    private _shard;
+    private _group;
 }

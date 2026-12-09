@@ -1334,7 +1334,8 @@ function collectRoots(): number[] {
 }
 
 function hasParentOnHub(model: Model): boolean {
-  for (const parent of model._parents || []) {
+  const par = model._par;
+  for (const parent of Array.isArray(par) ? par : par !== undefined ? [par] : []) {
     if (
       parent &&
       typeof parent._server_id === 'number' &&

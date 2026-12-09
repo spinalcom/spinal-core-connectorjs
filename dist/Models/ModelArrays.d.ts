@@ -39,6 +39,12 @@ export declare class ModelArrays {
      * @memberof ModelArrays
      */
     static withoutName(names: string[], index: number): string[];
+    /** true when parent is a parent of model */
+    static hasParent(model: Model, parent: Model): boolean;
+    /** model gets one more parent : held as is, an array from the second one */
+    static addParent(model: Model, parent: Model): void;
+    /** removes parent from the parents of model, true when it was one */
+    static removeParent(model: Model, parent: Model): boolean;
     /**
      * the parents of a model with one more parent. A model added next to brother
      * (the previous attribute or item of parent) shares its array when it holds

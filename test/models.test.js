@@ -95,7 +95,7 @@ describe('the models of the hub in memory', () => {
     for (const stride of [16, 256, 65536, 2 ** 32]) {
       const table = new (require('../dist/FileSystem/ModelTable').ModelTable)();
       for (let i = 0; i < 6400; i++) table.set(0x7f0000000000 + stride * i, null);
-      const sizes = table._shards.map((shard) => shard.size);
+      const sizes = [...table._groups.values()].flatMap((group) => group.map((shard) => shard.size));
       assert.ok(Math.max(...sizes) < 200, `stride ${stride}: ${Math.max(...sizes)} ids in one Map, 100 expected`);
     }
   });
@@ -201,7 +201,7 @@ describe('the arrays the models share', () => {
     }
   });
 
-  it('the brothers share their [parent], a second parent gives an array of its own', () => {
+  it('the brothers hold their parent itself, a second parent gives an array of its own', () => {
     const [lines, id, ids] = modelWith(['name', 'type', 'id']);
     const list = newId();
     const items = [newId(), newId(), newId()];
@@ -217,17 +217,18 @@ describe('the arrays the models share', () => {
     const model = FileSystem._objects[id];
     const [name, type, sid] = ids.map((x) => FileSystem._objects[x]);
     assert.deepEqual(name._parents, [model]);
-    assert.equal(name._parents, type._parents);
-    assert.equal(name._parents, sid._parents);
+    for (const m of [name, type, sid]) assert.equal(m._par, model); // no array for one parent
     assert.ok(Object.isFrozen(name._parents));
     const lst = FileSystem._objects[list];
     const [i0, i1, i2] = items.map((x) => FileSystem._objects[x]);
     assert.deepEqual(i0._parents, [lst]);
-    assert.equal(i0._parents, i2._parents);
+    assert.equal(i0._par, lst);
+    assert.equal(i2._par, lst);
 
     const other = new Model();
     other.add_attr('shared', i0);
     assert.deepEqual(i0._parents, [lst, other]);
+    assert.ok(Array.isArray(i0._par)); // two parents: an array of its own
     assert.deepEqual(i1._parents, [lst]);
     other.rem_attr('shared');
     assert.deepEqual(i0._parents, [lst]);
