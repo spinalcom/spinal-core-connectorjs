@@ -201,10 +201,8 @@ var Lst = /** @class */ (function (_super) {
         else {
             value = ModelProcessManager_1.ModelProcessManager.conv(value);
         }
-        if (value._parents.indexOf(this) === -1) {
-            // the previous item : the brother sharing its [this]
-            value._parents = ModelArrays_1.ModelArrays.withParent(value._parents, this, this[this.length - 1]);
-        }
+        if (!ModelArrays_1.ModelArrays.hasParent(value, this))
+            ModelArrays_1.ModelArrays.addParent(value, this);
         this[this.length++] = value;
         this._merge_op('A', value);
         this._signal_change();
@@ -263,9 +261,8 @@ var Lst = /** @class */ (function (_super) {
         }
         else
             value = ModelProcessManager_1.ModelProcessManager.conv(value);
-        if (value._parents.indexOf(this) < 0) {
-            value._parents = ModelArrays_1.ModelArrays.withParent(value._parents, this, this[0]);
-        }
+        if (!ModelArrays_1.ModelArrays.hasParent(value, this))
+            ModelArrays_1.ModelArrays.addParent(value, this);
         this._merge_off();
         if (this.length) {
             for (var i = this.length - 1; i >= 0; i--) {

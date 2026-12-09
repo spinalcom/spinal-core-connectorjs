@@ -81,19 +81,8 @@ var Model = /** @class */ (function () {
          * @memberof Model
          */
         this.model_id = ModelProcessManager_1.ModelProcessManager._cur_mid++;
-        /**
-         * synchronized processes. Shared while there are none (ModelArrays)
-         * @type {Process[]}
-         * @memberof Model
-         */
-        this._processes = ModelArrays_1.ModelArrays.NO_PROCESSES;
-        /**
-         * parent models (depending on this). Shared with the brothers having only the
-         * same parent : replaced on a change, never changed (ModelArrays)
-         * @type {Model[]}
-         * @memberof Model
-         */
-        this._parents = ModelArrays_1.ModelArrays.NO_PARENTS;
+        /** the parent, or the parents when there are several (ModelArrays.addParent) */
+        this._par = undefined;
         /**
          * "date" of previous change. We start at + 2 because
          * we consider that an initialisation is a modification.
@@ -315,12 +304,8 @@ var Model = /** @class */ (function () {
                 Model._check_attribute_name(name);
                 FileSystem_1.FileSystem.before_change(this);
                 var model = ModelProcessManager_1.ModelProcessManager.conv(instanceOfModel);
-                if (model._parents.indexOf(this) < 0) {
-                    var names = this._attribute_names;
-                    // the previous attribute : the brother sharing its [this]
-                    var brother = names.length > 0 ? this[names[names.length - 1]] : undefined;
-                    model._parents = ModelArrays_1.ModelArrays.withParent(model._parents, this, brother);
-                }
+                if (!ModelArrays_1.ModelArrays.hasParent(model, this))
+                    ModelArrays_1.ModelArrays.addParent(model, this);
                 this._attribute_names = ModelArrays_1.ModelArrays.withName(this._attribute_names, name);
                 this[name] = model;
                 if (signal_change) {
@@ -363,15 +348,11 @@ var Model = /** @class */ (function () {
         var item = this[name];
         if (item instanceof Model) {
             FileSystem_1.FileSystem.before_change(this);
-            var i = item._parents.indexOf(this);
-            if (i >= 0) {
-                item._parents = ModelArrays_1.ModelArrays.withoutParent(item._parents, i);
-                if (item._parents.length === 0) {
-                    item.destructor();
-                }
+            if (ModelArrays_1.ModelArrays.removeParent(item, this) && item._par === undefined) {
+                item.destructor();
             }
             delete this[name];
-            i = this._attribute_names.indexOf(name);
+            var i = this._attribute_names.indexOf(name);
             if (i >= 0) {
                 this._attribute_names = ModelArrays_1.ModelArrays.withoutName(this._attribute_names, i);
             }
@@ -682,7 +663,6 @@ var Model = /** @class */ (function () {
      * @memberof Model
      */
     Model.prototype._signal_change = function (change_level) {
-        var e_11, _a;
         if (change_level === void 0) { change_level = 2; }
         if (change_level === 2 && this._server_id != null) {
             FileSystem_1.FileSystem.signal_change(this);
@@ -693,18 +673,14 @@ var Model = /** @class */ (function () {
         if (this._date_last_modification <= ModelProcessManager_1.ModelProcessManager._counter) {
             this._date_last_modification =
                 ModelProcessManager_1.ModelProcessManager._counter + change_level;
-            try {
-                for (var _b = __values(this._parents), _c = _b.next(); !_c.done; _c = _b.next()) {
-                    var parent_1 = _c.value;
-                    parent_1._signal_change(1);
+            var par = this._par;
+            if (par !== undefined) {
+                if (Array.isArray(par)) {
+                    for (var i = 0; i < par.length; i++)
+                        par[i]._signal_change(1);
                 }
-            }
-            catch (e_11_1) { e_11 = { error: e_11_1 }; }
-            finally {
-                try {
-                    if (_c && !_c.done && (_a = _b["return"])) _a.call(_b);
-                }
-                finally { if (e_11) throw e_11.error; }
+                else
+                    par._signal_change(1);
             }
         }
         // start if not done a timer
@@ -717,7 +693,7 @@ var Model = /** @class */ (function () {
      * @memberof Model
      */
     Model.prototype._set_state = function (str, map) {
-        var e_12, _a, e_13, _b;
+        var e_11, _a, e_12, _b;
         var used = {}; // used attributes. Permits to know what to destroy
         if (str.length) {
             try {
@@ -745,12 +721,12 @@ var Model = /** @class */ (function () {
                     }
                 }
             }
-            catch (e_12_1) { e_12 = { error: e_12_1 }; }
+            catch (e_11_1) { e_11 = { error: e_11_1 }; }
             finally {
                 try {
                     if (_d && !_d.done && (_a = _c["return"])) _a.call(_c);
                 }
-                finally { if (e_12) throw e_12.error; }
+                finally { if (e_11) throw e_11.error; }
             }
         }
         try {
@@ -760,12 +736,12 @@ var Model = /** @class */ (function () {
                     this.rem_attr(attrName);
             }
         }
-        catch (e_13_1) { e_13 = { error: e_13_1 }; }
+        catch (e_12_1) { e_12 = { error: e_12_1 }; }
         finally {
             try {
                 if (_g && !_g.done && (_b = _f["return"])) _b.call(_f);
             }
-            finally { if (e_13) throw e_13.error; }
+            finally { if (e_12) throw e_12.error; }
         }
     };
     /**
@@ -777,25 +753,19 @@ var Model = /** @class */ (function () {
      * @memberof Model
      */
     Model.prototype._get_parents_that_check_rec = function (res, visited, func_to_check) {
-        var e_14, _a;
         if (visited[this.model_id] == null) {
             visited[this.model_id] = true;
             if (func_to_check(this)) {
                 res.push(this);
             }
             else {
-                try {
-                    for (var _b = __values(this._parents), _c = _b.next(); !_c.done; _c = _b.next()) {
-                        var parent_2 = _c.value;
-                        parent_2._get_parents_that_check_rec(res, visited, func_to_check);
-                    }
+                var par = this._par;
+                if (Array.isArray(par)) {
+                    for (var i = 0; i < par.length; i++)
+                        par[i]._get_parents_that_check_rec(res, visited, func_to_check);
                 }
-                catch (e_14_1) { e_14 = { error: e_14_1 }; }
-                finally {
-                    try {
-                        if (_c && !_c.done && (_a = _b["return"])) _a.call(_b);
-                    }
-                    finally { if (e_14) throw e_14.error; }
+                else if (par !== undefined) {
+                    par._get_parents_that_check_rec(res, visited, func_to_check);
                 }
             }
         }
@@ -827,7 +797,7 @@ var Model = /** @class */ (function () {
      * @memberof Model
      */
     Model.prototype._get_flat_model_map = function (map, date) {
-        var e_15, _a;
+        var e_13, _a;
         map[this.model_id] = this;
         try {
             for (var _b = __values(this._attribute_names), _c = _b.next(); !_c.done; _c = _b.next()) {
@@ -840,12 +810,12 @@ var Model = /** @class */ (function () {
                 }
             }
         }
-        catch (e_15_1) { e_15 = { error: e_15_1 }; }
+        catch (e_13_1) { e_13 = { error: e_13_1 }; }
         finally {
             try {
                 if (_c && !_c.done && (_a = _b["return"])) _a.call(_b);
             }
-            finally { if (e_15) throw e_15.error; }
+            finally { if (e_13) throw e_13.error; }
         }
         return map;
     };
@@ -853,4 +823,25 @@ var Model = /** @class */ (function () {
     return Model;
 }());
 exports.Model = Model;
+// no process : the shared empty list, on the prototype (bind gives an own array)
+Model.prototype._processes = ModelArrays_1.ModelArrays.NO_PROCESSES;
+// _parents for the programs : an array made from _par (frozen for one parent)
+Object.defineProperty(Model.prototype, '_parents', {
+    get: function () {
+        var par = this._par;
+        if (par === undefined)
+            return ModelArrays_1.ModelArrays.NO_PARENTS;
+        return Array.isArray(par) ? par : Object.freeze([par]);
+    },
+    set: function (parents) {
+        this._par =
+            parents == null || parents.length === 0
+                ? undefined
+                : parents.length === 1
+                    ? parents[0]
+                    : parents.slice();
+    },
+    configurable: true,
+    enumerable: false
+});
 //# sourceMappingURL=Model.js.map

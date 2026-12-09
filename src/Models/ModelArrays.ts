@@ -111,6 +111,35 @@ export class ModelArrays {
     return fewer;
   }
 
+  /** true when parent is a parent of model */
+  public static hasParent(model: Model, parent: Model): boolean {
+    const par = model._par;
+    return par === parent || (Array.isArray(par) && par.indexOf(parent) >= 0);
+  }
+
+  /** model gets one more parent : held as is, an array from the second one */
+  public static addParent(model: Model, parent: Model): void {
+    const par = model._par;
+    if (par === undefined) model._par = parent;
+    else if (Array.isArray(par)) par.push(parent);
+    else model._par = [par, parent];
+  }
+
+  /** removes parent from the parents of model, true when it was one */
+  public static removeParent(model: Model, parent: Model): boolean {
+    const par = model._par;
+    if (par === parent) {
+      model._par = undefined;
+      return true;
+    }
+    if (!Array.isArray(par)) return false;
+    const i = par.indexOf(parent);
+    if (i < 0) return false;
+    par.splice(i, 1);
+    if (par.length === 1) model._par = par[0];
+    return true;
+  }
+
   /**
    * the parents of a model with one more parent. A model added next to brother
    * (the previous attribute or item of parent) shares its array when it holds
@@ -188,9 +217,6 @@ export class ModelArrays {
    * @memberof ModelArrays
    */
   public static compact(model: Model): void {
-    if (model._parents.length > 0 && !Object.isFrozen(model._parents)) {
-      model._parents = model._parents.slice();
-    }
     const names = model._attribute_names;
     if (names.length > 0 && !layouts.has(names)) {
       model._attribute_names = names.slice();

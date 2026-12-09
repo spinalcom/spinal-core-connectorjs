@@ -1617,8 +1617,9 @@ function collectRoots() {
 }
 function hasParentOnHub(model) {
     var e_16, _a;
+    var par = model._par;
     try {
-        for (var _b = __values(model._parents || []), _c = _b.next(); !_c.done; _c = _b.next()) {
+        for (var _b = __values(Array.isArray(par) ? par : par !== undefined ? [par] : []), _c = _b.next(); !_c.done; _c = _b.next()) {
             var parent_1 = _c.value;
             if (parent_1 &&
                 typeof parent_1._server_id === 'number' &&

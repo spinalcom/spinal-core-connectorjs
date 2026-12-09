@@ -37,6 +37,8 @@ export declare class Model {
      * @memberof Model
      */
     _parents: Model[];
+    /** the parent, or the parents when there are several (ModelArrays.addParent) */
+    _par: Model | Model[] | undefined;
     /**
      * "date" of previous change. We start at + 2 because
      * we consider that an initialisation is a modification.

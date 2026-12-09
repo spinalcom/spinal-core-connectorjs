@@ -34,42 +34,59 @@ const SHARD_BITS = 6;
  * @class ModelTable
  */
 export class ModelTable {
-  private _shards: Map<number, Model>[] = [];
-
-  public constructor() {
-    for (let i = 0; i < 1 << SHARD_BITS; i++) this._shards.push(new Map());
-  }
+  /** ids below 2^34 of one group (id / 2^34), keyed by (id mod 2^34) / 16 : a Smi, not a boxed number */
+  private _groups: Map<number, Map<number, Model>[]> = new Map();
+  private _last_high: number = NaN;
+  private _last_group: Map<number, Model>[] | undefined = undefined;
 
   public get(server_id: number): Model | undefined {
     const sid = +server_id; // an id given as a string is the same model, as in an object
-    return this._shard(sid).get(sid);
+    const high = Math.floor(sid / LOW_SPAN);
+    const group = this._group(high, false);
+    if (group === undefined) return undefined;
+    const key = (sid - high * LOW_SPAN) / 16;
+    return group[shardOf(key)].get(key);
   }
 
   public set(server_id: number, model: Model): void {
     const sid = +server_id;
-    this._shard(sid).set(sid, model);
+    const high = Math.floor(sid / LOW_SPAN);
+    const key = (sid - high * LOW_SPAN) / 16;
+    this._group(high, true)[shardOf(key)].set(key, model);
   }
 
   public has(server_id: number): boolean {
     const sid = +server_id;
-    return this._shard(sid).has(sid);
+    const high = Math.floor(sid / LOW_SPAN);
+    const group = this._group(high, false);
+    if (group === undefined) return false;
+    const key = (sid - high * LOW_SPAN) / 16;
+    return group[shardOf(key)].has(key);
   }
 
   public delete(server_id: number): boolean {
     const sid = +server_id;
-    return this._shard(sid).delete(sid);
+    const high = Math.floor(sid / LOW_SPAN);
+    const group = this._group(high, false);
+    if (group === undefined) return false;
+    const key = (sid - high * LOW_SPAN) / 16;
+    return group[shardOf(key)].delete(key);
   }
 
   public count(): number {
     let count = 0;
-    for (const shard of this._shards) count += shard.size;
+    this._groups.forEach((group) => {
+      for (const shard of group) count += shard.size;
+    });
     return count;
   }
 
   public forEach(callback: (model: Model, server_id: number) => void): void {
-    for (const shard of this._shards) {
-      shard.forEach((model, sid) => callback(model, sid));
-    }
+    this._groups.forEach((group, high) => {
+      for (const shard of group) {
+        shard.forEach((model, key) => callback(model, high * LOW_SPAN + key * 16));
+      }
+    });
   }
 
   /**
@@ -132,19 +149,29 @@ export class ModelTable {
     return new Proxy({}, handler);
   }
 
-  /**
-   * the ids of the hub are addresses, multiples of 16 : hashed, so that no
-   * pattern of them fills one Map
-   * @private
-   * @param {number} sid
-   * @return {*}  {Map<number, Model>}
-   * @memberof ModelTable
-   */
-  private _shard(sid: number): Map<number, Model> {
-    const low = (sid / 16) | 0;
-    const high = (sid / 68719476736) | 0; // 2^36
-    return this._shards[Math.imul(low ^ high, 0x9e3779b1) >>> (32 - SHARD_BITS)];
+  private _group(high: number, create: boolean): Map<number, Model>[] | undefined {
+    if (high === this._last_high) return this._last_group;
+    let group = this._groups.get(high);
+    if (group === undefined) {
+      if (!create) return undefined;
+      group = [];
+      for (let i = 0; i < 1 << SHARD_BITS; i++) group.push(new Map());
+      this._groups.set(high, group);
+    }
+    this._last_high = high;
+    this._last_group = group;
+    return group;
   }
+}
+
+const LOW_SPAN = 17179869184; // 2^34
+
+/**
+ * the ids of the hub are addresses, multiples of 16 : hashed, so that no
+ * pattern of them fills one Map
+ */
+function shardOf(key: number): number {
+  return Math.imul(key, 0x9e3779b1) >>> (32 - SHARD_BITS);
 }
 
 /**

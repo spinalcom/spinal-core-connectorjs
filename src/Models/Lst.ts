@@ -166,14 +166,7 @@ export class Lst<T extends Model = any> extends Model {
       value = ModelProcessManager.conv(value);
     }
 
-    if (value._parents.indexOf(this) === -1) {
-      // the previous item : the brother sharing its [this]
-      value._parents = ModelArrays.withParent(
-        value._parents,
-        this,
-        this[this.length - 1]
-      );
-    }
+    if (!ModelArrays.hasParent(value, this)) ModelArrays.addParent(value, this);
 
     this[this.length++] = value;
     this._merge_op('A', value);
@@ -231,9 +224,7 @@ export class Lst<T extends Model = any> extends Model {
       if (!(value instanceof b)) value = new b(value);
     } else value = ModelProcessManager.conv(value);
 
-    if (value._parents.indexOf(this) < 0) {
-      value._parents = ModelArrays.withParent(value._parents, this, this[0]);
-    }
+    if (!ModelArrays.hasParent(value, this)) ModelArrays.addParent(value, this);
     this._merge_off();
 
     if (this.length) {
