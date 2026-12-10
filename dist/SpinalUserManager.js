@@ -58,241 +58,187 @@ var __generator = (this && this.__generator) || function (thisArg, body) {
         if (op[0] & 5) throw op[1]; return { value: op[0] ? op[1] : void 0, done: true };
     }
 };
+var __values = (this && this.__values) || function(o) {
+    var s = typeof Symbol === "function" && Symbol.iterator, m = s && o[s], i = 0;
+    if (m) return m.call(o);
+    if (o && typeof o.length === "number") return {
+        next: function () {
+            if (o && i >= o.length) o = void 0;
+            return { value: o && o[i++], done: !o };
+        }
+    };
+    throw new TypeError(s ? "Object is not iterable." : "Symbol.iterator is not defined.");
+};
 exports.__esModule = true;
 exports.SpinalUserManager = void 0;
 var sendXhr_1 = require("./Utils/sendXhr");
+/** the values of a command, encoded for the old GET route (fallback only) */
+function query(params) {
+    return Object.keys(params)
+        .map(function (k) { return "".concat(k, "=").concat(encodeURIComponent(String(params[k]))); })
+        .join('&');
+}
+/**
+ * Account commands of the hub. The user names and passwords go in the body of a POST (/api/..., hubs 4.0 and
+ * later), never in the URL: a URL ends up in the logs of the proxies and of the browser. When the web server in
+ * front of the hub does not forward the POST route yet (an old browser/http proxy answers 404 or 405), the command
+ * falls back to the old GET route once per page, with a warning, as long as `SpinalUserManager.getFallback` is true.
+ */
 var SpinalUserManager = /** @class */ (function () {
     function SpinalUserManager() {
     }
-    SpinalUserManager.get_user_id = function (options, username, password, success_callback, error_callback) {
+    /** POST the command; the old GET route if the POST is refused by a proxy that does not know it */
+    SpinalUserManager._command = function (options, post, body, get, getParams) {
+        return __awaiter(this, void 0, void 0, function () {
+            var json, _a, _b, k, response, status_1;
+            var e_1, _c;
+            return __generator(this, function (_d) {
+                switch (_d.label) {
+                    case 0:
+                        json = {};
+                        try {
+                            for (_a = __values(Object.keys(body)), _b = _a.next(); !_b.done; _b = _a.next()) {
+                                k = _b.value;
+                                json[k] = String(body[k]);
+                            }
+                        }
+                        catch (e_1_1) { e_1 = { error: e_1_1 }; }
+                        finally {
+                            try {
+                                if (_b && !_b.done && (_c = _a["return"])) _c.call(_a);
+                            }
+                            finally { if (e_1) throw e_1.error; }
+                        }
+                        _d.label = 1;
+                    case 1:
+                        _d.trys.push([1, 3, , 5]);
+                        return [4 /*yield*/, (0, sendXhr_1.sendXhr)(options, "/api/".concat(post), 'POST', { 'Content-Type': 'application/json' }, JSON.stringify(json))];
+                    case 2:
+                        response = _d.sent();
+                        return [3 /*break*/, 5];
+                    case 3:
+                        status_1 = _d.sent();
+                        if (!SpinalUserManager.getFallback || (status_1 !== 404 && status_1 !== 405))
+                            throw status_1;
+                        if (!SpinalUserManager.warned) {
+                            SpinalUserManager.warned = true;
+                            console.warn("spinal-core-connectorjs: /api/".concat(post, " is not forwarded to the hub (").concat(status_1, "): credentials sent in the URL (old route). Update the web server in front of the hub."));
+                        }
+                        return [4 /*yield*/, (0, sendXhr_1.sendXhr)(options, "/".concat(get, "?").concat(query(getParams)), 'GET')];
+                    case 4:
+                        response = _d.sent();
+                        return [3 /*break*/, 5];
+                    case 5:
+                        if (parseInt(response) === -1)
+                            throw new Error('command rejected by the server');
+                        return [2 /*return*/, response];
+                }
+            });
+        });
+    };
+    SpinalUserManager._run = function (name, run, success_callback, error_callback) {
         if (error_callback === void 0) { error_callback = null; }
         return __awaiter(this, void 0, void 0, function () {
-            var get_cmd, response, error_1;
+            var response, error_1;
             return __generator(this, function (_a) {
                 switch (_a.label) {
                     case 0:
-                        get_cmd = "/get_user_id?u=".concat(username, "&p=").concat(password);
-                        _a.label = 1;
+                        _a.trys.push([0, 2, , 3]);
+                        return [4 /*yield*/, run()];
                     case 1:
-                        _a.trys.push([1, 3, , 4]);
-                        return [4 /*yield*/, (0, sendXhr_1.sendXhr)(options, get_cmd, 'GET')];
-                    case 2:
                         response = _a.sent();
-                        if (parseInt(response) === -1)
-                            throw new Error('command rejected by the server');
-                        if (typeof success_callback === 'function') {
+                        if (typeof success_callback === 'function')
                             success_callback(response);
-                        }
                         return [2 /*return*/, response];
-                    case 3:
+                    case 2:
                         error_1 = _a.sent();
-                        SpinalUserManager._if_error(error_callback, 'get_user_id', error_1);
-                        return [3 /*break*/, 4];
-                    case 4: return [2 /*return*/];
+                        SpinalUserManager._if_error(error_callback, name, error_1);
+                        return [3 /*break*/, 3];
+                    case 3: return [2 /*return*/];
                 }
+            });
+        });
+    };
+    SpinalUserManager.get_user_id = function (options, username, password, success_callback, error_callback) {
+        if (error_callback === void 0) { error_callback = null; }
+        return __awaiter(this, void 0, void 0, function () {
+            return __generator(this, function (_a) {
+                return [2 /*return*/, SpinalUserManager._run('get_user_id', function () { return SpinalUserManager._command(options, 'user_id', { username: username, password: password }, 'get_user_id', { u: username, p: password }); }, success_callback, error_callback)];
             });
         });
     };
     SpinalUserManager.get_admin_id = function (options, adminName, password, success_callback, error_callback) {
         if (error_callback === void 0) { error_callback = null; }
         return __awaiter(this, void 0, void 0, function () {
-            var get_cmd, response, error_2;
             return __generator(this, function (_a) {
-                switch (_a.label) {
-                    case 0:
-                        get_cmd = "/get_admin_id?u=".concat(adminName, "&p=").concat(password);
-                        _a.label = 1;
-                    case 1:
-                        _a.trys.push([1, 3, , 4]);
-                        return [4 /*yield*/, (0, sendXhr_1.sendXhr)(options, get_cmd, 'GET')];
-                    case 2:
-                        response = _a.sent();
-                        if (parseInt(response) === -1)
-                            throw new Error('command rejected by the server');
-                        if (typeof success_callback === 'function') {
-                            success_callback(response);
-                        }
-                        return [2 /*return*/, response];
-                    case 3:
-                        error_2 = _a.sent();
-                        SpinalUserManager._if_error(error_callback, 'get_admin_id', error_2);
-                        return [3 /*break*/, 4];
-                    case 4: return [2 /*return*/];
-                }
+                return [2 /*return*/, SpinalUserManager._run('get_admin_id', function () { return SpinalUserManager._command(options, 'admin_id', { username: adminName, password: password }, 'get_admin_id', { u: adminName, p: password }); }, success_callback, error_callback)];
             });
         });
     };
     SpinalUserManager.new_account = function (options, username, password, success_callback, error_callback) {
         if (error_callback === void 0) { error_callback = null; }
         return __awaiter(this, void 0, void 0, function () {
-            var get_cmd, response, error_3;
             return __generator(this, function (_a) {
-                switch (_a.label) {
-                    case 0:
-                        get_cmd = "/get_new_account?e=".concat(username, "&p=").concat(password, "&cp=").concat(password);
-                        _a.label = 1;
-                    case 1:
-                        _a.trys.push([1, 3, , 4]);
-                        return [4 /*yield*/, (0, sendXhr_1.sendXhr)(options, get_cmd, 'GET')];
-                    case 2:
-                        response = _a.sent();
-                        if (parseInt(response) === -1)
-                            throw new Error('command rejected by the server');
-                        if (typeof success_callback === 'function') {
-                            success_callback(response);
-                        }
-                        return [2 /*return*/, response];
-                    case 3:
-                        error_3 = _a.sent();
-                        SpinalUserManager._if_error(error_callback, 'get_new_account', error_3);
-                        return [3 /*break*/, 4];
-                    case 4: return [2 /*return*/];
-                }
+                return [2 /*return*/, SpinalUserManager._run('get_new_account', function () {
+                        return SpinalUserManager._command(options, 'new_account', { username: username, password: password }, 'get_new_account', {
+                            e: username,
+                            p: password,
+                            cp: password
+                        });
+                    }, success_callback, error_callback)];
             });
         });
     };
     SpinalUserManager.change_password = function (options, user_id, password, newPassword, success_callback, error_callback) {
         if (error_callback === void 0) { error_callback = null; }
         return __awaiter(this, void 0, void 0, function () {
-            var get_cmd, response, error_4;
             return __generator(this, function (_a) {
-                switch (_a.label) {
-                    case 0:
-                        get_cmd = "/get_change_user_password?e=".concat(user_id, "&op=").concat(password, "&np=").concat(newPassword, "&cp=").concat(newPassword);
-                        _a.label = 1;
-                    case 1:
-                        _a.trys.push([1, 3, , 4]);
-                        return [4 /*yield*/, (0, sendXhr_1.sendXhr)(options, get_cmd, 'GET')];
-                    case 2:
-                        response = _a.sent();
-                        if (parseInt(response) === -1)
-                            throw new Error('command rejected by the server');
-                        if (typeof success_callback === 'function') {
-                            success_callback(response);
-                        }
-                        return [2 /*return*/, response];
-                    case 3:
-                        error_4 = _a.sent();
-                        SpinalUserManager._if_error(error_callback, 'get_change_user_password', error_4);
-                        return [3 /*break*/, 4];
-                    case 4: return [2 /*return*/];
-                }
+                return [2 /*return*/, SpinalUserManager._run('get_change_user_password', function () {
+                        return SpinalUserManager._command(options, 'change_user_password', { username: user_id, oldPassword: password, newPassword: newPassword }, 'get_change_user_password', { e: user_id, op: password, np: newPassword, cp: newPassword });
+                    }, success_callback, error_callback)];
             });
         });
     };
     SpinalUserManager.delete_account = function (options, userId, password, userNameToDelete, success_callback, error_callback) {
         if (error_callback === void 0) { error_callback = null; }
         return __awaiter(this, void 0, void 0, function () {
-            var get_cmd, response, error_5;
             return __generator(this, function (_a) {
-                switch (_a.label) {
-                    case 0:
-                        get_cmd = "/get_delete_account?e=".concat(userNameToDelete, "&i=").concat(userId, "&p=").concat(password);
-                        _a.label = 1;
-                    case 1:
-                        _a.trys.push([1, 3, , 4]);
-                        return [4 /*yield*/, (0, sendXhr_1.sendXhr)(options, get_cmd, 'GET')];
-                    case 2:
-                        response = _a.sent();
-                        if (parseInt(response) === -1)
-                            throw new Error('command rejected by the server');
-                        if (typeof success_callback === 'function') {
-                            success_callback(response);
-                        }
-                        return [2 /*return*/, response];
-                    case 3:
-                        error_5 = _a.sent();
-                        SpinalUserManager._if_error(error_callback, 'get_delete_account', error_5);
-                        return [3 /*break*/, 4];
-                    case 4: return [2 /*return*/];
-                }
+                return [2 /*return*/, SpinalUserManager._run('get_delete_account', function () {
+                        return SpinalUserManager._command(options, 'delete_account', { username: userNameToDelete, userId: userId, password: password }, 'get_delete_account', { e: userNameToDelete, i: userId, p: password });
+                    }, success_callback, error_callback)];
             });
         });
     };
+    /** admin == 168 (admin) */
     SpinalUserManager.change_password_by_admin = function (options, targetUsername, targetPassword, adminUserId, adminPassword, success_callback, error_callback) {
         if (error_callback === void 0) { error_callback = null; }
         return __awaiter(this, void 0, void 0, function () {
-            var get_cmd, response, error_6;
             return __generator(this, function (_a) {
-                switch (_a.label) {
-                    case 0:
-                        get_cmd = "/get_change_user_password_by_admin?u=".concat(targetUsername, "&np=").concat(targetPassword, "&a=").concat(adminUserId, "&ap=").concat(adminPassword);
-                        _a.label = 1;
-                    case 1:
-                        _a.trys.push([1, 3, , 4]);
-                        return [4 /*yield*/, (0, sendXhr_1.sendXhr)(options, get_cmd, 'GET')];
-                    case 2:
-                        response = _a.sent();
-                        if (parseInt(response) === -1)
-                            throw new Error('command rejected by the server');
-                        if (typeof success_callback === 'function') {
-                            success_callback(response);
-                        }
-                        return [2 /*return*/, response];
-                    case 3:
-                        error_6 = _a.sent();
-                        SpinalUserManager._if_error(error_callback, 'get_change_user_password_by_admin', error_6);
-                        return [3 /*break*/, 4];
-                    case 4: return [2 /*return*/];
-                }
+                return [2 /*return*/, SpinalUserManager._run('get_change_user_password_by_admin', function () {
+                        return SpinalUserManager._command(options, 'change_user_password_by_admin', { targetUsername: targetUsername, newPassword: targetPassword, adminId: adminUserId, adminPassword: adminPassword }, 'get_change_user_password_by_admin', { u: targetUsername, np: targetPassword, a: adminUserId, ap: adminPassword });
+                    }, success_callback, error_callback)];
             });
         });
     };
+    /** admin == 168 (admin) */
     SpinalUserManager.delete_account_by_admin = function (options, targetUsername, adminUserId, adminPassword, success_callback, error_callback) {
         if (error_callback === void 0) { error_callback = null; }
         return __awaiter(this, void 0, void 0, function () {
-            var get_cmd, response, error_7;
             return __generator(this, function (_a) {
-                switch (_a.label) {
-                    case 0:
-                        get_cmd = "/get_delete_account_by_admin?u=".concat(targetUsername, "&a=").concat(adminUserId, "&ap=").concat(adminPassword);
-                        _a.label = 1;
-                    case 1:
-                        _a.trys.push([1, 3, , 4]);
-                        return [4 /*yield*/, (0, sendXhr_1.sendXhr)(options, get_cmd, 'GET')];
-                    case 2:
-                        response = _a.sent();
-                        if (parseInt(response) === -1)
-                            throw new Error('command rejected by the server');
-                        if (typeof success_callback === 'function') {
-                            success_callback(response);
-                        }
-                        return [2 /*return*/, response];
-                    case 3:
-                        error_7 = _a.sent();
-                        SpinalUserManager._if_error(error_callback, 'get_delete_account_by_admin', error_7);
-                        return [3 /*break*/, 4];
-                    case 4: return [2 /*return*/];
-                }
+                return [2 /*return*/, SpinalUserManager._run('get_delete_account_by_admin', function () {
+                        return SpinalUserManager._command(options, 'delete_account_by_admin', { targetUsername: targetUsername, adminId: adminUserId, adminPassword: adminPassword }, 'get_delete_account_by_admin', { u: targetUsername, a: adminUserId, ap: adminPassword });
+                    }, success_callback, error_callback)];
             });
         });
     };
+    /** admin == 168 (admin). The old GET route expects r= (the connector sent ri=, refused by the hub) */
     SpinalUserManager.change_account_rights_by_admin = function (options, targetUsername, targetAcountRight, adminUserId, adminPassword, success_callback, error_callback) {
         if (error_callback === void 0) { error_callback = null; }
         return __awaiter(this, void 0, void 0, function () {
-            var get_cmd, response, error_8;
             return __generator(this, function (_a) {
-                switch (_a.label) {
-                    case 0:
-                        get_cmd = "/get_change_account_rights_by_admin?u=".concat(targetUsername, "&ri=").concat(targetAcountRight, "&a=").concat(adminUserId, "&ap=").concat(adminPassword);
-                        _a.label = 1;
-                    case 1:
-                        _a.trys.push([1, 3, , 4]);
-                        return [4 /*yield*/, (0, sendXhr_1.sendXhr)(options, get_cmd, 'GET')];
-                    case 2:
-                        response = _a.sent();
-                        if (parseInt(response) === -1)
-                            throw new Error('command rejected by the server');
-                        if (typeof success_callback === 'function') {
-                            success_callback(response);
-                        }
-                        return [2 /*return*/, response];
-                    case 3:
-                        error_8 = _a.sent();
-                        SpinalUserManager._if_error(error_callback, 'get_change_account_rights_by_admin', error_8);
-                        return [3 /*break*/, 4];
-                    case 4: return [2 /*return*/];
-                }
+                return [2 /*return*/, SpinalUserManager._run('get_change_account_rights_by_admin', function () {
+                        return SpinalUserManager._command(options, 'change_account_rights_by_admin', { targetUsername: targetUsername, rights: targetAcountRight, adminId: adminUserId, adminPassword: adminPassword }, 'get_change_account_rights_by_admin', { u: targetUsername, r: targetAcountRight, a: adminUserId, ap: adminPassword });
+                    }, success_callback, error_callback)];
             });
         });
     };
@@ -304,6 +250,9 @@ var SpinalUserManager = /** @class */ (function () {
             return console.log('Error on ' + fun + ' and the error_callback was not set.');
         }
     };
+    /** use the old GET routes (credentials in the URL) when the POST route is not reachable; false: never */
+    SpinalUserManager.getFallback = true;
+    SpinalUserManager.warned = false;
     return SpinalUserManager;
 }());
 exports.SpinalUserManager = SpinalUserManager;
