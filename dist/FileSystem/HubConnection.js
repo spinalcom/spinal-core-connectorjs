@@ -124,6 +124,10 @@ var MAX_HTTP_ERRORS = 3;
 var LOG_INTERVAL = 30000;
 // the states of a model kept by Tracked.known
 var MAX_KNOWN = 64;
+// a batch the hub did not answer, sent again before anything else : it is the start of fs._data_to_send,
+// what waits for the hub
+/** a request carrying changed models : written in text (written), or in binary / JSON (writer) */
+var carriesChanges = function (u) { return u.written > 0 || (u.writer !== undefined && u.writer.size() > 0); };
 /**
  * The life of the connection of a FileSystem to the hub : sending the queued
  * commands, the long poll of the changes, and what happens when the hub stops
@@ -208,6 +212,8 @@ var HubConnection = /** @class */ (function () {
         // the program asks waits here, to be sent after them
         this.deferring = false;
         this.deferred = '';
+        // requests carrying changes that left and are not answered yet
+        this.changesInFlight = 0;
         var url = (0, getUrlPath_1.getUrlPath)(fs._protocol, fs._url, fs._port);
         this.hubUrl = url.slice(0, url.length - FileSystem_1.FileSystem.url_com.length);
         if (isOpenSession(fs._session_num)) {
@@ -233,6 +239,12 @@ var HubConnection = /** @class */ (function () {
     /** true while the hub does not answer : see defer */
     HubConnection.prototype.isDeferring = function () {
         return this.deferring;
+    };
+    /** changes left and not answered yet, or a batch of changes the hub did not answer waits to be sent again */
+    HubConnection.prototype.hasUnsavedChanges = function () {
+        if (this.closed)
+            return false;
+        return this.changesInFlight > 0 || (this.unanswered !== null && carriesChanges(this.unanswered));
     };
     /** the models loaded back after a new session are answered with their state on the hub */
     HubConnection.prototype.isResyncing = function () {
@@ -320,7 +332,7 @@ var HubConnection = /** @class */ (function () {
      */
     HubConnection.prototype.sendQueuedData = function (changes) {
         return __awaiter(this, void 0, void 0, function () {
-            var fs, writer, written, wrote, protectFrom, session, opening, resent, alone, queued, loads, body, batch, contentType, attempt, responseText, error_1;
+            var fs, writer, written, wrote, protectFrom, session, opening, resent, alone, queued, loads, body, batch, contentType, attempt, carries, responseText, error_1;
             return __generator(this, function (_a) {
                 switch (_a.label) {
                     case 0:
@@ -385,6 +397,9 @@ var HubConnection = /** @class */ (function () {
                         };
                         // the pushes of these models wait for this answer (4.4.0)
                         this.order.sending(attempt.taken);
+                        carries = carriesChanges(attempt);
+                        if (carries)
+                            this.changesInFlight++;
                         _a.label = 1;
                     case 1:
                         _a.trys.push([1, 3, , 4]);
@@ -394,12 +409,16 @@ var HubConnection = /** @class */ (function () {
                         return [3 /*break*/, 4];
                     case 3:
                         error_1 = _a.sent();
+                        if (carries)
+                            this.changesInFlight--;
                         this.pendingLoads = loads + this.pendingLoads;
                         if (opening)
                             fs._session_num = NO_SESSION;
                         this.onSendFailed(error_1, opening, session, attempt);
                         return [2 /*return*/];
                     case 4:
+                        if (carries)
+                            this.changesInFlight--;
                         this.onHubAnswered();
                         this.applyResponse(responseText, protectFrom);
                         this.order.requestAnswered(attempt.taken, function (model, calls) {

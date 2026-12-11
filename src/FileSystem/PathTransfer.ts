@@ -275,12 +275,16 @@ const uploading = new WeakMap<Path, Promise<void>>();
 export function uploadPath(path: Path, fs: FileSystem = FileSystem.get_inst()): Promise<void> {
   const running = uploading.get(path);
   if (running) return running;
+  // counted while it goes : the browser tab asks before closing (FileSystem.hasPendingChanges)
+  FileSystem._uploads_in_flight++;
   const upload = runUpload(path, fs).then(
     (): void => {
       uploading.delete(path);
+      FileSystem._uploads_in_flight--;
     },
     (error: any): void => {
       uploading.delete(path);
+      FileSystem._uploads_in_flight--;
       throw error;
     }
   );

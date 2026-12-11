@@ -336,10 +336,14 @@ function uploadPath(path, fs) {
     var running = uploading.get(path);
     if (running)
         return running;
+    // counted while it goes : the browser tab asks before closing (FileSystem.hasPendingChanges)
+    FileSystem_1.FileSystem._uploads_in_flight++;
     var upload = runUpload(path, fs).then(function () {
         uploading["delete"](path);
+        FileSystem_1.FileSystem._uploads_in_flight--;
     }, function (error) {
         uploading["delete"](path);
+        FileSystem_1.FileSystem._uploads_in_flight--;
         throw error;
     });
     uploading.set(path, upload);

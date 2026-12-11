@@ -70,6 +70,9 @@ const MAX_KNOWN = 64;
 
 // a batch the hub did not answer, sent again before anything else : it is the start of fs._data_to_send,
 // what waits for the hub
+/** a request carrying changed models : written in text (written), or in binary / JSON (writer) */
+const carriesChanges = (u: Unanswered): boolean => u.written > 0 || (u.writer !== undefined && u.writer.size() > 0);
+
 interface Unanswered {
   // its commands, without the session and the end
   batch: string;
@@ -166,6 +169,8 @@ export class HubConnection {
   // the program asks waits here, to be sent after them
   private deferring = false;
   private deferred = '';
+  // requests carrying changes that left and are not answered yet
+  private changesInFlight = 0;
 
   /**
    * @param {FileSystem} fs
@@ -205,6 +210,12 @@ export class HubConnection {
   /** true while the hub does not answer : see defer */
   isDeferring(): boolean {
     return this.deferring;
+  }
+
+  /** changes left and not answered yet, or a batch of changes the hub did not answer waits to be sent again */
+  hasUnsavedChanges(): boolean {
+    if (this.closed) return false;
+    return this.changesInFlight > 0 || (this.unanswered !== null && carriesChanges(this.unanswered));
   }
 
   /** the models loaded back after a new session are answered with their state on the hub */
@@ -362,16 +373,20 @@ export class HubConnection {
     // the pushes of these models wait for this answer (4.4.0)
     this.order.sending(attempt.taken);
 
+    const carries = carriesChanges(attempt);
+    if (carries) this.changesInFlight++;
     let responseText: HubAnswer;
     try {
       responseText = await this.request('post', '', body, attempt.timeout, contentType);
     } catch (error) {
+      if (carries) this.changesInFlight--;
       this.pendingLoads = loads + this.pendingLoads;
       if (opening) fs._session_num = NO_SESSION;
       this.onSendFailed(error, opening, session, attempt);
       return;
     }
 
+    if (carries) this.changesInFlight--;
     this.onHubAnswered();
     this.applyResponse(responseText, protectFrom);
     this.order.requestAnswered(attempt.taken, (model, calls) =>
