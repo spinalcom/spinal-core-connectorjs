@@ -121,6 +121,18 @@ export declare class FileSystem {
      */
     static replay_window: number;
     /**
+     * in a browser, the tab asks before it closes (or reloads, or leaves the page) while a change is not saved
+     * on the hub yet : a changed model not sent, a batch of changes not answered, a file being uploaded. The
+     * browser shows its own message. false : never ask
+     * @static
+     * @type {boolean}
+     * @default true
+     * @memberof FileSystem
+     */
+    static confirm_close: boolean;
+    static _uploads_in_flight: number;
+    private static _close_watched;
+    /**
      * @static
      * @type {boolean}
      * @memberof FileSystem
@@ -381,6 +393,29 @@ export declare class FileSystem {
      * @memberof FileSystem
      */
     close(): void;
+    /**
+     * true while a change is not saved on the hub yet : a changed model not sent, a batch of changes the hub
+     * has not answered (it waits to be sent again while the hub does not answer), a file being uploaded.
+     * False when no connection is open : nothing can be sent anymore
+     * @static
+     * @return {*}  {boolean}
+     * @memberof FileSystem
+     */
+    static hasPendingChanges(): boolean;
+    /** in a browser, once : the tab asks before closing while changes are not saved (confirm_close) */
+    private static _watch_close;
+    /**
+     * the beforeunload handler : asks the browser to confirm while changes are not saved, and sends what
+     * waits for the debounce right away, so that it may be saved while the browser asks
+     * @static
+     * @param {{ preventDefault?: () => void; returnValue?: any }} event
+     * @return {*}  {boolean} true when the browser is asked to confirm
+     * @memberof FileSystem
+     */
+    static _on_before_unload(event: {
+        preventDefault?: () => void;
+        returnValue?: any;
+    }): boolean;
     /**
      * load object in $path and call $callback with the corresponding model ref
      * @param {string} path

@@ -126,6 +126,8 @@ export class HubConnection {
   // the program asks waits here, to be sent after them
   private deferring = false;
   private deferred = '';
+  // requests carrying changes that left and are not answered yet
+  private changesInFlight = 0;
 
   /**
    * @param {FileSystem} fs
@@ -160,6 +162,12 @@ export class HubConnection {
   /** true while the hub does not answer : see defer */
   isDeferring(): boolean {
     return this.deferring;
+  }
+
+  /** changes left and not answered yet, or a batch of changes the hub did not answer waits to be sent again */
+  hasUnsavedChanges(): boolean {
+    if (this.closed) return false;
+    return this.changesInFlight > 0 || (this.unanswered !== null && this.unanswered.written > 0);
   }
 
   /** the models loaded back after a new session are answered with their state on the hub */
@@ -249,16 +257,20 @@ export class HubConnection {
       tooLarge: alone,
     };
 
+    const carriesChanges = attempt.written > 0;
+    if (carriesChanges) this.changesInFlight++;
     let responseText: string;
     try {
       responseText = await this.request('post', '', body, attempt.timeout);
     } catch (error) {
+      if (carriesChanges) this.changesInFlight--;
       this.pendingLoads = loads + this.pendingLoads;
       if (opening) fs._session_num = NO_SESSION;
       this.onSendFailed(error, opening, session, attempt);
       return;
     }
 
+    if (carriesChanges) this.changesInFlight--;
     this.onHubAnswered();
     this.applyResponse(responseText, protectFrom);
     if (!opening) return;

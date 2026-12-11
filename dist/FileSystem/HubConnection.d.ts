@@ -52,6 +52,7 @@ export declare class HubConnection {
     private pendingLoads;
     private deferring;
     private deferred;
+    private changesInFlight;
     /**
      * @param {FileSystem} fs
      * @param {(string | number)} [userid] with password, opens the new sessions
@@ -61,6 +62,8 @@ export declare class HubConnection {
     getStatus(): IConnectionStatus;
     /** true while the hub does not answer : see defer */
     isDeferring(): boolean;
+    /** changes left and not answered yet, or a batch of changes the hub did not answer waits to be sent again */
+    hasUnsavedChanges(): boolean;
     /** the models loaded back after a new session are answered with their state on the hub */
     isResyncing(): boolean;
     /**

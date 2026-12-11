@@ -178,6 +178,8 @@ var HubConnection = /** @class */ (function () {
         // the program asks waits here, to be sent after them
         this.deferring = false;
         this.deferred = '';
+        // requests carrying changes that left and are not answered yet
+        this.changesInFlight = 0;
         var url = (0, getUrlPath_1.getUrlPath)(fs._protocol, fs._url, fs._port);
         this.hubUrl = url.slice(0, url.length - FileSystem_1.FileSystem.url_com.length);
         if (isOpenSession(fs._session_num)) {
@@ -199,6 +201,12 @@ var HubConnection = /** @class */ (function () {
     /** true while the hub does not answer : see defer */
     HubConnection.prototype.isDeferring = function () {
         return this.deferring;
+    };
+    /** changes left and not answered yet, or a batch of changes the hub did not answer waits to be sent again */
+    HubConnection.prototype.hasUnsavedChanges = function () {
+        if (this.closed)
+            return false;
+        return this.changesInFlight > 0 || (this.unanswered !== null && this.unanswered.written > 0);
     };
     /** the models loaded back after a new session are answered with their state on the hub */
     HubConnection.prototype.isResyncing = function () {
@@ -243,7 +251,7 @@ var HubConnection = /** @class */ (function () {
      */
     HubConnection.prototype.sendQueuedData = function (changes) {
         return __awaiter(this, void 0, void 0, function () {
-            var fs, written, protectFrom, session, opening, resent, alone, queued, batch, loads, body, attempt, responseText, error_1;
+            var fs, written, protectFrom, session, opening, resent, alone, queued, batch, loads, body, attempt, carriesChanges, responseText, error_1;
             return __generator(this, function (_a) {
                 switch (_a.label) {
                     case 0:
@@ -285,6 +293,9 @@ var HubConnection = /** @class */ (function () {
                             timeout: resent ? resent.timeout : FileSystem_1.FileSystem.send_timeout > 0 ? Math.max(FileSystem_1.FileSystem.send_timeout, this.sendTimeout) : 0,
                             tooLarge: alone
                         };
+                        carriesChanges = attempt.written > 0;
+                        if (carriesChanges)
+                            this.changesInFlight++;
                         _a.label = 1;
                     case 1:
                         _a.trys.push([1, 3, , 4]);
@@ -294,12 +305,16 @@ var HubConnection = /** @class */ (function () {
                         return [3 /*break*/, 4];
                     case 3:
                         error_1 = _a.sent();
+                        if (carriesChanges)
+                            this.changesInFlight--;
                         this.pendingLoads = loads + this.pendingLoads;
                         if (opening)
                             fs._session_num = NO_SESSION;
                         this.onSendFailed(error_1, opening, session, attempt);
                         return [2 /*return*/];
                     case 4:
+                        if (carriesChanges)
+                            this.changesInFlight--;
                         this.onHubAnswered();
                         this.applyResponse(responseText, protectFrom);
                         if (!opening)
