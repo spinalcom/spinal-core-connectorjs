@@ -245,6 +245,19 @@ export class FileSystem {
    */
   public static replay_window: number = 10000;
   /**
+   * in a browser, the tab asks before it closes (or reloads, or leaves the page) while a change is not saved
+   * on the hub yet : a changed model not sent, a batch of changes not answered, a file being uploaded. The
+   * browser shows its own message. false : never ask
+   * @static
+   * @type {boolean}
+   * @default true
+   * @memberof FileSystem
+   */
+  public static confirm_close: boolean = true;
+  // files sent to the hub (PUT) and not answered yet
+  static _uploads_in_flight: number = 0;
+  private static _close_watched: boolean = false;
+  /**
    * @static
    * @type {boolean}
    * @memberof FileSystem
@@ -622,6 +635,7 @@ export class FileSystem {
     this._num_inst = FileSystem._nb_insts++;
     // register this in FileSystem instances
     FileSystem._insts[this._num_inst] = this;
+    FileSystem._watch_close();
     // first, we need a session id fom the server
 
     if (!sessionId) {
@@ -702,6 +716,55 @@ export class FileSystem {
   public close(): void {
     this._hub.close();
     delete FileSystem._insts[this._num_inst];
+  }
+
+  /**
+   * true while a change is not saved on the hub yet : a changed model not sent, a batch of changes the hub
+   * has not answered (it waits to be sent again while the hub does not answer), a file being uploaded.
+   * False when no connection is open : nothing can be sent anymore
+   * @static
+   * @return {*}  {boolean}
+   * @memberof FileSystem
+   */
+  public static hasPendingChanges(): boolean {
+    let open = false;
+    for (const k in FileSystem._insts) {
+      open = true;
+      const hub = FileSystem._insts[k]._hub;
+      if (hub && hub.hasUnsavedChanges()) return true;
+    }
+    if (!open) return false;
+    return (
+      FileSystem._objects_to_send.size > 0 ||
+      FileSystem._uploads_in_flight > 0 ||
+      Object.keys(FileSystem._files_to_upload).length > 0
+    );
+  }
+
+  /** in a browser, once : the tab asks before closing while changes are not saved (confirm_close) */
+  private static _watch_close(): void {
+    if (FileSystem._close_watched || FileSystem.CONNECTOR_TYPE !== 'Browser') return;
+    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+    FileSystem._close_watched = true;
+    window.addEventListener('beforeunload', FileSystem._on_before_unload);
+  }
+
+  /**
+   * the beforeunload handler : asks the browser to confirm while changes are not saved, and sends what
+   * waits for the debounce right away, so that it may be saved while the browser asks
+   * @static
+   * @param {{ preventDefault?: () => void; returnValue?: any }} event
+   * @return {*}  {boolean} true when the browser is asked to confirm
+   * @memberof FileSystem
+   */
+  static _on_before_unload(event: { preventDefault?: () => void; returnValue?: any }): boolean {
+    if (!FileSystem.confirm_close || !FileSystem.hasPendingChanges()) return false;
+    FileSystem._have_model_changed_debounced.flush();
+    FileSystem._send_data_to_hub_debounced.flush();
+    if (event && typeof event.preventDefault === 'function') event.preventDefault();
+    // older browsers ask only when it is set ; every browser shows its own message
+    if (event) event.returnValue = '';
+    return true;
   }
 
   /**
