@@ -1,4 +1,15 @@
 /**
+ * Who creates an account (`new_account`): an admin of the hub. SpinalHub 4.2.16 / 4.5.1 / 4.6.1 and later refuse
+ * `new_account` without it (401). `adminId`: the id `get_admin_id` gives; `adminPassword`: that admin's password.
+ * `fs`: the connection whose session may authorize the call in place of the password, read by the 2.7.x connectors
+ * on hubs announcing `admin-session` (4.5.2, 4.6.2); this connector (2.5.x) always sends the credentials.
+ */
+export interface SpinalAdminAuth {
+    adminId?: string | number;
+    adminPassword?: string;
+    fs?: unknown;
+}
+/**
  * Account commands of the hub. The user names and passwords go in the body of a POST (/api/..., hubs 4.0 and
  * later), never in the URL: a URL ends up in the logs of the proxies and of the browser. When the web server in
  * front of the hub does not forward the POST route yet (an old browser/http proxy answers 404 or 405), the command
@@ -17,7 +28,12 @@ export declare class SpinalUserManager {
     private static _run;
     static get_user_id(options: string | URL, username: string, password: string, success_callback?: (response: string) => void, error_callback?: () => void): Promise<string>;
     static get_admin_id(options: string | URL, adminName: string, password: string, success_callback?: (response: string) => void, error_callback?: () => void): Promise<string>;
-    static new_account(options: string | URL, username: string, password: string, success_callback?: (response: string) => void, error_callback?: () => void): Promise<string>;
+    /**
+     * Creates the account `username`. The hubs from 4.2.16 (4.5.1, 4.6.1) need an admin for it: give `admin`
+     * ({ adminId, adminPassword }), after the callbacks so that the calls of before keep working (pass undefined for
+     * the callbacks you don't use). The answer: "<id> <home folder>"
+     */
+    static new_account(options: string | URL, username: string, password: string, success_callback?: (response: string) => void, error_callback?: () => void, admin?: SpinalAdminAuth): Promise<string>;
     static change_password(options: string | URL, user_id: string | number, password: string, newPassword: string, success_callback?: (response: string) => void, error_callback?: () => void): Promise<string>;
     static delete_account(options: string | URL, userId: string | number, password: string, userNameToDelete: string, success_callback?: (response: string) => void, error_callback?: () => void): Promise<string>;
     /** admin == 168 (admin) */

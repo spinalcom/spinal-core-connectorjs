@@ -32,6 +32,26 @@ function query(params: { [key: string]: string | number }): string {
 }
 
 /**
+ * Who creates an account (`new_account`): an admin of the hub. SpinalHub 4.2.16 / 4.5.1 / 4.6.1 and later refuse
+ * `new_account` without it (401). `adminId`: the id `get_admin_id` gives; `adminPassword`: that admin's password.
+ * `fs`: the connection whose session may authorize the call in place of the password, read by the 2.7.x connectors
+ * on hubs announcing `admin-session` (4.5.2, 4.6.2); this connector (2.5.x) always sends the credentials.
+ */
+export interface SpinalAdminAuth {
+  adminId?: string | number;
+  adminPassword?: string;
+  fs?: unknown;
+}
+
+/** the admin credentials of a command, for the POST body (adminId, adminPassword) and the old GET route (a, ap) */
+function adminFields(admin?: SpinalAdminAuth): { body: { [key: string]: string }; get: { [key: string]: string } } {
+  if (!admin || admin.adminId == null || admin.adminId === '') return { body: {}, get: {} };
+  const id = String(admin.adminId);
+  const password = admin.adminPassword ?? '';
+  return { body: { adminId: id, adminPassword: password }, get: { a: id, ap: password } };
+}
+
+/**
  * Account commands of the hub. The user names and passwords go in the body of a POST (/api/..., hubs 4.0 and
  * later), never in the URL: a URL ends up in the logs of the proxies and of the browser. When the web server in
  * front of the hub does not forward the POST route yet (an old browser/http proxy answers 404 or 405), the command
@@ -112,20 +132,28 @@ export class SpinalUserManager {
     );
   }
 
+  /**
+   * Creates the account `username`. The hubs from 4.2.16 (4.5.1, 4.6.1) need an admin for it: give `admin`
+   * ({ adminId, adminPassword }), after the callbacks so that the calls of before keep working (pass undefined for
+   * the callbacks you don't use). The answer: "<id> <home folder>"
+   */
   public static async new_account(
     options: string | URL,
     username: string,
     password: string,
     success_callback?: (response: string) => void,
-    error_callback: () => void = null
+    error_callback: () => void = null,
+    admin?: SpinalAdminAuth
   ): Promise<string> {
+    const fields = adminFields(admin);
     return SpinalUserManager._run(
       'get_new_account',
       () =>
-        SpinalUserManager._command(options, 'new_account', { username, password }, 'get_new_account', {
+        SpinalUserManager._command(options, 'new_account', { username, password, ...fields.body }, 'get_new_account', {
           e: username,
           p: password,
           cp: password,
+          ...fields.get,
         }),
       success_callback,
       error_callback

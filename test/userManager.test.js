@@ -24,7 +24,8 @@
 
 // SpinalUserManager against a real spinalhub: the account commands go in the body of a POST, never in the URL;
 // through a proxy that only forwards the old GET routes (the browser/http server of the projects), the command
-// falls back to them, or fails when SpinalUserManager.getFallback is false.
+// falls back to them, or fails when SpinalUserManager.getFallback is false. new_account gives the admin's id and
+// password (needed from SpinalHub 4.2.16).
 //
 //   SPINALHUB_BIN=/path/to/spinalhub node --test test/userManager.test.js
 
@@ -71,6 +72,8 @@ function proxy(hubPort, routes) {
       res.writeHead(r.statusCode, r.headers);
       r.pipe(res);
     });
+    // the hub stopped under a long poll (end of the tests)
+    up.on('error', () => res.destroy());
     req.pipe(up);
   });
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ server, urls, port: server.address().port })));
@@ -81,6 +84,30 @@ function call(fn, ...args) {
   return new Promise((resolve, reject) => {
     fn.call(SpinalUserManager, ...args, (r) => resolve(r), (e) => reject(e ?? new Error('failed')));
   });
+}
+
+/** the same, with the admin's credentials after the callbacks (new_account) */
+function callAdmin(fn, admin, ...args) {
+  return new Promise((resolve, reject) => {
+    fn.call(SpinalUserManager, ...args, (r) => resolve(r), (e) => reject(e ?? new Error('failed')), admin);
+  });
+}
+
+/** the version of the hub [major, minor, patch], from PowerBy */
+function hubVersion(port) {
+  return new Promise((resolve, reject) => {
+    http.get({ host: '127.0.0.1', port, path: '/get_user_id?u=x&p=y' }, (res) => {
+      res.resume();
+      const m = /(\d+)\.(\d+)\.(\d+)/.exec(res.headers.powerby || '');
+      resolve(m ? [Number(m[1]), Number(m[2]), Number(m[3])] : [0, 0, 0]);
+    }).on('error', reject);
+  });
+}
+
+/** the hub refuses new_account without an admin (4.2.16, 4.5.1, 4.6.1 and later) */
+function needsAdmin([major, minor, patch]) {
+  if (major !== 4) return major > 4;
+  return (minor === 2 && patch >= 16) || (minor === 5 && patch >= 1) || (minor === 6 && patch >= 1) || minor > 6;
 }
 
 /** the user id of an answer "<id> <home folder>" */
@@ -114,7 +141,12 @@ describe('SpinalUserManager', { skip: !hubBinary && 'SPINALHUB_BIN is not set' }
   it('every account command goes in a POST body, never in the URL', async () => {
     const url = `http://127.0.0.1:${direct.port}`;
     assert.equal(idOf(await call(SpinalUserManager.get_admin_id, url, 'admin', password)), '168');
-    const id = idOf(await call(SpinalUserManager.new_account, url, 'alice@test', 'pw-one&=?'));
+    const admin = { adminId: 168, adminPassword: password };
+    if (needsAdmin(await hubVersion(port))) {
+      await assert.rejects(call(SpinalUserManager.new_account, url, 'alice@test', 'pw-one&=?'));
+      await assert.rejects(callAdmin(SpinalUserManager.new_account, { adminId: 168, adminPassword: 'wrong' }, url, 'alice@test', 'x'));
+    }
+    const id = idOf(await callAdmin(SpinalUserManager.new_account, admin, url, 'alice@test', 'pw-one&=?'));
     assert.ok(Number(id) > 0);
     assert.equal(idOf(await call(SpinalUserManager.get_user_id, url, 'alice@test', 'pw-one&=?')), id);
     // the hub expects the user name here (the GET route too), whatever the parameter's name
@@ -124,8 +156,14 @@ describe('SpinalUserManager', { skip: !hubBinary && 'SPINALHUB_BIN is not set' }
     await assert.rejects(call(SpinalUserManager.get_user_id, url, 'alice@test', 'pw-one&=?'));
     await call(SpinalUserManager.change_password_by_admin, url, 'alice@test', 'pw-three', 168, password);
     assert.equal(idOf(await call(SpinalUserManager.get_user_id, url, 'alice@test', 'pw-three')), id);
-    // reaches the hub, which refuses every value (its check: rights < USER(1) || rights > ADMIN(0), up to 4.2.14 at least)
-    await assert.rejects(call(SpinalUserManager.change_account_rights_by_admin, url, 'alice@test', 1, 168, password));
+    // reaches the hub: 4.2.x refuses every value (its check: rights < USER(1) || rights > ADMIN(0)), 4.5.0 and later
+    // take 1 (user)
+    const [major, minor] = await hubVersion(port);
+    const rightsTaken = await call(SpinalUserManager.change_account_rights_by_admin, url, 'alice@test', 1, 168, password).then(
+      () => true,
+      () => false
+    );
+    assert.equal(rightsTaken, major > 4 || (major === 4 && minor >= 5));
     await call(SpinalUserManager.delete_account_by_admin, url, 'alice@test', 168, password);
     await assert.rejects(call(SpinalUserManager.get_user_id, url, 'alice@test', 'pw-three'));
     for (const u of direct.urls) {
@@ -147,6 +185,20 @@ describe('SpinalUserManager', { skip: !hubBinary && 'SPINALHUB_BIN is not set' }
       await assert.rejects(call(SpinalUserManager.get_admin_id, url, 'admin', password));
     } finally {
       SpinalUserManager.getFallback = true;
+      console.warn = warn;
+    }
+  });
+
+  it('new_account through a proxy of the old GET routes: the admin goes in a= / ap=', async () => {
+    const url = `http://127.0.0.1:${oldProxy.port}`;
+    const warn = console.warn;
+    console.warn = () => undefined;
+    try {
+      const id = idOf(await callAdmin(SpinalUserManager.new_account, { adminId: '168', adminPassword: password }, url, 'bob@test', 'pw-bob'));
+      assert.ok(Number(id) > 0);
+      assert.match(oldProxy.urls.at(-1), /^GET \/get_new_account\?e=bob%40test&p=pw-bob&cp=pw-bob&a=168&ap=/);
+      assert.equal(idOf(await call(SpinalUserManager.get_user_id, url, 'bob@test', 'pw-bob')), id);
+    } finally {
       console.warn = warn;
     }
   });

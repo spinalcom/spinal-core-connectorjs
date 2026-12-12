@@ -22,6 +22,17 @@
  * with this file. If not, see
  * <http://resources.spinalcom.com/licenses.pdf>.
  */
+var __assign = (this && this.__assign) || function () {
+    __assign = Object.assign || function(t) {
+        for (var s, i = 1, n = arguments.length; i < n; i++) {
+            s = arguments[i];
+            for (var p in s) if (Object.prototype.hasOwnProperty.call(s, p))
+                t[p] = s[p];
+        }
+        return t;
+    };
+    return __assign.apply(this, arguments);
+};
 var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, P, generator) {
     function adopt(value) { return value instanceof P ? value : new P(function (resolve) { resolve(value); }); }
     return new (P || (P = Promise))(function (resolve, reject) {
@@ -77,6 +88,15 @@ function query(params) {
     return Object.keys(params)
         .map(function (k) { return "".concat(k, "=").concat(encodeURIComponent(String(params[k]))); })
         .join('&');
+}
+/** the admin credentials of a command, for the POST body (adminId, adminPassword) and the old GET route (a, ap) */
+function adminFields(admin) {
+    var _a;
+    if (!admin || admin.adminId == null || admin.adminId === '')
+        return { body: {}, get: {} };
+    var id = String(admin.adminId);
+    var password = (_a = admin.adminPassword) !== null && _a !== void 0 ? _a : '';
+    return { body: { adminId: id, adminPassword: password }, get: { a: id, ap: password } };
 }
 /**
  * Account commands of the hub. The user names and passwords go in the body of a POST (/api/..., hubs 4.0 and
@@ -175,16 +195,19 @@ var SpinalUserManager = /** @class */ (function () {
             });
         });
     };
-    SpinalUserManager.new_account = function (options, username, password, success_callback, error_callback) {
+    /**
+     * Creates the account `username`. The hubs from 4.2.16 (4.5.1, 4.6.1) need an admin for it: give `admin`
+     * ({ adminId, adminPassword }), after the callbacks so that the calls of before keep working (pass undefined for
+     * the callbacks you don't use). The answer: "<id> <home folder>"
+     */
+    SpinalUserManager.new_account = function (options, username, password, success_callback, error_callback, admin) {
         if (error_callback === void 0) { error_callback = null; }
         return __awaiter(this, void 0, void 0, function () {
+            var fields;
             return __generator(this, function (_a) {
+                fields = adminFields(admin);
                 return [2 /*return*/, SpinalUserManager._run('get_new_account', function () {
-                        return SpinalUserManager._command(options, 'new_account', { username: username, password: password }, 'get_new_account', {
-                            e: username,
-                            p: password,
-                            cp: password
-                        });
+                        return SpinalUserManager._command(options, 'new_account', __assign({ username: username, password: password }, fields.body), 'get_new_account', __assign({ e: username, p: password, cp: password }, fields.get));
                     }, success_callback, error_callback)];
             });
         });
