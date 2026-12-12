@@ -44,6 +44,17 @@ export interface AnswerTarget {
     seriesFigures?(cb: number, values: number[]): void;
     /** range of a text series: (date or ms, text) pairs flat */
     seriesTexts?(cb: number, more: boolean, values: (number | string)[]): void;
+    /**
+     * graph search (F, SpinalHub docs/feature-graph-search.md): status 0 done, 1 bad query, 2 unknown root or context,
+     * 3 root or context not loaded by the session; the server ids found, and their info texts when asked
+     */
+    found?(cb: number, status: number, truncated: boolean, visited: number, ids: number[], meta: FoundMeta[] | null): void;
+}
+/** the info texts of a node found by a graph search, those asked only */
+export interface FoundMeta {
+    id?: string;
+    name?: string;
+    type?: string;
 }
 export declare const BINARY_CONTENT_TYPE = "application/x-spinal-answer";
 export declare const JSON_CONTENT_TYPE = "application/json";

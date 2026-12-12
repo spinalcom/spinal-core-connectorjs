@@ -254,6 +254,30 @@ always:
 FileSystem.merge_ops = false;
 ```
 
+## Graph search on the hub
+
+A hub naming `graph-search` in its `PowerBy` header (SpinalHub 4.6.6 alpha and later) walks the graph of a
+SpinalTwin in its own memory and answers server ids, where spinal-model-graph loads every node on the way
+(`findInContextByType`, a `dbid` lookup...). Same nodes, same order as the library's walk (breadth first, the root
+first; in a context, a relation and its child both in the context). Load the nodes wanted with `load_ptrs`:
+
+```js
+const { ids, truncated } = await conn.find_nodes(spatialContext, {
+  context: spatialContext,           // a SpinalContext, its server id or its info.id
+  types: ['geographicRoom'],         // info.type
+  name: { contains: 'réunion', caseInsensitive: true },
+  // relations: [...], id: '...', info: { dbid: 1234, bimFileId: '...' }, maxDepth: 3,
+  // limit: 10000 (100,000 at most), with: ['id', 'name', 'type'] (the info texts of each node, in meta)
+});
+const rooms = await conn.load_ptrs(ids); // one request; undefined for an id the hub no longer has
+```
+
+The root (and a context given as a model or a server id) must be loaded by the session, unless the user is an admin.
+`find_nodes` rejects with a `GraphSearchError` whose `code` is `unsupported` on a hub without the feature (an older
+hub: walking the graph on the client stays possible, it is the caller's choice), `refused` (root or context not
+loaded), `unknown` (no such root or context) or `bad-query`. `truncated` says the limit, or the budget of the hub
+(2 s or 2 million nodes walked by default), stopped the walk early. Details: SpinalHub docs/feature-graph-search.md.
+
 ## Models in memory
 
 A program keeps every model it loaded from the hub. Since 2.5.27 it can keep

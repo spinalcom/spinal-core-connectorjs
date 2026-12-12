@@ -41,7 +41,7 @@ import type { RightsItem } from './Models/RightsItem';
 import { HubConnection } from './HubConnection';
 import { ModelTable } from './ModelTable';
 import { uploadPath } from './PathTransfer';
-import { applyBinary, applyJson, type AnswerFormat, type AnswerTarget, type HubAnswer } from './HubAnswer';
+import { applyBinary, applyJson, type AnswerFormat, type AnswerTarget, type FoundMeta, type HubAnswer } from './HubAnswer';
 import { CommandWriter, type RequestFormat } from './HubCommands';
 
 import axios, { AxiosInstance } from 'axios';
@@ -353,6 +353,24 @@ export class FileSystem {
   /** the answer to a range of a text series: (date or ms, text) flat (also called by the JavaScript answers) */
   static _ts_texts(cb: number, more: boolean, values: (number | string)[]): void {
     FileSystem._ts_values(cb, more, values);
+  }
+
+  /** the graph searches waiting for their answer (SpinalHub docs/feature-graph-search.md) */
+  public static _find_callbacks: Map<number, (answer: IFoundAnswer) => void> = new Map();
+
+  /** the answer to a graph search (also called by the JavaScript answers) */
+  static _found(
+    cb: number,
+    status: number,
+    truncated: boolean,
+    visited: number,
+    ids: number[],
+    meta: FoundMeta[] | null
+  ): void {
+    const f = FileSystem._find_callbacks.get(cb);
+    if (f === undefined) return;
+    FileSystem._find_callbacks.delete(cb);
+    FileSystem._safely(() => f({ status, truncated, visited, ids, meta }));
   }
   /**
    * @static
@@ -1039,6 +1057,99 @@ export class FileSystem {
     }
   }
 
+  /**
+   * Finds the nodes under root that match query, in the memory of the hub (SpinalHub docs/feature-graph-search.md):
+   * the walk of spinal-model-graph (visitChildren / visitChildrenInContext) done by the hub, which answers server ids
+   * only. Load the nodes wanted with load_ptrs. root (and the context given as a model or a server id) must be loaded
+   * by this session, unless the user is an admin.
+   *
+   * query: context (a SpinalContext, its server id or its info.id), relations (names), types, id, name ("text", or
+   * { equals | contains, caseInsensitive }), info ({ key: exact value }, up to 4), maxDepth, limit (10,000 by
+   * default, 100,000 at most), with (['id', 'name', 'type']: those info texts of each node found, in meta).
+   *
+   * Rejects with a GraphSearchError: code 'unsupported' when the hub does not name graph-search in PowerBy (an older
+   * hub: walking the graph on the client is the caller's choice), 'refused' (root or context not loaded by the
+   * session), 'unknown' (no such root or context), 'bad-query'.
+   */
+  public find_nodes(root: Model | number, query: IFindQuery = {}): Promise<IFindResult> {
+    return this._find_nodes(root, query);
+  }
+
+  private async _find_nodes(root: Model | number, query: IFindQuery): Promise<IFindResult> {
+    // the features of the hub come with its first answer
+    const startedAt = Date.now();
+    while (this._hub_version === null && Date.now() - startedAt < FileSystem._callback_wait_timeout) {
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    if (!this._hub_has('graph-search')) {
+      const version = this._hub_version ? this._hub_version.join('.') : 'unknown';
+      throw new GraphSearchError(
+        'unsupported',
+        `find_nodes: the hub (SpinalHub ${version}) has no graph search: it needs a hub naming "graph-search" in PowerBy (SpinalHub 4.6.6 alpha and later)`
+      );
+    }
+    const rootId = hubId(root);
+    if (rootId === undefined) throw new GraphSearchError('unknown', 'find_nodes: the root is not on the hub yet');
+    const wire: any = {};
+    for (const key in query) {
+      const v = (query as any)[key];
+      if (v !== undefined) wire[key] = v;
+    }
+    if (query.context !== undefined && typeof query.context !== 'string' && typeof query.context !== 'number') {
+      const ctx: any = query.context;
+      const contextId = hubId(ctx);
+      if (contextId !== undefined) wire.context = contextId;
+      else if (ctx && ctx.info && ctx.info.id && typeof ctx.info.id.get === 'function') wire.context = ctx.info.id.get();
+      else throw new GraphSearchError('unknown', 'find_nodes: the context is not on the hub yet');
+    }
+    const answer = await new Promise<IFoundAnswer>((resolve) => {
+      const cb = FileSystem._nb_callbacks++;
+      FileSystem._find_callbacks.set(cb, resolve);
+      FileSystem._send_chan();
+      this.send(`F ${cb} ${rootId} ${encodeURIComponent(JSON.stringify(wire))} `);
+    });
+    if (answer.status !== 0) {
+      const code = answer.status === 1 ? 'bad-query' : answer.status === 2 ? 'unknown' : 'refused';
+      const why =
+        answer.status === 1
+          ? 'the hub refused the query'
+          : answer.status === 2
+          ? 'no such root or context on the hub'
+          : 'the root (or the context) is not loaded by this session';
+      throw new GraphSearchError(code, `find_nodes: ${why}`);
+    }
+    const res: IFindResult = { ids: answer.ids, truncated: answer.truncated, visited: answer.visited };
+    if (answer.meta !== null) res.meta = answer.meta;
+    return res;
+  }
+
+  /**
+   * Loads the models of these server ids, all in the next request (one l command each; through the long poll when
+   * the loads go there): the nodes a find_nodes gave. Resolves with the models in the order of ids, undefined for an id
+   * the hub did not give (no such model, or freed since).
+   */
+  public load_ptrs<T extends Model>(ids: number[]): Promise<(T | undefined)[]> {
+    let sent = false;
+    const out = ids.map(
+      (id): Promise<T | undefined> =>
+        new Promise((resolve): void => {
+          if (!id) return resolve(undefined);
+          const loaded = FileSystem._models.get(id);
+          if (loaded !== undefined) return resolve(<T>loaded);
+          if (!sent) {
+            FileSystem._send_chan();
+            sent = true;
+          }
+          const cb = FileSystem._nb_callbacks++;
+          FileSystem._callbacks[cb] = (model: T, isError: boolean): void => {
+            resolve(!model || isError ? undefined : model);
+          };
+          this.send(`l ${cb} ${id} `);
+        })
+    );
+    return Promise.all(out);
+  }
+
   public load_right(ptr: number): Promise<RightsItem>;
   public load_right(
     ptr: number,
@@ -1329,6 +1440,8 @@ export class FileSystem {
           seriesValues: (cb, more, values) => FileSystem._ts_values(cb, more, values),
           seriesFigures: (cb, values) => FileSystem._ts_figures(cb, values),
           seriesTexts: (cb, more, values) => FileSystem._ts_texts(cb, more, values),
+          found: (cb, status, truncated, visited, ids, meta) =>
+            FileSystem._found(cb, status, truncated, visited, ids, meta),
           seq: (id, n) => {
             if (fromPush && this._hub) this._hub.notePushed?.(id);
             if (order === undefined) return;
@@ -2079,4 +2192,60 @@ function evalLine(error: any): number | undefined {
   const re = /(?:\(eval at [^\n]*<anonymous>:(\d+):\d+\)| > eval:(\d+):\d+)/g;
   for (let m = re.exec(stack); m !== null; m = re.exec(stack)) found = Number(m[1] || m[2]);
   return found;
+}
+
+/** the server id of a model on the hub (a multiple of 4), or the number given; undefined when it has none yet */
+function hubId(m: Model | number): number | undefined {
+  if (typeof m === 'number') return m > 0 ? m : undefined;
+  const id = m ? (m as any)._server_id : undefined;
+  return typeof id === 'number' && id > 0 && id % 4 === 0 ? id : undefined;
+}
+
+/** the query of FileSystem.find_nodes (SpinalHub docs/feature-graph-search.md) */
+export interface IFindQuery {
+  /** follow only the relations and children of this context: a SpinalContext, its server id or its info.id */
+  context?: Model | number | string;
+  /** relation names to follow, exact; none: all (in a context, all those of the context) */
+  relations?: string | string[];
+  /** info.type in this list */
+  types?: string | string[];
+  /** info.id equal: the search stops at the first match */
+  id?: string;
+  /** info.name equal, or { equals | contains, caseInsensitive } */
+  name?: string | { equals?: string; contains?: string; caseInsensitive?: boolean };
+  /** up to 4 info keys and their exact values (=== : a number for a Val, a string for a Str, a boolean for a Bool) */
+  info?: { [key: string]: string | number | boolean };
+  /** nodes at this depth (the root is 0) are matched but not walked further */
+  maxDepth?: number;
+  /** at most this many nodes: 1 to 100,000, 10,000 by default */
+  limit?: number;
+  /** the info texts of each node found to give in meta */
+  with?: ('id' | 'name' | 'type')[];
+}
+
+export interface IFindResult {
+  /** server ids of the nodes found, in the order of the walk (breadth first, the root first) */
+  ids: number[];
+  /** the info texts asked (with), one per id */
+  meta?: FoundMeta[];
+  /** the limit or the budget of the hub (2 s, 2 million nodes by default) stopped the walk before its end */
+  truncated: boolean;
+  /** the nodes the hub walked */
+  visited: number;
+}
+
+interface IFoundAnswer {
+  status: number;
+  truncated: boolean;
+  visited: number;
+  ids: number[];
+  meta: FoundMeta[] | null;
+}
+
+/** why FileSystem.find_nodes failed: code 'unsupported' (an older hub), 'refused', 'unknown' or 'bad-query' */
+export class GraphSearchError extends Error {
+  constructor(public code: 'unsupported' | 'refused' | 'unknown' | 'bad-query', message: string) {
+    super(message);
+    this.name = 'GraphSearchError';
+  }
 }

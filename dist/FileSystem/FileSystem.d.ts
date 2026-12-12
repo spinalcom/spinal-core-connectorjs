@@ -8,7 +8,7 @@ import type { Path } from './Models/Path';
 import type { RightsItem } from './Models/RightsItem';
 import { HubConnection } from './HubConnection';
 import { ModelTable } from './ModelTable';
-import { type AnswerFormat, type HubAnswer } from './HubAnswer';
+import { type AnswerFormat, type FoundMeta, type HubAnswer } from './HubAnswer';
 import { type RequestFormat } from './HubCommands';
 import { AxiosInstance } from 'axios';
 /** what lodash.debounce gives back, written here so that the type files of the connector need no lodash types */
@@ -291,6 +291,10 @@ export declare class FileSystem {
     static _ts_figures(cb: number, values: number[]): void;
     /** the answer to a range of a text series: (date or ms, text) flat (also called by the JavaScript answers) */
     static _ts_texts(cb: number, more: boolean, values: (number | string)[]): void;
+    /** the graph searches waiting for their answer (SpinalHub docs/feature-graph-search.md) */
+    static _find_callbacks: Map<number, (answer: IFoundAnswer) => void>;
+    /** the answer to a graph search (also called by the JavaScript answers) */
+    static _found(cb: number, status: number, truncated: boolean, visited: number, ids: number[], meta: FoundMeta[] | null): void;
     /**
      * @static
      * @type {[string, SpinalLoadCallBack<Model>][]}
@@ -664,6 +668,28 @@ export declare class FileSystem {
      * @memberof FileSystem
      */
     load_ptr<T extends Model>(ptr: number, callback: SpinalLoadCallBack<T>): void;
+    /**
+     * Finds the nodes under root that match query, in the memory of the hub (SpinalHub docs/feature-graph-search.md):
+     * the walk of spinal-model-graph (visitChildren / visitChildrenInContext) done by the hub, which answers server ids
+     * only. Load the nodes wanted with load_ptrs. root (and the context given as a model or a server id) must be loaded
+     * by this session, unless the user is an admin.
+     *
+     * query: context (a SpinalContext, its server id or its info.id), relations (names), types, id, name ("text", or
+     * { equals | contains, caseInsensitive }), info ({ key: exact value }, up to 4), maxDepth, limit (10,000 by
+     * default, 100,000 at most), with (['id', 'name', 'type']: those info texts of each node found, in meta).
+     *
+     * Rejects with a GraphSearchError: code 'unsupported' when the hub does not name graph-search in PowerBy (an older
+     * hub: walking the graph on the client is the caller's choice), 'refused' (root or context not loaded by the
+     * session), 'unknown' (no such root or context), 'bad-query'.
+     */
+    find_nodes(root: Model | number, query?: IFindQuery): Promise<IFindResult>;
+    private _find_nodes;
+    /**
+     * Loads the models of these server ids, all in the next request (one l command each; through the long poll when
+     * the loads go there): the nodes a find_nodes gave. Resolves with the models in the order of ids, undefined for an id
+     * the hub did not give (no such model, or freed since).
+     */
+    load_ptrs<T extends Model>(ids: number[]): Promise<(T | undefined)[]>;
     load_right(ptr: number): Promise<RightsItem>;
     load_right(ptr: number, callback: SpinalLoadCallBack<RightsItem>): void;
     /**
@@ -941,3 +967,53 @@ export declare class AnswerStatements {
     /** the statement at line (from 1) of plain(start); -1 for the declaration */
     statementAt(line: number, start: number): number;
 }
+/** the query of FileSystem.find_nodes (SpinalHub docs/feature-graph-search.md) */
+export interface IFindQuery {
+    /** follow only the relations and children of this context: a SpinalContext, its server id or its info.id */
+    context?: Model | number | string;
+    /** relation names to follow, exact; none: all (in a context, all those of the context) */
+    relations?: string | string[];
+    /** info.type in this list */
+    types?: string | string[];
+    /** info.id equal: the search stops at the first match */
+    id?: string;
+    /** info.name equal, or { equals | contains, caseInsensitive } */
+    name?: string | {
+        equals?: string;
+        contains?: string;
+        caseInsensitive?: boolean;
+    };
+    /** up to 4 info keys and their exact values (=== : a number for a Val, a string for a Str, a boolean for a Bool) */
+    info?: {
+        [key: string]: string | number | boolean;
+    };
+    /** nodes at this depth (the root is 0) are matched but not walked further */
+    maxDepth?: number;
+    /** at most this many nodes: 1 to 100,000, 10,000 by default */
+    limit?: number;
+    /** the info texts of each node found to give in meta */
+    with?: ('id' | 'name' | 'type')[];
+}
+export interface IFindResult {
+    /** server ids of the nodes found, in the order of the walk (breadth first, the root first) */
+    ids: number[];
+    /** the info texts asked (with), one per id */
+    meta?: FoundMeta[];
+    /** the limit or the budget of the hub (2 s, 2 million nodes by default) stopped the walk before its end */
+    truncated: boolean;
+    /** the nodes the hub walked */
+    visited: number;
+}
+interface IFoundAnswer {
+    status: number;
+    truncated: boolean;
+    visited: number;
+    ids: number[];
+    meta: FoundMeta[] | null;
+}
+/** why FileSystem.find_nodes failed: code 'unsupported' (an older hub), 'refused', 'unknown' or 'bad-query' */
+export declare class GraphSearchError extends Error {
+    code: 'unsupported' | 'refused' | 'unknown' | 'bad-query';
+    constructor(code: 'unsupported' | 'refused' | 'unknown' | 'bad-query', message: string);
+}
+export {};

@@ -28,7 +28,7 @@ exports.encodeValue = encodeValue;
 exports.binaryToText = binaryToText;
 const CODE = { s: 1, S: 2, U: 3, E: 4, l: 5, L: 6, r: 7, R: 8, T: 9, h: 10, N: 11 };
 // arguments of the text commands, in order : n a number, s a word (as for the hub)
-const ARGS = { V: 'ns', W: 'ns', Q: 'nns', G: 'nns', C: 'ns', N: 'ns', L: 'ns', U: 'ns', R: 'ns', T: 'ns', l: 'nn', r: 'nn', h: 'nnss', H: 'nns', s: 's', S: 'n', E: '' };
+const ARGS = { F: 'nns', V: 'ns', W: 'ns', Q: 'nns', G: 'nns', C: 'ns', N: 'ns', L: 'ns', U: 'ns', R: 'ns', T: 'ns', l: 'nn', r: 'nn', h: 'nnss', H: 'nns', s: 's', S: 'n', E: '' };
 /**
  * encodeURI, which throws on half of a surrogate pair (an emoji cut in two) : the half is sent as U+FFFD.
  * A throw here stopped every change after it, for good. The text of a Str in a request.
@@ -407,6 +407,14 @@ function binaryCommand(out, cmd) {
             out.f64(Number(p.slice(0, k)));
             out.str(decodeURIComponent(p.slice(k + 1)));
         }
+        return;
+    }
+    if (letter === 'F') {
+        // graph search (SpinalHub docs/feature-graph-search.md): 28 cb root query, the JSON (URL-encoded in the text)
+        out.u8(28);
+        out.uv(cmd[1]);
+        out.uv(cmd[2]);
+        out.str(decodeURIComponent(cmd[3]));
         return;
     }
     if (letter === 'V' || letter === 'Q' || letter === 'G') {

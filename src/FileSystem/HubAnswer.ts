@@ -69,7 +69,21 @@ export interface AnswerTarget {
   seriesFigures?(cb: number, values: number[]): void;
   /** range of a text series: (date or ms, text) pairs flat */
   seriesTexts?(cb: number, more: boolean, values: (number | string)[]): void;
+  /**
+   * graph search (F, SpinalHub docs/feature-graph-search.md): status 0 done, 1 bad query, 2 unknown root or context,
+   * 3 root or context not loaded by the session; the server ids found, and their info texts when asked
+   */
+  found?(cb: number, status: number, truncated: boolean, visited: number, ids: number[], meta: FoundMeta[] | null): void;
 }
+
+/** the info texts of a node found by a graph search, those asked only */
+export interface FoundMeta {
+  id?: string;
+  name?: string;
+  type?: string;
+}
+
+const FOUND_KEYS = ['id', 'name', 'type'] as const;
 
 export const BINARY_CONTENT_TYPE = 'application/x-spinal-answer';
 export const JSON_CONTENT_TYPE = 'application/json';
@@ -431,6 +445,25 @@ export function applyBinary(data: Uint8Array, target: AnswerTarget): number {
         });
         break;
       }
+      case 21: {
+        const cb = uv();
+        const status = u8();
+        const flags = u8();
+        const visited = uv();
+        const ids: number[] = [];
+        for (let n = uv(); n > 0; n--) ids.push(uv());
+        let meta: FoundMeta[] | null = null;
+        if (flags >> 1) {
+          meta = [];
+          for (let i = 0; i < ids.length; i++) {
+            const m: FoundMeta = {};
+            for (let k = 0; k < 3; k++) if (flags & (2 << k)) m[FOUND_KEYS[k]] = str();
+            meta.push(m);
+          }
+        }
+        if (target.found) target.found(cb, status, (flags & 1) !== 0, visited, ids, meta);
+        break;
+      }
       default:
         fail(`unknown operation ${op}`);
     }
@@ -515,6 +548,16 @@ export function applyJson(doc: any, target: AnswerTarget): number {
     apply(() => {
       if (target.seriesTexts) target.seriesTexts(t[0], !!t[1], values);
     });
+  }
+  for (const f of list('f')) {
+    const metaOk = (m: any): boolean =>
+      m === undefined ||
+      (m instanceof Array &&
+        m.every((x: any) => x !== null && typeof x === 'object' && FOUND_KEYS.every((k) => x[k] === undefined || typeof x[k] === 'string')));
+    if (!(f instanceof Array) || !isId(f[0]) || !isId(f[1]) || !isId(f[3]) || !(f[4] instanceof Array) || !f[4].every(isId) || !metaOk(f[5])) {
+      throw new AnswerError('JSON answer: f');
+    }
+    if (target.found) target.found(f[0], f[1], !!f[2], f[3], f[4], f[5] === undefined ? null : f[5]);
   }
   for (const t of list('tf')) {
     const values = t instanceof Array ? numbers(t[1]) : null;
