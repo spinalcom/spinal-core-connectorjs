@@ -201,7 +201,7 @@ function nodePut(
     };
     const req = lib.request(
       url,
-      { method: 'PUT', headers: all, agent: secure ? FileSystem._httpsAgent : FileSystem._httpAgent },
+      { method: 'PUT', headers: all, agent: secure ? fs._https_agent() : FileSystem._httpAgent },
       (res: any): void => {
         const chunks: Uint8Array[] = [];
         res.on('data', (chunk: Uint8Array): void => {

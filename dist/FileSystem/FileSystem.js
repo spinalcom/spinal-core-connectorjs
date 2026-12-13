@@ -124,6 +124,7 @@ var HubAnswer_1 = require("./HubAnswer");
 var HubCommands_1 = require("./HubCommands");
 var axios_1 = require("axios");
 var hubRedirect_1 = require("../Utils/hubRedirect");
+var hubTls_1 = require("../Utils/hubTls");
 var SpinalEventEmitter_1 = require("../Utils/SpinalEventEmitter");
 var debounce = require("lodash.debounce");
 var EventConnectorJS;
@@ -138,7 +139,8 @@ var EventConnectorJS;
  */
 var FileSystem = /** @class */ (function () {
     function FileSystem(_a) {
-        var protocol = _a.protocol, url = _a.url, port = _a.port, home_dir = _a.home_dir, userid = _a.userid, password = _a.password, sessionId = _a.sessionId, accessToken = _a.accessToken;
+        var protocol = _a.protocol, url = _a.url, port = _a.port, home_dir = _a.home_dir, userid = _a.userid, password = _a.password, sessionId = _a.sessionId, accessToken = _a.accessToken, tls = _a.tls, websocket = _a.websocket;
+        var _this = this;
         /**
          * @private
          * @type {string}
@@ -167,6 +169,8 @@ var FileSystem = /** @class */ (function () {
         /** the features the hub names in PowerBy, in parentheses after its version ("SpinalHub v4.4.0 (resync-hashes)") */
         this._hub_features = [];
         this._protocol = protocol ? protocol : 'http:';
+        this._tls = tls;
+        this._websocket = websocket;
         this._url = url;
         this._port = port;
         this._home_dir = home_dir;
@@ -207,6 +211,15 @@ var FileSystem = /** @class */ (function () {
                     // the hub itself
                 }
                 config.beforeRedirect = (0, hubRedirect_1.hubRedirectGuard)(from, config.method);
+                // the client certificate of the moment (read again when its files change), for https and for the upgrade
+                // to https of a redirect
+                try {
+                    config.httpsAgent = _this._https_agent();
+                }
+                catch (error) {
+                    if (/^https:/.test(from))
+                        throw error;
+                }
                 return config;
             });
         }
@@ -299,6 +312,17 @@ var FileSystem = /** @class */ (function () {
         return FileSystem.CONNECTOR_TYPE === 'Browser' && (FileSystem.is_cordova || !/^\/(?!\/)/.test(FileSystem.url_com));
     };
     /**
+     * the https.Agent of the requests of this connection (Node) : keep-alive, with the client certificate and the
+     * authorities of its TLS files (read again when they change). Throws when its TLS files can't be read.
+     */
+    FileSystem.prototype._https_agent = function () {
+        return (0, hubTls_1.hubHttpsAgent)(this._tls_files());
+    };
+    /** the TLS files of this connection : its own, else FileSystem.tls, else the environment */
+    FileSystem.prototype._tls_files = function () {
+        return (0, hubTls_1.effectiveTls)(this._tls, FileSystem.tls);
+    };
+    /**
      * Build (once) the Node http/https keep-alive agents. In the browser axios
      * ignores these, so we return nothing there.
      * @private
@@ -310,25 +334,17 @@ var FileSystem = /** @class */ (function () {
         if (FileSystem.CONNECTOR_TYPE !== 'Node')
             return {};
         if (!FileSystem._httpAgent) {
-            // the long-poll holds one socket for ~30s, so keep the pool generous to
-            // avoid head-of-line blocking between the channel GET and write POSTs.
-            var agentOpts = {
-                keepAlive: true,
-                keepAliveMsecs: 30000,
-                maxSockets: 64,
-                maxFreeSockets: 16,
-                // an idle connection is closed before the hub closes it (after 3 minutes) : a request sent on it as
-                // the hub closes it gets no answer (socket hang up)
-                timeout: 60000
-            };
-            var http = require('http');
-            var https = require('https');
-            // empty in a bundle for the browser (the "browser" field of package.json),
-            // where a page may define window.global
-            if (typeof http.Agent !== 'function')
+            // the long-poll holds one socket for ~30s, so keep the pool generous to avoid head-of-line blocking between
+            // the channel GET and write POSTs ; an idle connection is closed before the hub closes it (after 3 minutes) :
+            // a request sent on it as the hub closes it gets no answer (socket hang up). See hubTls.
+            // empty in a bundle for the browser (the "browser" field of package.json), where a page may define
+            // window.global
+            var httpAgent = (0, hubTls_1.hubHttpAgent)();
+            if (!httpAgent)
                 return {};
-            FileSystem._httpAgent = new http.Agent(agentOpts);
-            FileSystem._httpsAgent = new https.Agent(agentOpts);
+            FileSystem._httpAgent = httpAgent;
+            // without a client certificate ; the requests of a connection get theirs from _https_agent
+            FileSystem._httpsAgent = (0, hubTls_1.hubHttpsAgent)(undefined);
         }
         return {
             httpAgent: FileSystem._httpAgent,
@@ -1733,6 +1749,48 @@ var FileSystem = /** @class */ (function () {
      * @memberof FileSystem
      */
     FileSystem.confirm_close = true;
+    /**
+     * Node : the client certificate (and its key) the connections to the hub present, and the authorities the
+     * certificate of the hub is checked against, as PEM files : for a hub with native TLS asking for one
+     * (`--tls-client-cert optional|required`). Used by every connection that has none of its own (spinalCore.connect
+     * options) and by the account commands (auth, createSession, SpinalUserManager). Undefined : SPINAL_TLS_CERT,
+     * SPINAL_TLS_KEY, SPINAL_TLS_CA (and SPINAL_TLS_PASSPHRASE) from the environment, if set. The files are read
+     * again when they change (see tls_check_interval). Browsers present their own certificates : not used there.
+     * @static
+     * @type {(IHubTlsOptions | undefined)}
+     */
+    FileSystem.tls = undefined;
+    /**
+     * ms between two checks of the TLS files (their date) : a renewed certificate is used by the next connections
+     * @static
+     * @default 1000
+     */
+    FileSystem.tls_check_interval = 1000;
+    /**
+     * the channel of the session over a WebSocket, when the hub announces it (PowerBy `websocket`, SpinalHub 4.6
+     * alpha with `--websocket on`) and the program has a WebSocket (browsers, Node 22 and later) : the pushes and the
+     * requests sending changes go through it, the long poll takes over whenever it closes. false (or
+     * SPINAL_WEBSOCKET=0 in the environment, Node) : the long poll only, as before.
+     * @static
+     * @default true
+     */
+    FileSystem.websocket = readWebsocket();
+    /**
+     * bytes a request sent through the WebSocket may have at most : a bigger one goes by POST. Under the
+     * `--websocket-message-mb` of the hub (16 MB by default ; a bigger message closes the socket)
+     * @static
+     * @default 15000000
+     */
+    FileSystem.websocket_message_max = 15000000;
+    /**
+     * ms without any frame of the hub on the WebSocket before the connector checks it with an empty request : no
+     * answer within websocket_check_timeout and the socket is closed, the long poll takes over (a connection
+     * dead without a close : a NAT or a proxy that forgot it)
+     * @static
+     * @default 60000
+     */
+    FileSystem.websocket_idle_check = 60000;
+    FileSystem.websocket_check_timeout = 20000;
     // files sent to the hub (PUT) and not answered yet
     FileSystem._uploads_in_flight = 0;
     FileSystem._close_watched = false;
@@ -1944,6 +2002,11 @@ function share_command(server_id, share_type, targetName, file_name) {
     return "h ".concat(server_id, " ").concat(share_type, " ").concat(encodeURI(targetName), " ").concat(encodeURI(file_name), " ");
 }
 /** FileSystem.resync_hashes from SPINAL_RESYNC_HASHES (Node), 'off' otherwise */
+/** FileSystem.websocket : false with SPINAL_WEBSOCKET=0 (Node) */
+function readWebsocket() {
+    var env = typeof process !== 'undefined' && process.env ? process.env.SPINAL_WEBSOCKET : undefined;
+    return !(env === '0' || env === 'off' || env === 'false');
+}
 function readResyncHashes() {
     var env = typeof process !== 'undefined' && process.env ? process.env.SPINAL_RESYNC_HASHES : undefined;
     return env === 'check' || env === 'on' ? env : 'off';

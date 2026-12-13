@@ -101,7 +101,9 @@ class ThrowawayHub {
         // hubs from 4.3.0 refuse a new database with a default password
         '-w', `${this.password}-root`, '-r', `${this.password}-user`,
         // a dump every 2s : the dump of a young database at shutdown loses data
-        '-d', '*/2 * * * * *'],
+        '-d', '*/2 * * * * *',
+        // SPINALHUB_ARGS='--websocket on' : the suite through the WebSocket channel
+        ...(process.env.SPINALHUB_ARGS || '').split(/\s+/).filter(Boolean)],
       { cwd: this.dir, stdio: 'ignore' }
     );
     const proc = this.proc;

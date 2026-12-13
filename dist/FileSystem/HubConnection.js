@@ -113,6 +113,8 @@ var FileSystem_1 = require("./FileSystem");
 var HubAnswer_1 = require("./HubAnswer");
 var ChangeOrder_1 = require("./ChangeOrder");
 var ResyncCheck_1 = require("./ResyncCheck");
+var HubSocket_1 = require("./HubSocket");
+var hubTls_1 = require("../Utils/hubTls");
 /** a model changed locally that waits for a next request */
 var waitsToBeSent = function (model) { return FileSystem_1.FileSystem._objects_to_send.has(model.model_id); };
 // values of FileSystem._session_num before the hub gave a session
@@ -122,6 +124,21 @@ var OPENING_SESSION = -1;
 var MAX_HTTP_ERRORS = 3;
 // a long outage logs once every LOG_INTERVAL ms
 var LOG_INTERVAL = 30000;
+// the WebSocket : first and longest wait before opening it again after it closed, open for this long the waits start
+// again from the first
+var SOCKET_RETRY_FIRST = 1000;
+var SOCKET_RETRY_MAX = 60000;
+var SOCKET_STABLE = 60000;
+// an upgrade refused (no WebSocket behind this url : a proxy without upgrade=websocket...) SOCKET_REFUSALS times in a
+// row while the hub answers the long poll : not tried again before (a WebSocket can't tell a refusal from a network
+// error)
+var SOCKET_REFUSED_FOR = 3600000;
+var SOCKET_REFUSALS = 3;
+// --websocket-message-mb is 1 MB (1048576 bytes) at least : a socket lost with a larger request unanswered may have been
+// closed for it ; the requests then go through the socket up to this size
+var SOCKET_LARGE = 1000000;
+// ms a long poll sent as the socket took over may wait for its empty answer (the hub gives it at its timeout, 30 s)
+var POLL_TAKEOVER_GRACE = 3000;
 // the states of a model kept by Tracked.known
 var MAX_KNOWN = 64;
 // a batch the hub did not answer, sent again before anything else : it is the start of fs._data_to_send,
@@ -219,6 +236,26 @@ var HubConnection = /** @class */ (function () {
         this.deferred = '';
         // requests carrying changes that left and are not answered yet
         this.changesInFlight = 0;
+        // the channel over a WebSocket (SpinalHub 4.6 alpha) : the socket opening or open, null : the long poll
+        this.socket = null;
+        // no socket before this date (an upgrade refused, a bug of the protocol : Infinity)
+        this.socketOffUntil = 0;
+        // another socket took this session (4409) : none for it
+        this.socketOffSession = undefined;
+        this.socketDelay = 0;
+        this.socketTimer = null;
+        // bytes of a request through the socket at most, lowered when the hub closed it for a larger one (1009)
+        this.socketMax = Infinity;
+        // the long poll waiting, and the one aborted because the socket took over (not a failure)
+        this.pollController = null;
+        this.pollTakenOver = null;
+        // the socket closed while resyncing : loaded back again once it ends
+        this.socketResyncAgain = false;
+        this.socketsOpened = 0;
+        this.socketsClosed = 0;
+        this.socketUnavailableLogged = false;
+        // upgrades failed in a row
+        this.socketFailures = 0;
         var url = (0, getUrlPath_1.getUrlPath)(fs._protocol, fs._url, fs._port);
         this.hubUrl = url.slice(0, url.length - FileSystem_1.FileSystem.url_com.length);
         if (isOpenSession(fs._session_num)) {
@@ -234,7 +271,9 @@ var HubConnection = /** @class */ (function () {
             disconnections: this.disconnections,
             sessionsOpened: this.sessionsOpened,
             lastError: this.lastError,
-            lastResync: this.lastResync
+            lastResync: this.lastResync,
+            channel: this.socket !== null && this.socket.ready ? 'websocket' : 'long poll',
+            websockets: { opened: this.socketsOpened, closed: this.socketsClosed }
         };
     };
     /** the changes for this hub can be written in binary or JSON (FileSystem.request_format) */
@@ -340,6 +379,13 @@ var HubConnection = /** @class */ (function () {
         this.closed = true;
         if (this.retryTimer)
             clearTimeout(this.retryTimer);
+        if (this.socketTimer)
+            clearTimeout(this.socketTimer);
+        this.socketTimer = null;
+        var socket = this.socket;
+        this.socket = null;
+        if (socket)
+            socket.close(1000, 'closed');
         this.inFlight.forEach(function (controller) { return controller.abort(); });
         this.held.clear();
         this.tracked.clear();
@@ -355,7 +401,7 @@ var HubConnection = /** @class */ (function () {
      */
     HubConnection.prototype.sendQueuedData = function (changes) {
         return __awaiter(this, void 0, void 0, function () {
-            var fs, writer, written, wrote, protectFrom, session, opening, resent, alone, queued, loads, body, batch, contentType, attempt, carries, responseText, error_1;
+            var fs, writer, written, wrote, protectFrom, session, opening, resent, alone, queued, loads, body, batch, socketBody, limit, contentType, attempt, carries, responseText, error_1;
             return __generator(this, function (_a) {
                 switch (_a.label) {
                     case 0:
@@ -400,6 +446,12 @@ var HubConnection = /** @class */ (function () {
                         batch = written + queued;
                         if (body === undefined)
                             body = opening ? "".concat(batch, "E ") : "s ".concat(session, " ").concat(batch).concat(loads, "E ");
+                        if (!opening && this.socketCarries(writer)) {
+                            socketBody = writer ? writer.body(null, queued + loads) : "".concat(batch).concat(loads, "E ");
+                            limit = Math.min(this.socketMax, FileSystem_1.FileSystem.websocket_message_max);
+                            if (socketBody !== undefined && byteSize(socketBody, limit) > limit)
+                                socketBody = undefined;
+                        }
                         contentType = !writer
                             ? 'text/plain'
                             : writer.format === 'binary'
@@ -426,7 +478,7 @@ var HubConnection = /** @class */ (function () {
                         _a.label = 1;
                     case 1:
                         _a.trys.push([1, 3, , 4]);
-                        return [4 /*yield*/, this.request('post', '', body, attempt.timeout, contentType)];
+                        return [4 /*yield*/, this.request('post', '', body, attempt.timeout, contentType, undefined, socketBody)];
                     case 2:
                         responseText = _a.sent();
                         return [3 /*break*/, 4];
@@ -484,24 +536,42 @@ var HubConnection = /** @class */ (function () {
                     case 0:
                         httpErrors = 0;
                         _loop_1 = function () {
-                            var session, protectFrom, data, error_2, kind;
+                            var session, socket, push, protectSocket_1, protectFrom, controller, data, error_2, kind;
                             return __generator(this, function (_b) {
                                 switch (_b.label) {
                                     case 0: return [4 /*yield*/, this_1.sessionOpen()];
                                     case 1:
                                         _b.sent();
                                         session = this_1.fs._session_num;
-                                        protectFrom = this_1.resyncing ? this_1.ackedTick : undefined;
-                                        _b.label = 2;
+                                        socket = this_1.socket;
+                                        if (!(socket !== null && socket.ready)) return [3 /*break*/, 3];
+                                        return [4 /*yield*/, socket.nextPush()];
                                     case 2:
-                                        _b.trys.push([2, 4, , 6]);
-                                        return [4 /*yield*/, this_1.request('get', session, undefined, FileSystem_1.FileSystem.poll_timeout)];
+                                        push = _b.sent();
+                                        if (push === null)
+                                            return [2 /*return*/, "continue"];
+                                        protectSocket_1 = this_1.resyncing ? this_1.ackedTick : undefined;
+                                        this_1.onHubAnswered();
+                                        return [2 /*return*/, { value: { data: (0, HubAnswer_1.readAnswer)(HubAnswer_1.BINARY_CONTENT_TYPE, push), afterEval: function () { return _this.protectLocal(protectSocket_1); } } }];
                                     case 3:
+                                        protectFrom = this_1.resyncing ? this_1.ackedTick : undefined;
+                                        controller = typeof AbortController !== 'undefined' ? new AbortController() : undefined;
+                                        this_1.pollController = controller || null;
+                                        _b.label = 4;
+                                    case 4:
+                                        _b.trys.push([4, 6, 8, 9]);
+                                        return [4 /*yield*/, this_1.request('get', session, undefined, FileSystem_1.FileSystem.poll_timeout, undefined, controller)];
+                                    case 5:
                                         data = _b.sent();
                                         this_1.onHubAnswered();
                                         return [2 /*return*/, { value: { data: data, afterEval: function () { return _this.protectLocal(protectFrom); } } }];
-                                    case 4:
+                                    case 6:
                                         error_2 = _b.sent();
+                                        // the WebSocket took over while this long poll waited : not a failure
+                                        if (controller !== undefined && this_1.pollTakenOver === controller) {
+                                            this_1.pollTakenOver = null;
+                                            return [2 /*return*/, "continue"];
+                                        }
                                         // the session was replaced while waiting, poll with the new one
                                         if (session !== this_1.fs._session_num)
                                             return [2 /*return*/, "continue"];
@@ -513,10 +583,14 @@ var HubConnection = /** @class */ (function () {
                                         }
                                         this_1.onUnreachable(error_2);
                                         return [4 /*yield*/, (0, waitTimeout_1.waitTimeout)(this_1.backOff())];
-                                    case 5:
+                                    case 7:
                                         _b.sent();
-                                        return [3 /*break*/, 6];
-                                    case 6: return [2 /*return*/];
+                                        return [3 /*break*/, 9];
+                                    case 8:
+                                        if (this_1.pollController === (controller || null))
+                                            this_1.pollController = null;
+                                        return [7 /*endfinally*/];
+                                    case 9: return [2 /*return*/];
                                 }
                             });
                         };
@@ -748,8 +822,10 @@ var HubConnection = /** @class */ (function () {
             this.backOff();
             return;
         }
-        if (session !== fs._session_num) {
-            // the session of the batch was replaced, the batch leaves with the new one
+        if (session !== fs._session_num || (0, HubSocket_1.isSocketLost)(error)) {
+            // the session of the batch was replaced, the batch leaves with the new one ; or the WebSocket closed before
+            // its answer : sent again at once by POST, as a POST whose answer was lost (a value sent twice is harmless),
+            // the resync brings what the hub has
             this.keepUnanswered(attempt);
             FileSystem_1.FileSystem._send_data_to_hub_debounced();
             return;
@@ -861,10 +937,17 @@ var HubConnection = /** @class */ (function () {
             this.fs._has_waiting_shares()) {
             FileSystem_1.FileSystem._send_data_to_hub_debounced();
         }
+        // the hub announces the WebSocket in its answers (PowerBy)
+        this.maybeOpenSocket();
     };
     HubConnection.prototype.onSessionRejected = function (session, error) {
         if (this.closed || this.reopening || session !== this.fs._session_num)
             return;
+        // the socket belonged to the session the hub dropped
+        var socket = this.socket;
+        this.socket = null;
+        if (socket)
+            socket.close(1000, 'session lost');
         this.lastError = { at: Date.now(), message: "the hub rejected the session: ".concat(describe(error)) };
         // a connection opened with a session id has no credentials to open another
         if (!FileSystem_1.FileSystem.auto_reconnect || this.userid == null || this.userid === '') {
@@ -1103,24 +1186,32 @@ var HubConnection = /** @class */ (function () {
      * answers with their current state, applied to the instances already in
      * memory, and sends their changes again from then on.
      */
-    HubConnection.prototype.resync = function (generation) {
+    HubConnection.prototype.resync = function (generation, after) {
+        if (after === void 0) { after = 'session'; }
         return __awaiter(this, void 0, void 0, function () {
-            var startedAt, roots, mode, check, missing, loggedAt, _loop_3, this_3, i, state_2, checked, types, _a, _b, _c, type, type, log, gone;
+            var startedAt, socket, roots, mode, hashes, check, missing, loggedAt, _loop_3, this_3, i, state_2, checked, types, _a, _b, _c, type, type, log, gone;
             var e_10, _d;
             return __generator(this, function (_e) {
                 switch (_e.label) {
                     case 0:
                         startedAt = Date.now();
+                        socket = after === 'websocket';
                         this.resyncing = true;
                         this.ackedTick = 0;
                         this.setState('resyncing');
                         roots = collectRoots();
-                        console.log("[hub] loading back ".concat(roots.length, " models to follow their changes again..."));
-                        mode = FileSystem_1.FileSystem.resync_hashes;
+                        mode = socket ? (FileSystem_1.FileSystem.resync_hashes === 'check' ? 'check' : 'on') : FileSystem_1.FileSystem.resync_hashes;
+                        hashes = mode !== 'off' && this.fs._hub_has_resync_hashes();
+                        if (socket) {
+                            console.log("[hub] the WebSocket closed: loading back ".concat(roots.length, " models ").concat(hashes ? '(what differs)' : 'in full', " in case a push was lost..."));
+                        }
+                        else {
+                            console.log("[hub] loading back ".concat(roots.length, " models to follow their changes again..."));
+                        }
                         check = mode !== 'off' ? new ResyncCheck_1.ResyncCheck(FileSystem_1.FileSystem.resync_hash_branch, mode, this.fs._hub_has('resync-chunks')) : null;
-                        if (check && !this.fs._hub_has_resync_hashes())
+                        if (check && !hashes && !socket)
                             console.log("[hub] resync ".concat(mode === 'on' ? 'hashes' : 'check', ": the hub has no resync hashes, loads in full only"));
-                        this.check = check && this.fs._hub_has_resync_hashes() ? check : null;
+                        this.check = check && hashes ? check : null;
                         missing = [];
                         loggedAt = startedAt;
                         _loop_3 = function (i) {
@@ -1166,28 +1257,30 @@ var HubConnection = /** @class */ (function () {
                         }
                         checked = this.check;
                         this.check = null;
-                        types = {};
-                        try {
-                            for (_a = __values(FileSystem_1.FileSystem._type_callbacks), _b = _a.next(); !_b.done; _b = _a.next()) {
-                                _c = __read(_b.value, 1), type = _c[0];
-                                types[type] = true;
-                            }
-                        }
-                        catch (e_10_1) { e_10 = { error: e_10_1 }; }
-                        finally {
+                        if (!socket) {
+                            types = {};
                             try {
-                                if (_b && !_b.done && (_d = _a["return"])) _d.call(_a);
+                                for (_a = __values(FileSystem_1.FileSystem._type_callbacks), _b = _a.next(); !_b.done; _b = _a.next()) {
+                                    _c = __read(_b.value, 1), type = _c[0];
+                                    types[type] = true;
+                                }
                             }
-                            finally { if (e_10) throw e_10.error; }
+                            catch (e_10_1) { e_10 = { error: e_10_1 }; }
+                            finally {
+                                try {
+                                    if (_b && !_b.done && (_d = _a["return"])) _d.call(_a);
+                                }
+                                finally { if (e_10) throw e_10.error; }
+                            }
+                            for (type in types)
+                                this.pendingLoads += "R 0 ".concat(type, " ");
+                            if (this.pendingLoads.length > 0)
+                                FileSystem_1.FileSystem._send_data_to_hub_debounced();
+                            this.releaseHeld();
                         }
-                        for (type in types)
-                            this.pendingLoads += "R 0 ".concat(type, " ");
-                        if (this.pendingLoads.length > 0)
-                            FileSystem_1.FileSystem._send_data_to_hub_debounced();
-                        this.releaseHeld();
                         this.resyncing = false;
                         this.localChanges.clear();
-                        this.lastResync = __assign({ at: Date.now(), durationMs: Date.now() - startedAt, reloaded: roots.length, missing: missing.length }, (checked ? { check: checked.result } : {}));
+                        this.lastResync = __assign(__assign({ at: Date.now(), durationMs: Date.now() - startedAt, reloaded: roots.length, missing: missing.length }, (checked ? { check: checked.result } : {})), { after: after });
                         if (checked) {
                             log = checked.result.misses > 0 ? console.warn : console.log;
                             log("[hub] resync ".concat(checked.mode === 'on' ? 'hashes' : 'check', ": ").concat(checked.summary()));
@@ -1197,12 +1290,201 @@ var HubConnection = /** @class */ (function () {
                         gone = missing.length
                             ? ", ".concat(missing.length, " no longer exist on the hub (").concat(missing.slice(0, 5).join(', ')).concat(missing.length > 5 ? ', ...' : '', ")")
                             : '';
-                        console.log("[hub] back in sync, ".concat(seconds(Date.now() - this.lostAt), " after losing the hub: ").concat(roots.length, " models loaded back in ").concat(seconds(Date.now() - startedAt)).concat(gone));
-                        this.lostAt = 0;
+                        if (socket) {
+                            console.log("[hub] back in sync after the WebSocket closed: ".concat(roots.length, " models loaded back in ").concat(seconds(Date.now() - startedAt)).concat(gone));
+                        }
+                        else {
+                            console.log("[hub] back in sync, ".concat(seconds(Date.now() - this.lostAt), " after losing the hub: ").concat(roots.length, " models loaded back in ").concat(seconds(Date.now() - startedAt)).concat(gone));
+                            this.lostAt = 0;
+                        }
+                        // a WebSocket closed meanwhile : its last push may be lost too
+                        if (this.socketResyncAgain)
+                            void this.socketResync();
                         return [2 /*return*/];
                 }
             });
         });
+    };
+    /** after a WebSocket closed : the models in memory are loaded back (what differs), its last push may be lost */
+    HubConnection.prototype.socketResync = function () {
+        return __awaiter(this, void 0, void 0, function () {
+            return __generator(this, function (_a) {
+                switch (_a.label) {
+                    case 0:
+                        if (this.closed || this.reopening)
+                            return [2 /*return*/];
+                        if (this.resyncing) {
+                            this.socketResyncAgain = true;
+                            return [2 /*return*/];
+                        }
+                        this.socketResyncAgain = false;
+                        return [4 /*yield*/, this.resync(this.generation, 'websocket')];
+                    case 1:
+                        _a.sent();
+                        return [2 /*return*/];
+                }
+            });
+        });
+    };
+    /** a socket can carry this request : open, binary or text commands (the hub reads no JSON in a message) */
+    HubConnection.prototype.socketCarries = function (writer) {
+        var socket = this.socket;
+        return socket !== null && socket.ready && (writer === undefined || writer.format === 'binary');
+    };
+    /** the program may use a WebSocket with this hub : it announces one, nothing turned it off, answers in binary */
+    HubConnection.prototype.socketWanted = function () {
+        return (FileSystem_1.FileSystem.websocket &&
+            this.fs._websocket !== false &&
+            FileSystem_1.FileSystem.answer_format === 'binary' &&
+            this.fs._hub_has('websocket'));
+    };
+    /** ws:// or wss:// : the url of the long poll, the connector and the loads in the query (no header in a browser) */
+    HubConnection.prototype.socketUrl = function () {
+        var params = ["connector=".concat(encodeURIComponent(FileSystem_1.FileSystem.CONNECTOR))];
+        if (!FileSystem_1.FileSystem.load_channel)
+            params.push('loads=post');
+        var url = (0, getUrlPath_1.getUrlPath)(this.fs._protocol, this.fs._url, this.fs._port, "?".concat(params.join('&')));
+        if (!/^https?:/i.test(url)) {
+            // a path on the origin of the page
+            var base = typeof window !== 'undefined' && window.location ? window.location.href : undefined;
+            url = new URL(url, base).href;
+        }
+        return url.replace(/^http/i, 'ws');
+    };
+    /**
+     * Opens the WebSocket channel when the hub announces it and nothing holds it back : the long poll goes on until the
+     * hub takes the session on the socket (tag 3).
+     */
+    HubConnection.prototype.maybeOpenSocket = function () {
+        var _this = this;
+        if (this.closed || this.socket !== null || this.socketTimer !== null || this.reopening)
+            return;
+        var session = this.fs._session_num;
+        if (!isOpenSession(session) || !this.socketWanted())
+            return;
+        if (Date.now() < this.socketOffUntil || this.socketOffSession === session)
+            return;
+        var WebSocketClass = typeof globalThis !== 'undefined' ? globalThis.WebSocket : undefined;
+        if (typeof WebSocketClass !== 'function') {
+            if (!this.socketUnavailableLogged) {
+                this.socketUnavailableLogged = true;
+                console.log('[hub] the hub offers a WebSocket channel, this program has no WebSocket (Node before 22): long poll');
+            }
+            return;
+        }
+        var url;
+        var dispatcher;
+        try {
+            url = this.socketUrl();
+            // wss with a client certificate (Node) : a dispatcher of undici holding it
+            if (/^wss:/i.test(url))
+                dispatcher = (0, hubTls_1.hubWebSocketDispatcher)(this.fs._tls_files());
+        }
+        catch (error) {
+            return;
+        }
+        if (dispatcher === null) {
+            if (!this.socketUnavailableLogged) {
+                this.socketUnavailableLogged = true;
+                console.log('[hub] no WebSocket with a client certificate in this Node: long poll');
+            }
+            return;
+        }
+        var socket = new HubSocket_1.HubSocket(WebSocketClass, url, String(session), dispatcher, {
+            ready: function () { return _this.onSocketReady(socket); },
+            end: function (end) { return _this.onSocketEnd(socket, session, end); }
+        });
+        this.socket = socket;
+        socket.open();
+    };
+    HubConnection.prototype.onSocketReady = function (socket) {
+        var _this = this;
+        if (socket !== this.socket)
+            return;
+        this.socketsOpened++;
+        this.socketFailures = 0;
+        console.log("[hub] channel over a WebSocket (".concat(socket.url.replace(/\?.*$/, ''), ")"));
+        // the long poll waiting is answered (empty) by the hub ; one that left as the socket took over waits 30 s for its
+        // empty answer : given up after a while, a push it would bring was written before the socket took over
+        var controller = this.pollController;
+        if (controller) {
+            setTimeout(function () {
+                if (_this.pollController === controller && _this.socket === socket && socket.ready) {
+                    _this.pollTakenOver = controller;
+                    controller.abort();
+                }
+            }, POLL_TAKEOVER_GRACE);
+        }
+        // the changes waiting leave through it
+        FileSystem_1.FileSystem._send_data_to_hub_debounced();
+    };
+    /**
+     * The socket closed : the long poll takes over at once (pollChannel), the requests without an answer are sent again
+     * by POST (sendQueuedData), the models are loaded back if a push may be lost, and the socket is opened again later.
+     */
+    HubConnection.prototype.onSocketEnd = function (socket, session, end) {
+        if (socket !== this.socket)
+            return;
+        this.socket = null;
+        if (this.closed)
+            return;
+        if (end.ready)
+            this.socketsClosed++;
+        var what = "".concat(end.code).concat(end.reason ? " ".concat(end.reason) : '');
+        if (!end.opened) {
+            // no 101 : the hub (or a proxy before it) refused the upgrade, or the network failed ; refused 3 times in a row
+            // while the hub answers : given up for an hour (or until a new session), else tried again
+            if (this.state === 'connected' && this.failingSince === 0 && ++this.socketFailures >= SOCKET_REFUSALS) {
+                this.socketFailures = 0;
+                this.socketOffUntil = Date.now() + SOCKET_REFUSED_FOR;
+                console.warn("[hub] the hub announces a WebSocket channel but the upgrade failed ".concat(SOCKET_REFUSALS, " times (").concat(what, "): long poll"));
+                return;
+            }
+            return this.retrySocket(socket, end);
+        }
+        switch (end.code) {
+            case 4401:
+                // the hub no longer knows the session : a new one, as on a 401
+                this.onSessionRejected(session, { message: 'WebSocket closed: session_unknown', response: { status: 401, data: '' } });
+                return;
+            case 4409:
+                // another socket of the session took over (another tab sharing it) : not fought for
+                this.socketOffSession = session;
+                console.warn('[hub] another WebSocket took the channel of this session over: long poll');
+                return;
+            case 4400:
+                this.socketOffUntil = Infinity;
+                console.error("[hub] the hub refused the session message of the WebSocket (".concat(what, "): long poll only"));
+                if (end.ready)
+                    void this.socketResync();
+                return;
+            case 1009:
+            case 1006:
+                // a message over --websocket-message-mb (1 MB at least, not announced) : 1009, often lost (1006) as the hub
+                // closes while the message is still being sent. A large request without an answer : from now on the
+                // requests over 1 MB go by POST (harmless if the network was the cause)
+                if (end.code === 1009 || end.largest >= SOCKET_LARGE)
+                    this.socketMax = Math.min(this.socketMax, SOCKET_LARGE);
+                break;
+        }
+        if (end.ready) {
+            console.warn("[hub] the WebSocket closed (".concat(what, "): long poll, loading back what changed"));
+            void this.socketResync();
+        }
+        this.retrySocket(socket, end);
+    };
+    /** the socket is opened again after 1 s, 2 s, 4 s ... 60 s ; open for a minute, the waits start again from 1 s */
+    HubConnection.prototype.retrySocket = function (socket, end) {
+        var _this = this;
+        var stable = end.ready && Date.now() - socket.readyAt >= SOCKET_STABLE;
+        if (stable)
+            this.socketDelay = 0;
+        this.socketDelay = this.socketDelay ? Math.min(this.socketDelay * 2, SOCKET_RETRY_MAX) : SOCKET_RETRY_FIRST;
+        var delay = this.socketDelay * (0.8 + Math.random() * 0.4);
+        this.socketTimer = setTimeout(function () {
+            _this.socketTimer = null;
+            _this.maybeOpenSocket();
+        }, delay);
     };
     /** resolves, for each id, with false when the hub does not know it anymore */
     HubConnection.prototype.loadBack = function (ids) {
@@ -1239,12 +1521,17 @@ var HubConnection = /** @class */ (function () {
         this.sessionsOpened++;
         // the hub may have been replaced (its version is read again from its answers)
         this.commandsRefused = false;
+        // the hub may have been replaced : an upgrade it refused is tried again, once per session
+        if (this.socketOffUntil !== Infinity)
+            this.socketOffUntil = 0;
+        this.socketOffSession = undefined;
         var waiters = this.sessionWaiters;
         this.sessionWaiters = [];
         waiters.forEach(function (resolve) { return resolve(); });
         // what was queued while no session was open leaves with this one
         this.undefer(changedMeanwhile);
         FileSystem_1.FileSystem._send_data_to_hub_debounced();
+        this.maybeOpenSocket();
     };
     /**
      * The hub answers again : queues the last state of the models changed
@@ -1327,22 +1614,41 @@ var HubConnection = /** @class */ (function () {
     /**
      * A POST of commands, or the long poll of a session (method get, the session in place of a body)
      */
-    HubConnection.prototype.request = function (method, sessionOrQuery, body, timeout, contentType) {
+    HubConnection.prototype.request = function (method, sessionOrQuery, body, timeout, contentType, pollController, socketBody) {
         var _a, _b;
         if (contentType === void 0) { contentType = 'text/plain'; }
         return __awaiter(this, void 0, void 0, function () {
-            var fs, opening, controller, poll, query, inUrl, format, asks, params, loadsInChannel, url, askHeaders, config, response, _c, answer;
-            return __generator(this, function (_d) {
-                switch (_d.label) {
+            var fs, opening, socket, _c, _d, error_4, controller, poll, query, inUrl, format, asks, params, loadsInChannel, url, askHeaders, config, response, _e, answer;
+            return __generator(this, function (_f) {
+                switch (_f.label) {
                     case 0:
                         fs = this.fs;
                         opening = method === 'post' && fs._session_num === OPENING_SESSION;
-                        controller = typeof AbortController !== 'undefined' ? new AbortController() : undefined;
+                        if (!(socketBody !== undefined && method === 'post' && !opening)) return [3 /*break*/, 4];
+                        socket = this.socket;
+                        if (!(socket !== null && socket.ready)) return [3 /*break*/, 4];
+                        _f.label = 1;
+                    case 1:
+                        _f.trys.push([1, 3, , 4]);
+                        _c = HubAnswer_1.readAnswer;
+                        _d = [HubAnswer_1.BINARY_CONTENT_TYPE];
+                        return [4 /*yield*/, socket.request(socketBody, timeout)];
+                    case 2: 
+                    // the answers of the socket are binary
+                    return [2 /*return*/, _c.apply(void 0, _d.concat([_f.sent()]))];
+                    case 3:
+                        error_4 = _f.sent();
+                        // too large for the budget of the hub for a message : sent by POST now
+                        if (!(error_4 && error_4.response && error_4.response.status === 413))
+                            throw error_4;
+                        return [3 /*break*/, 4];
+                    case 4:
+                        controller = pollController || (typeof AbortController !== 'undefined' ? new AbortController() : undefined);
                         if (controller)
                             this.inFlight.add(controller);
-                        _d.label = 1;
-                    case 1:
-                        _d.trys.push([1, , 6, 7]);
+                        _f.label = 5;
+                    case 5:
+                        _f.trys.push([5, , 10, 11]);
                         poll = method === 'get' ? fs._session_transport(sessionOrQuery) : undefined;
                         query = poll ? poll.query : String(sessionOrQuery);
                         inUrl = FileSystem_1.FileSystem._connector_in_url();
@@ -1364,17 +1670,17 @@ var HubConnection = /** @class */ (function () {
                             // the hub answers with javascript (before 4.4.0), or the format asked : read as bytes, never parsed by axios
                             responseType: asks ? 'arraybuffer' : 'text'
                         };
-                        if (!(method === 'post')) return [3 /*break*/, 3];
+                        if (!(method === 'post')) return [3 /*break*/, 7];
                         return [4 /*yield*/, fs._axiosInst.post(url, typeof body === 'string' ? body : exactBuffer(body), __assign(__assign({}, config), { headers: __assign(__assign(__assign({ 'Content-Type': contentType, authorization: fs._accessToken }, (inUrl ? {} : { 'X-Spinal-Connector': FileSystem_1.FileSystem.CONNECTOR })), (loadsInChannel && !inUrl ? { 'X-Spinal-Loads': 'channel' } : {})), askHeaders) }))];
-                    case 2:
-                        _c = _d.sent();
-                        return [3 /*break*/, 5];
-                    case 3: return [4 /*yield*/, fs._axiosInst.get(url, __assign(__assign({}, config), { headers: __assign(__assign({}, poll.headers), askHeaders) }))];
-                    case 4:
-                        _c = _d.sent();
-                        _d.label = 5;
-                    case 5:
-                        response = _c;
+                    case 6:
+                        _e = _f.sent();
+                        return [3 /*break*/, 9];
+                    case 7: return [4 /*yield*/, fs._axiosInst.get(url, __assign(__assign({}, config), { headers: __assign(__assign({}, poll.headers), askHeaders) }))];
+                    case 8:
+                        _e = _f.sent();
+                        _f.label = 9;
+                    case 9:
+                        response = _e;
                         this.noteHubVersion((_a = response.headers) === null || _a === void 0 ? void 0 : _a.powerby);
                         // the answer opening a session says whether the hub answers in the format asked (SpinalHub 4.4.0)
                         if (opening)
@@ -1383,11 +1689,11 @@ var HubConnection = /** @class */ (function () {
                         if (typeof answer === 'string')
                             this.checkJavaScriptAnswer(asks);
                         return [2 /*return*/, answer];
-                    case 6:
+                    case 10:
                         if (controller)
                             this.inFlight["delete"](controller);
                         return [7 /*endfinally*/];
-                    case 7: return [2 /*return*/];
+                    case 11: return [2 /*return*/];
                 }
             });
         });
@@ -1720,6 +2026,16 @@ function classify(error) {
     if (status === 500 && /^An error occurred: 'internal error'/.test(data))
         return 'hub_error';
     return 'http';
+}
+/** bytes of a request : a text is ascii but for the strings of the program (at most 3 bytes per character) */
+function byteSize(body, limit) {
+    if (typeof body !== 'string')
+        return body.length;
+    if (body.length * 3 <= limit)
+        return body.length;
+    if (typeof TextEncoder !== 'undefined')
+        return new TextEncoder().encode(body).length;
+    return body.length * 3;
 }
 /** the batch opening a session starts with "U user password" : the password stays out of the logs */
 function hidePassword(body) {

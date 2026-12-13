@@ -11,6 +11,7 @@ import { ModelTable } from './ModelTable';
 import { type AnswerFormat, type HubAnswer } from './HubAnswer';
 import { type RequestFormat } from './HubCommands';
 import { AxiosInstance } from 'axios';
+import { type IHubTlsOptions } from '../Utils/hubTls';
 /**
  * intance of the connection to an server
  * @export
@@ -223,6 +224,48 @@ export declare class FileSystem {
      * @memberof FileSystem
      */
     static confirm_close: boolean;
+    /**
+     * Node : the client certificate (and its key) the connections to the hub present, and the authorities the
+     * certificate of the hub is checked against, as PEM files : for a hub with native TLS asking for one
+     * (`--tls-client-cert optional|required`). Used by every connection that has none of its own (spinalCore.connect
+     * options) and by the account commands (auth, createSession, SpinalUserManager). Undefined : SPINAL_TLS_CERT,
+     * SPINAL_TLS_KEY, SPINAL_TLS_CA (and SPINAL_TLS_PASSPHRASE) from the environment, if set. The files are read
+     * again when they change (see tls_check_interval). Browsers present their own certificates : not used there.
+     * @static
+     * @type {(IHubTlsOptions | undefined)}
+     */
+    static tls: IHubTlsOptions | undefined;
+    /**
+     * ms between two checks of the TLS files (their date) : a renewed certificate is used by the next connections
+     * @static
+     * @default 1000
+     */
+    static tls_check_interval: number;
+    /**
+     * the channel of the session over a WebSocket, when the hub announces it (PowerBy `websocket`, SpinalHub 4.6
+     * alpha with `--websocket on`) and the program has a WebSocket (browsers, Node 22 and later) : the pushes and the
+     * requests sending changes go through it, the long poll takes over whenever it closes. false (or
+     * SPINAL_WEBSOCKET=0 in the environment, Node) : the long poll only, as before.
+     * @static
+     * @default true
+     */
+    static websocket: boolean;
+    /**
+     * bytes a request sent through the WebSocket may have at most : a bigger one goes by POST. Under the
+     * `--websocket-message-mb` of the hub (16 MB by default ; a bigger message closes the socket)
+     * @static
+     * @default 15000000
+     */
+    static websocket_message_max: number;
+    /**
+     * ms without any frame of the hub on the WebSocket before the connector checks it with an empty request : no
+     * answer within websocket_check_timeout and the socket is closed, the long poll takes over (a connection
+     * dead without a close : a NAT or a proxy that forgot it)
+     * @static
+     * @default 60000
+     */
+    static websocket_idle_check: number;
+    static websocket_check_timeout: number;
     static _uploads_in_flight: number;
     private static _close_watched;
     /**
@@ -381,6 +424,10 @@ export declare class FileSystem {
     _num_inst: number;
     static _in_mk_chan_eval: boolean;
     _axiosInst: AxiosInstance;
+    /** the TLS files of this connection (spinalCore.connect options), else FileSystem.tls / the environment */
+    _tls: IHubTlsOptions | undefined;
+    /** false : no WebSocket for this connection (spinalCore.connect options), whatever FileSystem.websocket */
+    _websocket: boolean | undefined;
     /**
      * the connection to the hub : sending, long poll, reconnection
      * @type {HubConnection}
@@ -525,6 +572,13 @@ export declare class FileSystem {
      * @memberof FileSystem
      */
     constructor({ protocol, url, port, userid, password, home_dir, accessToken, }: IOptionFileSystemWithUser);
+    /**
+     * the https.Agent of the requests of this connection (Node) : keep-alive, with the client certificate and the
+     * authorities of its TLS files (read again when they change). Throws when its TLS files can't be read.
+     */
+    _https_agent(): any;
+    /** the TLS files of this connection : its own, else FileSystem.tls, else the environment */
+    _tls_files(): IHubTlsOptions | undefined;
     /**
      * Build (once) the Node http/https keep-alive agents. In the browser axios
      * ignores these, so we return nothing there.

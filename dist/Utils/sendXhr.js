@@ -27,6 +27,7 @@ exports.sendXhr = void 0;
 var axios_1 = require("axios");
 var FileSystem_1 = require("../FileSystem/FileSystem");
 var hubRedirect_1 = require("./hubRedirect");
+var hubTls_1 = require("./hubTls");
 function sendXhr(options, command, httpMethod, header, body) {
     var path = '';
     var parsedOpt = typeof options === 'string' ? new URL(options) : options;
@@ -43,8 +44,20 @@ function sendXhr(options, command, httpMethod, header, body) {
         // redirect, with the headers (the token of createSession); a refused 3xx is rejected with its status
         var guard_1 = (0, hubRedirect_1.hubRedirectGuard)(path, httpMethod);
         var redirectStatus_1;
+        // the client certificate of FileSystem.tls / SPINAL_TLS_* (a hub with native TLS asking for one)
+        var httpsAgent = void 0;
+        try {
+            httpsAgent = (0, hubTls_1.hubHttpsAgent)((0, hubTls_1.effectiveTls)(undefined, FileSystem_1.FileSystem.tls));
+        }
+        catch (error) {
+            if (/^https:/.test(path)) {
+                console.error("[hub] ".concat((error === null || error === void 0 ? void 0 : error.message) || error));
+                return Promise.reject(0);
+            }
+        }
         return axios_1["default"]
             .request({
+            httpsAgent: httpsAgent,
             url: path,
             method: httpMethod,
             headers: header,

@@ -76,6 +76,69 @@ FileSystem.replay_window = 10000;       // ms of local changes sent again after 
 FileSystem.max_batch_size = 1000000;    // characters a request sending data aims at, the changes left wait for the next one
 ```
 
+## Channel over a WebSocket (2.8.0, SpinalHub 4.6 alpha)
+
+A hub started with `--websocket on` names `websocket` in its answers. The connector then opens a WebSocket to
+`/sceen/_` once its session is open (by a POST, as before), sends `s <session>` as its first message and, once the hub
+took the session, gets the pushes of the hub through it and sends its requests there (the changes, the loads, binary
+or text commands) instead of a long poll and a POST each. The files (Path), the time series and the account commands
+stay HTTP. Browsers use their WebSocket, Node 22 and later its global one ; an older Node keeps the long poll.
+
+- **the socket closes** (the hub stopped, the network, a proxy) : the long poll takes over at once. A request sent
+  through the socket and not answered is sent again by POST at once, as a POST whose answer was lost (a value sent
+  twice is harmless) ; then the models in memory are loaded back with the load-if-different hashes (`H`, only what
+  differs : the last push may have been lost), in full from a hub without resync hashes ; then the socket is opened
+  again after 1 s, 2 s, 4 s ... 60 s (from 1 s again after a minute open). `getConnectionStatus().lastResync.after`
+  says `websocket` for these.
+- the hub no longer knows the session (`4401`) : a new session, as on a 401. Another socket took the session (`4409`,
+  another tab sharing it) : the long poll, not fought for, until a new session.
+- an upgrade that fails 3 times in a row while the hub answers (no WebSocket behind this url : a proxy without
+  `upgrade=websocket`) : the long poll for an hour, or until a new session.
+- a request over `FileSystem.websocket_message_max` bytes (15 MB, under the 16 MB of `--websocket-message-mb`) goes by
+  POST ; once the hub closed the socket for one (`1009`, a lower limit on the hub, or a socket lost with a request of
+  more than 1 MB unanswered), the requests of more than 1 MB of that connection go by POST.
+- a socket quiet for `websocket_idle_check` ms is checked with an empty request : no answer within
+  `websocket_check_timeout` ms and it is closed (a connection dead without a close : a NAT, a proxy).
+- the answers of the socket are binary : with `FileSystem.answer_format` other than `binary` the long poll is used.
+
+```ts
+FileSystem.websocket = false;            // the long poll only (SPINAL_WEBSOCKET=0 in the environment, Node)
+spinalCore.connect(url, undefined, { websocket: false }); // the long poll only for this connection
+conn.getConnectionStatus().channel;      // 'websocket' or 'long poll' ; .websockets : { opened, closed }
+FileSystem.websocket_message_max = 15000000; // bytes of a request through the socket at most, the larger go by POST
+FileSystem.websocket_idle_check = 60000;     // ms without a frame before the socket is checked, 0 : never
+FileSystem.websocket_check_timeout = 20000;  // ms the check may take before the socket is closed
+```
+
+Over HTTPS the socket is `wss://`, with the client certificate below (Node 22 : a dispatcher of its undici built with
+it ; a Node whose WebSocket can't take one keeps the long poll).
+
+## Client certificates (Node)
+
+A hub with native TLS (SpinalHub 4.6.3, `--tls-cert`) may ask for a client certificate (`--tls-client-cert optional`
+or `required`, with `--tls-ca`). A Node program presents one, as PEM files :
+
+```ts
+spinalCore.connect(`https://${user}:${password}@hub.example:8443/`, undefined, {
+  tls: { cert: '/etc/organ/cert.pem', key: '/etc/organ/key.pem', ca: '/etc/organ/ca.pem' },
+});
+FileSystem.tls = { cert, key, ca, passphrase }; // every connection without its own, and the account commands
+FileSystem.tls_check_interval = 1000;          // ms between two checks of the files
+```
+
+or `SPINAL_TLS_CERT`, `SPINAL_TLS_KEY`, `SPINAL_TLS_CA` (and `SPINAL_TLS_PASSPHRASE`) in the environment, read when
+neither is set. `ca` : the authorities the certificate of the hub is checked against, instead of the ones of the
+system (a private authority). The certificate goes with every request of the connector to the hub : the session and
+the long poll, the WebSocket (`wss`), the files of the Paths, the account commands (`spinalCore.auth`,
+`createSession`, `SpinalUserManager`, with `FileSystem.tls` or the environment).
+
+The files are read again when they change (their date, size or inode, checked at most every
+`tls_check_interval` ms) : a short-lived certificate renewed in place is used by the next connections, without
+restarting the program ; the connections open keep the certificate they started with, which the hub accepted. Files
+that can't be used (a key of another certificate, a key written before its certificate) keep the previous ones, with
+one line in the logs ; at the start, the requests fail and are tried again, said by `getConnectionStatus().lastError`.
+The logs name the files, never their contents. Browsers present the certificates of the browser : nothing to set.
+
 ## Files (Path models)
 
 A `Path` holds a file stored next to the database of the hub. It is sent once
@@ -287,7 +350,12 @@ bytes per model), under the 4 GB Node gives by default.
 fills the table past 2^23 models), the connection through restarts of a
 throwaway hub, and the batches of changes sent to it through a proxy that
 delays or refuses them. The hub is started on free ports with an empty
-database : set `SPINALHUB_BIN` to a spinalhub binary.
+database : set `SPINALHUB_BIN` to a spinalhub binary. `SPINALHUB_TLS_BIN` (a hub with native TLS, 4.6.3) runs the
+client certificate tests, `SPINALHUB_WS_BIN` (a hub with the WebSocket channel) the WebSocket ones (the certificates
+are made with `openssl`) ; `SPINALHUB_ARGS='--websocket on'` with such a hub in `SPINALHUB_BIN` runs the tests of the
+connection through restarts over the WebSocket. On a shared machine, `SPINAL_TEST_PORTS=18800-18899 NODE_OPTIONS=--require=./test/ports.js`
+with `node --test --test-concurrency=1` and the files of `npm test` keeps the hubs and servers of the tests in that
+range of ports.
 
 ## What a hub can make the program do
 

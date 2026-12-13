@@ -61,7 +61,13 @@ export interface IConnectionStatus {
     missing: number;
     /** FileSystem.resync_hashes 'check': what loading only the branches that differ would have done */
     check?: IResyncCheck;
+    /** 'session': a new session after the hub lost the previous one ; 'websocket': the WebSocket closed (a push may be lost) */
+    after?: 'session' | 'websocket';
   } | null;
+  /** what carries the pushes of the hub : the WebSocket (SpinalHub 4.6 alpha, --websocket on) or the long poll */
+  channel: 'websocket' | 'long poll';
+  /** WebSocket channels opened (the hub took the session), and closed */
+  websockets: { opened: number; closed: number };
 }
 
 /**

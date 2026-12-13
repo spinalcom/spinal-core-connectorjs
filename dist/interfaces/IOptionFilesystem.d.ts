@@ -1,3 +1,15 @@
+import type { IHubTlsOptions } from '../Utils/hubTls';
+/**
+ * what spinalCore.connect / connectWithSessionId take besides the url
+ * @export
+ * @interface IConnectOptions
+ */
+export interface IConnectOptions {
+    /** Node : the client certificate, its key and the authorities of the hub, as PEM files (else FileSystem.tls) */
+    tls?: IHubTlsOptions;
+    /** false : the long poll only for this connection, no WebSocket (else FileSystem.websocket) */
+    websocket?: boolean;
+}
 /**
  * @export
  * @interface IOptionFileSystem
@@ -11,6 +23,8 @@ export interface IOptionFileSystem {
     sessionId?: number;
     home_dir: string;
     accessToken?: string;
+    tls?: IHubTlsOptions;
+    websocket?: boolean;
 }
 /**
  * @export
@@ -24,6 +38,8 @@ export interface IOptionFileSystemWithUser {
     password: string;
     home_dir: string;
     accessToken?: string;
+    tls?: IHubTlsOptions;
+    websocket?: boolean;
 }
 /**
  * @export
@@ -36,4 +52,6 @@ export interface IOptionFileSystemWithSessionId {
     sessionId: number;
     home_dir: string;
     accessToken?: string;
+    tls?: IHubTlsOptions;
+    websocket?: boolean;
 }

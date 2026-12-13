@@ -4,6 +4,7 @@ import type { RightsItem } from './FileSystem/Models/RightsItem';
 import type { IAuthResponse } from './interfaces/IAuthResponse';
 import type { ICreateSessionResponse } from './interfaces/ICreateSessionResponse';
 import type { IFileInfoOption } from './interfaces/IFileInfoOption';
+import type { IConnectOptions } from './interfaces/IOptionFilesystem';
 import type { ISpinalModel } from './interfaces/ISpinalModels';
 import type { SpinalCallBackError } from './interfaces/SpinalCallBackError';
 import type { SpinalLoadCallBack } from './interfaces/SpinalLoadCallBack';
@@ -16,19 +17,21 @@ export declare class spinalCore {
      * @static
      * @param {(URL | string)} options
      * @param {string} [accessToken]
+     * @param {IConnectOptions} [settings] tls : the client certificate (Node), websocket : false for the long poll only
      * @return {*}  {FileSystem}
      * @memberof spinalCore
      */
-    static connect(options: URL | string, accessToken?: string): FileSystem;
+    static connect(options: URL | string, accessToken?: string, settings?: IConnectOptions): FileSystem;
     /**
      * @static
      * @param {(URL | string)} options
      * @param {number} sessionId
      * @param {string} [accessToken]
+     * @param {IConnectOptions} [settings] tls : the client certificate (Node), websocket : false for the long poll only
      * @return {*}  {FileSystem}
      * @memberof spinalCore
      */
-    static connectWithSessionId(options: URL | string, sessionId: number, accessToken?: string): FileSystem;
+    static connectWithSessionId(options: URL | string, sessionId: number, accessToken?: string, settings?: IConnectOptions): FileSystem;
     /**
      * @static
      * @param {(URL | string)} options

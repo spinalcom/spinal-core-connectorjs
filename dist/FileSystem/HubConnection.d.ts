@@ -69,6 +69,19 @@ export declare class HubConnection {
     private deferring;
     private deferred;
     private changesInFlight;
+    private socket;
+    private socketOffUntil;
+    private socketOffSession;
+    private socketDelay;
+    private socketTimer;
+    private socketMax;
+    private pollController;
+    private pollTakenOver;
+    private socketResyncAgain;
+    private socketsOpened;
+    private socketsClosed;
+    private socketUnavailableLogged;
+    private socketFailures;
     /**
      * @param {FileSystem} fs
      * @param {(string | number)} [userid] with password, opens the new sessions
@@ -208,6 +221,27 @@ export declare class HubConnection {
      * memory, and sends their changes again from then on.
      */
     private resync;
+    /** after a WebSocket closed : the models in memory are loaded back (what differs), its last push may be lost */
+    private socketResync;
+    /** a socket can carry this request : open, binary or text commands (the hub reads no JSON in a message) */
+    private socketCarries;
+    /** the program may use a WebSocket with this hub : it announces one, nothing turned it off, answers in binary */
+    private socketWanted;
+    /** ws:// or wss:// : the url of the long poll, the connector and the loads in the query (no header in a browser) */
+    private socketUrl;
+    /**
+     * Opens the WebSocket channel when the hub announces it and nothing holds it back : the long poll goes on until the
+     * hub takes the session on the socket (tag 3).
+     */
+    private maybeOpenSocket;
+    private onSocketReady;
+    /**
+     * The socket closed : the long poll takes over at once (pollChannel), the requests without an answer are sent again
+     * by POST (sendQueuedData), the models are loaded back if a push may be lost, and the socket is opened again later.
+     */
+    private onSocketEnd;
+    /** the socket is opened again after 1 s, 2 s, 4 s ... 60 s ; open for a minute, the waits start again from 1 s */
+    private retrySocket;
     /** resolves, for each id, with false when the hub does not know it anymore */
     private loadBack;
     private sessionOpen;

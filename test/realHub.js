@@ -31,6 +31,8 @@ const net = require('net');
 const path = require('path');
 
 const hubBinary = process.env.SPINALHUB_BIN;
+// more options for every hub of the tests, SPINALHUB_ARGS='--websocket on' : the suite through the WebSocket channel
+const extraArgs = () => (process.env.SPINALHUB_ARGS || '').split(/\s+/).filter(Boolean);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const until = async (condition, ms) => {
   const start = Date.now();
@@ -58,12 +60,14 @@ class Hub {
   constructor(dir, port, binaryPort) {
     Object.assign(this, { dir, port, binaryPort, password: Math.random().toString(36).slice(2, 14), proc: null });
   }
-  async start(env = {}) {
+  /** env : more environment for the hub, args : more options (--websocket on...) */
+  async start(env = {}, args = this.args || []) {
     fs.mkdirSync(path.join(this.dir, 'memory'), { recursive: true });
     fs.mkdirSync(path.join(this.dir, 'html'), { recursive: true });
-    this.proc = spawn(hubBinary, ['-b', 'html', '--db-file', 'memory/dump.db', '--db-dir', 'memory/data.db',
+    // this.binary : another hub than SPINALHUB_BIN (TLS, WebSocket branches)
+    this.proc = spawn(this.binary || hubBinary, ['-b', 'html', '--db-file', 'memory/dump.db', '--db-dir', 'memory/data.db',
       '-p', String(this.port), '-q', String(this.binaryPort), '-t', '2', '-x', this.password,
-      '-w', `${this.password}-root`, '-r', `${this.password}-user`, '-d', '*/2 * * * * *'],
+      '-w', `${this.password}-root`, '-r', `${this.password}-user`, '-d', '*/2 * * * * *', ...(this.binary ? [] : extraArgs()), ...args],
       { cwd: this.dir, stdio: 'ignore', env: { ...process.env, ...env } });
     const startedAt = Date.now();
     while (!(await canConnect(this.port))) {

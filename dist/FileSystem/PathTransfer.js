@@ -258,7 +258,7 @@ function nodePut(fs, url, headers, file, signal, onSent, hops) {
             settled = true;
             reject(error);
         };
-        var req = lib.request(url, { method: 'PUT', headers: all, agent: secure ? FileSystem_1.FileSystem._httpsAgent : FileSystem_1.FileSystem._httpAgent }, function (res) {
+        var req = lib.request(url, { method: 'PUT', headers: all, agent: secure ? fs._https_agent() : FileSystem_1.FileSystem._httpAgent }, function (res) {
             var chunks = [];
             res.on('data', function (chunk) {
                 chunks.push(chunk);

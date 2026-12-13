@@ -346,7 +346,7 @@ var CommandWriter = /** @class */ (function () {
         var e_3, _a, e_4, _b;
         try {
             if (this.format === 'json') {
-                var doc_1 = [1, ['s', session]];
+                var doc_1 = session === null ? [1] : [1, ['s', session]];
                 try {
                     for (var _c = __values(this.creJ), _d = _c.next(); !_d.done; _d = _c.next()) {
                         var c = _d.value;
@@ -379,8 +379,11 @@ var CommandWriter = /** @class */ (function () {
             }
             var out_1 = new Bytes();
             out_1.u8(1);
-            out_1.u8(CODE.s);
-            out_1.str(session);
+            // null : a message of the WebSocket, bound to its session
+            if (session !== null) {
+                out_1.u8(CODE.s);
+                out_1.str(session);
+            }
             out_1.append(this.cre);
             out_1.append(this.mod);
             textCommands(commands, function (cmd) { return binaryCommand(out_1, cmd); });

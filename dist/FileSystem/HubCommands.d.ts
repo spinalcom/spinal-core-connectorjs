@@ -61,7 +61,7 @@ export declare class CommandWriter {
      * the loads of a resync), and the end. Undefined when a command of the program is not well formed (a load of
      * "12abc"...) : the request goes in text, and the hub refuses it as before.
      */
-    body(session: string, commands: string): Uint8Array | string | undefined;
+    body(session: string | null, commands: string): Uint8Array | string | undefined;
     /** the creations and changes in the text (cre + mod) : a batch to send again is text */
     toText(): string;
 }

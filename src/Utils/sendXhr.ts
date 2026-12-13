@@ -25,6 +25,7 @@
 import axios from 'axios';
 import { FileSystem } from '../FileSystem/FileSystem';
 import { HUB_MAX_REDIRECTS, hubRedirectGuard } from './hubRedirect';
+import { effectiveTls, hubHttpsAgent } from './hubTls';
 
 export type HTTP_METHOD = 'GET' | 'POST';
 
@@ -62,8 +63,19 @@ export function sendXhr(
     // redirect, with the headers (the token of createSession); a refused 3xx is rejected with its status
     const guard = hubRedirectGuard(path, httpMethod);
     let redirectStatus: number | undefined;
+    // the client certificate of FileSystem.tls / SPINAL_TLS_* (a hub with native TLS asking for one)
+    let httpsAgent: any;
+    try {
+      httpsAgent = hubHttpsAgent(effectiveTls(undefined, FileSystem.tls));
+    } catch (error) {
+      if (/^https:/.test(path)) {
+        console.error(`[hub] ${(error as any)?.message || error}`);
+        return Promise.reject(0);
+      }
+    }
     return axios
       .request({
+        httpsAgent,
         url: path,
         method: httpMethod,
         headers: header,

@@ -32,9 +32,11 @@ import { getUrlPath } from '../Utils/getUrlPath';
 import { waitTimeout } from '../Utils/waitTimeout';
 import { FileSystem } from './FileSystem';
 import type { CommandWriter } from './HubCommands';
-import { readAnswer, type HubAnswer } from './HubAnswer';
+import { BINARY_CONTENT_TYPE, readAnswer, type HubAnswer } from './HubAnswer';
 import { ChangeOrder } from './ChangeOrder';
 import { ResyncCheck } from './ResyncCheck';
+import { HubSocket, isSocketLost, type SocketEnd } from './HubSocket';
+import { hubWebSocketDispatcher } from '../Utils/hubTls';
 
 /** a model changed locally that waits for a next request */
 const waitsToBeSent = (model: Model): boolean => FileSystem._objects_to_send.has(model.model_id);
@@ -46,6 +48,21 @@ const OPENING_SESSION = -1;
 const MAX_HTTP_ERRORS = 3;
 // a long outage logs once every LOG_INTERVAL ms
 const LOG_INTERVAL = 30000;
+// the WebSocket : first and longest wait before opening it again after it closed, open for this long the waits start
+// again from the first
+const SOCKET_RETRY_FIRST = 1000;
+const SOCKET_RETRY_MAX = 60000;
+const SOCKET_STABLE = 60000;
+// an upgrade refused (no WebSocket behind this url : a proxy without upgrade=websocket...) SOCKET_REFUSALS times in a
+// row while the hub answers the long poll : not tried again before (a WebSocket can't tell a refusal from a network
+// error)
+const SOCKET_REFUSED_FOR = 3600000;
+const SOCKET_REFUSALS = 3;
+// --websocket-message-mb is 1 MB (1048576 bytes) at least : a socket lost with a larger request unanswered may have been
+// closed for it ; the requests then go through the socket up to this size
+const SOCKET_LARGE = 1000000;
+// ms a long poll sent as the socket took over may wait for its empty answer (the hub gives it at its timeout, 30 s)
+const POLL_TAKEOVER_GRACE = 3000;
 
 type LocalState =
   | { kind: 'value'; value: any }
@@ -176,6 +193,26 @@ export class HubConnection {
   private deferred = '';
   // requests carrying changes that left and are not answered yet
   private changesInFlight = 0;
+  // the channel over a WebSocket (SpinalHub 4.6 alpha) : the socket opening or open, null : the long poll
+  private socket: HubSocket | null = null;
+  // no socket before this date (an upgrade refused, a bug of the protocol : Infinity)
+  private socketOffUntil = 0;
+  // another socket took this session (4409) : none for it
+  private socketOffSession: unknown = undefined;
+  private socketDelay = 0;
+  private socketTimer: ReturnType<typeof setTimeout> | null = null;
+  // bytes of a request through the socket at most, lowered when the hub closed it for a larger one (1009)
+  private socketMax = Infinity;
+  // the long poll waiting, and the one aborted because the socket took over (not a failure)
+  private pollController: AbortController | null = null;
+  private pollTakenOver: AbortController | null = null;
+  // the socket closed while resyncing : loaded back again once it ends
+  private socketResyncAgain = false;
+  private socketsOpened = 0;
+  private socketsClosed = 0;
+  private socketUnavailableLogged = false;
+  // upgrades failed in a row
+  private socketFailures = 0;
 
   /**
    * @param {FileSystem} fs
@@ -204,6 +241,8 @@ export class HubConnection {
       sessionsOpened: this.sessionsOpened,
       lastError: this.lastError,
       lastResync: this.lastResync,
+      channel: this.socket !== null && this.socket.ready ? 'websocket' : 'long poll',
+      websockets: { opened: this.socketsOpened, closed: this.socketsClosed },
     };
   }
 
@@ -317,6 +356,11 @@ export class HubConnection {
     if (this.closed) return;
     this.closed = true;
     if (this.retryTimer) clearTimeout(this.retryTimer);
+    if (this.socketTimer) clearTimeout(this.socketTimer);
+    this.socketTimer = null;
+    const socket = this.socket;
+    this.socket = null;
+    if (socket) socket.close(1000, 'closed');
     this.inFlight.forEach((controller) => controller.abort());
     this.held.clear();
     this.tracked.clear();
@@ -376,6 +420,14 @@ export class HubConnection {
     }
     const batch = written + queued;
     if (body === undefined) body = opening ? `${batch}E ` : `s ${session} ${batch}${loads}E `;
+    // through the WebSocket : the same commands without the session (the socket is bound to it), binary or text ;
+    // JSON and the requests too large for the socket go by POST
+    let socketBody: string | Uint8Array | undefined;
+    if (!opening && this.socketCarries(writer)) {
+      socketBody = writer ? writer.body(null, queued + loads) : `${batch}${loads}E `;
+      const limit = Math.min(this.socketMax, FileSystem.websocket_message_max);
+      if (socketBody !== undefined && byteSize(socketBody, limit) > limit) socketBody = undefined;
+    }
     const contentType = !writer
       ? 'text/plain'
       : writer.format === 'binary'
@@ -399,7 +451,7 @@ export class HubConnection {
     if (carries) this.changesInFlight++;
     let responseText: HubAnswer;
     try {
-      responseText = await this.request('post', '', body, attempt.timeout, contentType);
+      responseText = await this.request('post', '', body, attempt.timeout, contentType, undefined, socketBody);
     } catch (error) {
       if (carries) this.changesInFlight--;
       this.pendingLoads = loads + this.pendingLoads;
@@ -439,14 +491,31 @@ export class HubConnection {
     while (true) {
       await this.sessionOpen();
       const session = this.fs._session_num;
+      const socket = this.socket;
+      if (socket !== null && socket.ready) {
+        // the pushes of the WebSocket, in order ; null : it closed, the long poll takes over at once
+        const push = await socket.nextPush();
+        if (push === null) continue;
+        // written after the answers the socket brought before it : with their changes (see below)
+        const protectSocket = this.resyncing ? this.ackedTick : undefined;
+        this.onHubAnswered();
+        return { data: readAnswer(BINARY_CONTENT_TYPE, push), afterEval: () => this.protectLocal(protectSocket) };
+      }
       // while resyncing, a push may bring loaded models: the hub writes it after this poll left, so with the changes of
       // every request answered before; a local change made since may be newer than what it brings, kept
       const protectFrom = this.resyncing ? this.ackedTick : undefined;
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : undefined;
+      this.pollController = controller || null;
       try {
-        const data = await this.request('get', session, undefined, FileSystem.poll_timeout);
+        const data = await this.request('get', session, undefined, FileSystem.poll_timeout, undefined, controller);
         this.onHubAnswered();
         return { data, afterEval: () => this.protectLocal(protectFrom) };
       } catch (error) {
+        // the WebSocket took over while this long poll waited : not a failure
+        if (controller !== undefined && this.pollTakenOver === controller) {
+          this.pollTakenOver = null;
+          continue;
+        }
         // the session was replaced while waiting, poll with the new one
         if (session !== this.fs._session_num) continue;
         const kind = classify(error);
@@ -457,6 +526,8 @@ export class HubConnection {
         }
         this.onUnreachable(error);
         await waitTimeout(this.backOff());
+      } finally {
+        if (this.pollController === (controller || null)) this.pollController = null;
       }
     }
   }
@@ -609,8 +680,10 @@ export class HubConnection {
       this.backOff();
       return;
     }
-    if (session !== fs._session_num) {
-      // the session of the batch was replaced, the batch leaves with the new one
+    if (session !== fs._session_num || isSocketLost(error)) {
+      // the session of the batch was replaced, the batch leaves with the new one ; or the WebSocket closed before
+      // its answer : sent again at once by POST, as a POST whose answer was lost (a value sent twice is harmless),
+      // the resync brings what the hub has
       this.keepUnanswered(attempt);
       FileSystem._send_data_to_hub_debounced();
       return;
@@ -718,10 +791,16 @@ export class HubConnection {
     ) {
       FileSystem._send_data_to_hub_debounced();
     }
+    // the hub announces the WebSocket in its answers (PowerBy)
+    this.maybeOpenSocket();
   }
 
   private onSessionRejected(session: unknown, error: any): void {
     if (this.closed || this.reopening || session !== this.fs._session_num) return;
+    // the socket belonged to the session the hub dropped
+    const socket = this.socket;
+    this.socket = null;
+    if (socket) socket.close(1000, 'session lost');
     this.lastError = { at: Date.now(), message: `the hub rejected the session: ${describe(error)}` };
     // a connection opened with a session id has no credentials to open another
     if (!FileSystem.auto_reconnect || this.userid == null || this.userid === '') {
@@ -911,17 +990,25 @@ export class HubConnection {
    * answers with their current state, applied to the instances already in
    * memory, and sends their changes again from then on.
    */
-  private async resync(generation: number): Promise<void> {
+  private async resync(generation: number, after: 'session' | 'websocket' = 'session'): Promise<void> {
     const startedAt = Date.now();
+    const socket = after === 'websocket';
     this.resyncing = true;
     this.ackedTick = 0;
     this.setState('resyncing');
     const roots = collectRoots();
-    console.log(`[hub] loading back ${roots.length} models to follow their changes again...`);
-    const mode = FileSystem.resync_hashes;
+    // after a WebSocket closed, the session is the same : only what differs is sent back when the hub has resync hashes
+    // (its last push may be lost), in full otherwise
+    const mode = socket ? (FileSystem.resync_hashes === 'check' ? 'check' : 'on') : FileSystem.resync_hashes;
+    const hashes = mode !== 'off' && this.fs._hub_has_resync_hashes();
+    if (socket) {
+      console.log(`[hub] the WebSocket closed: loading back ${roots.length} models ${hashes ? '(what differs)' : 'in full'} in case a push was lost...`);
+    } else {
+      console.log(`[hub] loading back ${roots.length} models to follow their changes again...`);
+    }
     const check = mode !== 'off' ? new ResyncCheck(FileSystem.resync_hash_branch, mode, this.fs._hub_has('resync-chunks')) : null;
-    if (check && !this.fs._hub_has_resync_hashes()) console.log(`[hub] resync ${mode === 'on' ? 'hashes' : 'check'}: the hub has no resync hashes, loads in full only`);
-    this.check = check && this.fs._hub_has_resync_hashes() ? check : null;
+    if (check && !hashes && !socket) console.log(`[hub] resync ${mode === 'on' ? 'hashes' : 'check'}: the hub has no resync hashes, loads in full only`);
+    this.check = check && hashes ? check : null;
 
     const missing: number[] = [];
     let loggedAt = startedAt;
@@ -943,12 +1030,14 @@ export class HubConnection {
     const checked = this.check;
     this.check = null;
 
-    // the subscriptions to every model of a type belong to the session too
-    const types: { [type: string]: boolean } = {};
-    for (const [type] of FileSystem._type_callbacks) types[type] = true;
-    for (const type in types) this.pendingLoads += `R 0 ${type} `;
-    if (this.pendingLoads.length > 0) FileSystem._send_data_to_hub_debounced();
-    this.releaseHeld();
+    if (!socket) {
+      // the subscriptions to every model of a type belong to the session too
+      const types: { [type: string]: boolean } = {};
+      for (const [type] of FileSystem._type_callbacks) types[type] = true;
+      for (const type in types) this.pendingLoads += `R 0 ${type} `;
+      if (this.pendingLoads.length > 0) FileSystem._send_data_to_hub_debounced();
+      this.releaseHeld();
+    }
 
     this.resyncing = false;
     this.localChanges.clear();
@@ -958,6 +1047,7 @@ export class HubConnection {
       reloaded: roots.length,
       missing: missing.length,
       ...(checked ? { check: checked.result } : {}),
+      after,
     };
     if (checked) {
       const log = checked.result.misses > 0 ? console.warn : console.log;
@@ -967,11 +1057,182 @@ export class HubConnection {
     const gone = missing.length
       ? `, ${missing.length} no longer exist on the hub (${missing.slice(0, 5).join(', ')}${missing.length > 5 ? ', ...' : ''})`
       : '';
-    console.log(
-      `[hub] back in sync, ${seconds(Date.now() - this.lostAt)} after losing the hub: ${roots.length} models loaded back in ${seconds(Date.now() - startedAt)}${gone}`
-    );
-    this.lostAt = 0;
+    if (socket) {
+      console.log(`[hub] back in sync after the WebSocket closed: ${roots.length} models loaded back in ${seconds(Date.now() - startedAt)}${gone}`);
+    } else {
+      console.log(
+        `[hub] back in sync, ${seconds(Date.now() - this.lostAt)} after losing the hub: ${roots.length} models loaded back in ${seconds(Date.now() - startedAt)}${gone}`
+      );
+      this.lostAt = 0;
+    }
+    // a WebSocket closed meanwhile : its last push may be lost too
+    if (this.socketResyncAgain) void this.socketResync();
   }
+
+  /** after a WebSocket closed : the models in memory are loaded back (what differs), its last push may be lost */
+  private async socketResync(): Promise<void> {
+    if (this.closed || this.reopening) return;
+    if (this.resyncing) {
+      this.socketResyncAgain = true;
+      return;
+    }
+    this.socketResyncAgain = false;
+    await this.resync(this.generation, 'websocket');
+  }
+
+  /** a socket can carry this request : open, binary or text commands (the hub reads no JSON in a message) */
+  private socketCarries(writer: CommandWriter | undefined): boolean {
+    const socket = this.socket;
+    return socket !== null && socket.ready && (writer === undefined || writer.format === 'binary');
+  }
+
+  /** the program may use a WebSocket with this hub : it announces one, nothing turned it off, answers in binary */
+  private socketWanted(): boolean {
+    return (
+      FileSystem.websocket &&
+      this.fs._websocket !== false &&
+      FileSystem.answer_format === 'binary' &&
+      this.fs._hub_has('websocket')
+    );
+  }
+
+  /** ws:// or wss:// : the url of the long poll, the connector and the loads in the query (no header in a browser) */
+  private socketUrl(): string {
+    const params = [`connector=${encodeURIComponent(FileSystem.CONNECTOR)}`];
+    if (!FileSystem.load_channel) params.push('loads=post');
+    let url = getUrlPath(this.fs._protocol, this.fs._url, this.fs._port, `?${params.join('&')}`);
+    if (!/^https?:/i.test(url)) {
+      // a path on the origin of the page
+      const base = typeof window !== 'undefined' && window.location ? window.location.href : undefined;
+      url = new URL(url, base).href;
+    }
+    return url.replace(/^http/i, 'ws');
+  }
+
+  /**
+   * Opens the WebSocket channel when the hub announces it and nothing holds it back : the long poll goes on until the
+   * hub takes the session on the socket (tag 3).
+   */
+  private maybeOpenSocket(): void {
+    if (this.closed || this.socket !== null || this.socketTimer !== null || this.reopening) return;
+    const session = this.fs._session_num;
+    if (!isOpenSession(session) || !this.socketWanted()) return;
+    if (Date.now() < this.socketOffUntil || this.socketOffSession === session) return;
+    const WebSocketClass = typeof globalThis !== 'undefined' ? (globalThis as any).WebSocket : undefined;
+    if (typeof WebSocketClass !== 'function') {
+      if (!this.socketUnavailableLogged) {
+        this.socketUnavailableLogged = true;
+        console.log('[hub] the hub offers a WebSocket channel, this program has no WebSocket (Node before 22): long poll');
+      }
+      return;
+    }
+    let url: string;
+    let dispatcher: any;
+    try {
+      url = this.socketUrl();
+      // wss with a client certificate (Node) : a dispatcher of undici holding it
+      if (/^wss:/i.test(url)) dispatcher = hubWebSocketDispatcher(this.fs._tls_files());
+    } catch (error) {
+      return;
+    }
+    if (dispatcher === null) {
+      if (!this.socketUnavailableLogged) {
+        this.socketUnavailableLogged = true;
+        console.log('[hub] no WebSocket with a client certificate in this Node: long poll');
+      }
+      return;
+    }
+    const socket: HubSocket = new HubSocket(WebSocketClass, url, String(session), dispatcher, {
+      ready: (): void => this.onSocketReady(socket),
+      end: (end: SocketEnd): void => this.onSocketEnd(socket, session, end),
+    });
+    this.socket = socket;
+    socket.open();
+  }
+
+  private onSocketReady(socket: HubSocket): void {
+    if (socket !== this.socket) return;
+    this.socketsOpened++;
+    this.socketFailures = 0;
+    console.log(`[hub] channel over a WebSocket (${socket.url.replace(/\?.*$/, '')})`);
+    // the long poll waiting is answered (empty) by the hub ; one that left as the socket took over waits 30 s for its
+    // empty answer : given up after a while, a push it would bring was written before the socket took over
+    const controller = this.pollController;
+    if (controller) {
+      setTimeout((): void => {
+        if (this.pollController === controller && this.socket === socket && socket.ready) {
+          this.pollTakenOver = controller;
+          controller.abort();
+        }
+      }, POLL_TAKEOVER_GRACE);
+    }
+    // the changes waiting leave through it
+    FileSystem._send_data_to_hub_debounced();
+  }
+
+  /**
+   * The socket closed : the long poll takes over at once (pollChannel), the requests without an answer are sent again
+   * by POST (sendQueuedData), the models are loaded back if a push may be lost, and the socket is opened again later.
+   */
+  private onSocketEnd(socket: HubSocket, session: unknown, end: SocketEnd): void {
+    if (socket !== this.socket) return;
+    this.socket = null;
+    if (this.closed) return;
+    if (end.ready) this.socketsClosed++;
+    const what = `${end.code}${end.reason ? ` ${end.reason}` : ''}`;
+    if (!end.opened) {
+      // no 101 : the hub (or a proxy before it) refused the upgrade, or the network failed ; refused 3 times in a row
+      // while the hub answers : given up for an hour (or until a new session), else tried again
+      if (this.state === 'connected' && this.failingSince === 0 && ++this.socketFailures >= SOCKET_REFUSALS) {
+        this.socketFailures = 0;
+        this.socketOffUntil = Date.now() + SOCKET_REFUSED_FOR;
+        console.warn(`[hub] the hub announces a WebSocket channel but the upgrade failed ${SOCKET_REFUSALS} times (${what}): long poll`);
+        return;
+      }
+      return this.retrySocket(socket, end);
+    }
+    switch (end.code) {
+      case 4401:
+        // the hub no longer knows the session : a new one, as on a 401
+        this.onSessionRejected(session, { message: 'WebSocket closed: session_unknown', response: { status: 401, data: '' } });
+        return;
+      case 4409:
+        // another socket of the session took over (another tab sharing it) : not fought for
+        this.socketOffSession = session;
+        console.warn('[hub] another WebSocket took the channel of this session over: long poll');
+        return;
+      case 4400:
+        this.socketOffUntil = Infinity;
+        console.error(`[hub] the hub refused the session message of the WebSocket (${what}): long poll only`);
+        if (end.ready) void this.socketResync();
+        return;
+      case 1009:
+      case 1006:
+        // a message over --websocket-message-mb (1 MB at least, not announced) : 1009, often lost (1006) as the hub
+        // closes while the message is still being sent. A large request without an answer : from now on the
+        // requests over 1 MB go by POST (harmless if the network was the cause)
+        if (end.code === 1009 || end.largest >= SOCKET_LARGE) this.socketMax = Math.min(this.socketMax, SOCKET_LARGE);
+        break;
+    }
+    if (end.ready) {
+      console.warn(`[hub] the WebSocket closed (${what}): long poll, loading back what changed`);
+      void this.socketResync();
+    }
+    this.retrySocket(socket, end);
+  }
+
+  /** the socket is opened again after 1 s, 2 s, 4 s ... 60 s ; open for a minute, the waits start again from 1 s */
+  private retrySocket(socket: HubSocket, end: SocketEnd): void {
+    const stable = end.ready && Date.now() - socket.readyAt >= SOCKET_STABLE;
+    if (stable) this.socketDelay = 0;
+    this.socketDelay = this.socketDelay ? Math.min(this.socketDelay * 2, SOCKET_RETRY_MAX) : SOCKET_RETRY_FIRST;
+    const delay = this.socketDelay * (0.8 + Math.random() * 0.4);
+    this.socketTimer = setTimeout((): void => {
+      this.socketTimer = null;
+      this.maybeOpenSocket();
+    }, delay);
+  }
+
 
   /** resolves, for each id, with false when the hub does not know it anymore */
   private loadBack(ids: number[]): Promise<boolean[]> {
@@ -1006,12 +1267,16 @@ export class HubConnection {
     this.sessionsOpened++;
     // the hub may have been replaced (its version is read again from its answers)
     this.commandsRefused = false;
+    // the hub may have been replaced : an upgrade it refused is tried again, once per session
+    if (this.socketOffUntil !== Infinity) this.socketOffUntil = 0;
+    this.socketOffSession = undefined;
     const waiters = this.sessionWaiters;
     this.sessionWaiters = [];
     waiters.forEach((resolve) => resolve());
     // what was queued while no session was open leaves with this one
     this.undefer(changedMeanwhile);
     FileSystem._send_data_to_hub_debounced();
+    this.maybeOpenSocket();
   }
 
   /**
@@ -1103,12 +1368,26 @@ export class HubConnection {
     sessionOrQuery: string | number,
     body: string | Uint8Array | undefined,
     timeout: number,
-    contentType = 'text/plain'
+    contentType = 'text/plain',
+    pollController?: AbortController,
+    socketBody?: string | Uint8Array
   ): Promise<HubAnswer> {
     const fs = this.fs;
     // a request opening a session : the U and S commands (sendQueuedData, reopenSession)
     const opening = method === 'post' && fs._session_num === OPENING_SESSION;
-    const controller = typeof AbortController !== 'undefined' ? new AbortController() : undefined;
+    if (socketBody !== undefined && method === 'post' && !opening) {
+      const socket = this.socket;
+      if (socket !== null && socket.ready) {
+        try {
+          // the answers of the socket are binary
+          return readAnswer(BINARY_CONTENT_TYPE, await socket.request(socketBody, timeout));
+        } catch (error) {
+          // too large for the budget of the hub for a message : sent by POST now
+          if (!(error && (error as any).response && (error as any).response.status === 413)) throw error;
+        }
+      }
+    }
+    const controller = pollController || (typeof AbortController !== 'undefined' ? new AbortController() : undefined);
     if (controller) this.inFlight.add(controller);
     try {
       // the long poll gives its session in the X-Spinal-Session header, or in the URL (s=) to the hubs before 4.3.0
@@ -1419,6 +1698,14 @@ function classify(error: any): 'unreachable' | 'rejected' | 'malformed' | 'too_l
   // the answer of the hub : a proxy that can't reach it answers its own 500
   if (status === 500 && /^An error occurred: 'internal error'/.test(data)) return 'hub_error';
   return 'http';
+}
+
+/** bytes of a request : a text is ascii but for the strings of the program (at most 3 bytes per character) */
+function byteSize(body: string | Uint8Array, limit: number): number {
+  if (typeof body !== 'string') return body.length;
+  if (body.length * 3 <= limit) return body.length;
+  if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(body).length;
+  return body.length * 3;
 }
 
 /** the batch opening a session starts with "U user password" : the password stays out of the logs */

@@ -288,10 +288,10 @@ export class CommandWriter {
    * the loads of a resync), and the end. Undefined when a command of the program is not well formed (a load of
    * "12abc"...) : the request goes in text, and the hub refuses it as before.
    */
-  body(session: string, commands: string): Uint8Array | string | undefined {
+  body(session: string | null, commands: string): Uint8Array | string | undefined {
     try {
       if (this.format === 'json') {
-        const doc: any[] = [1, ['s', session]];
+        const doc: any[] = session === null ? [1] : [1, ['s', session]];
         for (const c of this.creJ) doc.push(c);
         for (const c of this.modJ) doc.push(c);
         textCommands(commands, (cmd) => doc.push(cmd));
@@ -300,8 +300,11 @@ export class CommandWriter {
       }
       const out = new Bytes();
       out.u8(1);
-      out.u8(CODE.s);
-      out.str(session);
+      // null : a message of the WebSocket, bound to its session
+      if (session !== null) {
+        out.u8(CODE.s);
+        out.str(session);
+      }
       out.append(this.cre);
       out.append(this.mod);
       textCommands(commands, (cmd) => binaryCommand(out, cmd));

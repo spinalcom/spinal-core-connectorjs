@@ -1,5 +1,29 @@
 # Changelog
 
+## 2.8.0 (2026-12-13)
+
+- **Channel over a WebSocket** (SpinalHub 4.6 alpha, `--websocket on`, PowerBy `websocket`) : once the session is open
+  by a POST, the connector opens a WebSocket to `/sceen/_`, sends `s <session>`, and from the ready frame gets the
+  pushes there and sends its requests there (binary or text commands, without the session) instead of a long poll and
+  a POST each. Browsers and Node 22+ (global WebSocket) ; an older Node keeps the long poll. On any close the long
+  poll takes over at once, a request without its answer is sent again by POST, the models in memory are loaded back
+  with the load-if-different hashes (`H`, in full from a hub without them : a push may be lost), and the socket is
+  opened again after 1 s, 2 s ... 60 s. `4401` : a new session ; `4409` (another socket took the session) : the long
+  poll until a new session ; an upgrade failing 3 times while the hub answers : the long poll for an hour ; `1009` :
+  the larger requests go by POST. `FileSystem.websocket` (`SPINAL_WEBSOCKET=0` : off), `spinalCore.connect(url,
+  token, { websocket: false })`, `websocket_message_max`, `websocket_idle_check`, `websocket_check_timeout` ;
+  `getConnectionStatus()` gives `channel` and `websockets` ; `lastResync.after`.
+- **Client certificates (mTLS), Node** : for a hub with native TLS asking for one (SpinalHub 4.6.3,
+  `--tls-client-cert optional|required`). `spinalCore.connect(url, token, { tls: { cert, key, ca, passphrase } })`
+  (PEM files), `FileSystem.tls` for every connection and the account commands, or `SPINAL_TLS_CERT`,
+  `SPINAL_TLS_KEY`, `SPINAL_TLS_CA`, `SPINAL_TLS_PASSPHRASE`. Every request to the hub presents it : session, long
+  poll, WebSocket (`wss`), files of the Paths, `spinalCore.auth` / `createSession`, `SpinalUserManager`. The files are
+  read again when they change (`FileSystem.tls_check_interval`, 1 s) : a renewed certificate is used by the next
+  connections without a restart ; files that can't be used keep the previous ones, logged by name, never by contents.
+  Browsers : no change (the certificates of the browser).
+- Tests : `test/mtls.test.js` (`SPINALHUB_TLS_BIN`), `test/websocket.test.js` (`SPINALHUB_WS_BIN`), and
+  `test/ports.js` to keep the tests in a range of ports (`SPINAL_TEST_PORTS`).
+
 ## 2.7.3 (2026-12-13)
 
 What a hub (or a man in the middle of a plain HTTP connection) sends can no longer:
