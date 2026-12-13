@@ -109,6 +109,11 @@ interface Unanswered {
  * @class HubConnection
  */
 export class HubConnection {
+  /**
+   * the hub said, in the answer opening the current session, that it answers in the format asked (binary or JSON,
+   * SpinalHub 4.4.0) : a JavaScript answer is refused until the next session (checkJavaScriptAnswer)
+   */
+  private answersAsAsked = false;
   private state: ConnectionState = 'connecting';
   private since = Date.now();
   private disconnections = 0;
@@ -264,6 +269,23 @@ export class HubConnection {
     this.onSessionRejected(session, error);
   }
 
+  /**
+   * A JavaScript answer is run with eval : whatever the hub (or a man in the middle of a plain HTTP connection) writes
+   * runs in the program. It is refused, not run, with FileSystem.strict_answers, or when the connector asked for binary
+   * or JSON and the hub said, in the answer opening the session, that it answers them. Thrown like a hub that does
+   * not answer : the request is tried again later, the program keeps running with what it has in memory.
+   */
+  private checkJavaScriptAnswer(asks: boolean): void {
+    let why: string | undefined;
+    if (FileSystem.strict_answers) {
+      why = 'FileSystem.strict_answers (SPINAL_STRICT_ANSWERS=1) refuses every JavaScript answer';
+    } else if (asks && this.answersAsAsked) {
+      why = `the hub said it answers ${FileSystem.answer_format} when the session opened`;
+    }
+    if (why === undefined) return;
+    throw new Error(`a JavaScript answer of the hub was refused, not run : ${why}`);
+  }
+
   /** the version of the hub, from the PowerBy header of an answer ("SpinalHub v4.3.0") */
   noteHubVersion(powerBy: unknown): void {
     if (typeof powerBy !== 'string') return;
@@ -360,7 +382,7 @@ export class HubConnection {
         ? 'application/x-spinal-commands'
         : 'application/json';
     if (opening) fs._session_num = OPENING_SESSION;
-    if (FileSystem._disp) console.log('sent ->', typeof body === 'string' ? body : `${body.length} bytes of binary commands`);
+    if (FileSystem._disp) console.log('sent ->', typeof body === 'string' ? hidePassword(body) : `${body.length} bytes of binary commands`);
     const attempt: Unanswered = {
       batch,
       written: resent ? resent.written : written.length,
@@ -1084,6 +1106,8 @@ export class HubConnection {
     contentType = 'text/plain'
   ): Promise<HubAnswer> {
     const fs = this.fs;
+    // a request opening a session : the U and S commands (sendQueuedData, reopenSession)
+    const opening = method === 'post' && fs._session_num === OPENING_SESSION;
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : undefined;
     if (controller) this.inFlight.add(controller);
     try {
@@ -1129,7 +1153,11 @@ export class HubConnection {
             })
           : await fs._axiosInst.get<ArrayBuffer | string>(url, { ...config, headers: { ...poll.headers, ...askHeaders } });
       this.noteHubVersion(response.headers?.powerby);
-      return readAnswer(response.headers?.['content-type'], response.data as any);
+      // the answer opening a session says whether the hub answers in the format asked (SpinalHub 4.4.0)
+      if (opening) this.answersAsAsked = asks && fs._hub_reads_commands();
+      const answer = readAnswer(response.headers?.['content-type'], response.data as any);
+      if (typeof answer === 'string') this.checkJavaScriptAnswer(asks);
+      return answer;
     } finally {
       if (controller) this.inFlight.delete(controller);
     }
@@ -1391,6 +1419,11 @@ function classify(error: any): 'unreachable' | 'rejected' | 'malformed' | 'too_l
   // the answer of the hub : a proxy that can't reach it answers its own 500
   if (status === 500 && /^An error occurred: 'internal error'/.test(data)) return 'hub_error';
   return 'http';
+}
+
+/** the batch opening a session starts with "U user password" : the password stays out of the logs */
+function hidePassword(body: string): string {
+  return body.replace(/^U (\S+) \S+ /, 'U $1 *** ');
 }
 
 function describe(error: any): string {

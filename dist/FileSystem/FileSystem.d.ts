@@ -99,6 +99,20 @@ export declare class FileSystem {
      */
     static answer_format: AnswerFormat;
     /**
+     * Refuses every answer of the hub in JavaScript (the answers of the hubs before 4.4.0, run with eval) : only the
+     * binary and JSON answers of SpinalHub 4.4.0 and later are applied. A hub (or a man in the middle of a plain HTTP
+     * connection) can then no longer make the program run code. Off by default : most hubs still answer JavaScript.
+     * In Node, the environment variable SPINAL_STRICT_ANSWERS=1 turns it on.
+     *
+     * Off, a JavaScript answer is still refused when the connector asked for binary or JSON (answer_format) and the
+     * hub said, in the answer opening the session, that it answers them (SpinalHub 4.4.0 and later).
+     * @static
+     * @type {boolean}
+     * @default false (true with SPINAL_STRICT_ANSWERS=1)
+     * @memberof FileSystem
+     */
+    static strict_answers: boolean;
+    /**
      * the format of the requests to the hubs that read it (SpinalHub 4.4.0 and later; text to the others) : binary
      * (the default, the smallest and fastest to write), json (readable in the network tab while debugging), text
      * @static
@@ -782,6 +796,29 @@ export declare class FileSystem {
      * @memberof FileSystem
      */
     static _tmp_id_to_real(tmp_id: number, res: number): Promise<void>;
+    /** the classes made for the model types the hub names and the program did not register (see _unknown_type_class) */
+    private static _unknown_types;
+    /** the JavaScript words a type name registered in spinal can't be */
+    private static readonly _reserved_words;
+    /**
+     * a type name that is a plain JavaScript identifier (not a reserved word, not a member of every object, at most 128
+     * characters) : the class made for it is registered in spinal, as before
+     */
+    static _plain_type_name(name: string): boolean;
+    /** a class of model (or a process) : a function whose prototype has add_attr / onchange */
+    private static _is_model_class;
+    /**
+     * the class of the type a hub names : one the program registered (register_models, or a model class in spinal),
+     * else the one made for it before, undefined if none. Only own entries : a name like "constructor" or
+     * "toString" finds nothing.
+     */
+    static _model_class(name: string): any;
+    /**
+     * The class of a type the hub names and the program did not register : a Model whose class is named after it.
+     * Never made from the text of the hub (no eval / new Function) : the name of a hub can't run code. A plain name is
+     * registered in spinal as before ; any other (a hub sending "A/ ** /extends(...)") is kept aside, with a warning.
+     */
+    private static _unknown_type_class;
     private static _create_model_by_name;
     /**
      * @deprecated

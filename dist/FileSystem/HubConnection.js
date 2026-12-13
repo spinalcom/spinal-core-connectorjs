@@ -155,6 +155,11 @@ var HubConnection = /** @class */ (function () {
         this.fs = fs;
         this.userid = userid;
         this.password = password;
+        /**
+         * the hub said, in the answer opening the current session, that it answers in the format asked (binary or JSON,
+         * SpinalHub 4.4.0) : a JavaScript answer is refused until the next session (checkJavaScriptAnswer)
+         */
+        this.answersAsAsked = false;
         this.state = 'connecting';
         this.since = Date.now();
         this.disconnections = 0;
@@ -284,6 +289,24 @@ var HubConnection = /** @class */ (function () {
     HubConnection.prototype.rejectedByHub = function (session, error) {
         this.onSessionRejected(session, error);
     };
+    /**
+     * A JavaScript answer is run with eval : whatever the hub (or a man in the middle of a plain HTTP connection) writes
+     * runs in the program. It is refused, not run, with FileSystem.strict_answers, or when the connector asked for binary
+     * or JSON and the hub said, in the answer opening the session, that it answers them. Thrown like a hub that does
+     * not answer : the request is tried again later, the program keeps running with what it has in memory.
+     */
+    HubConnection.prototype.checkJavaScriptAnswer = function (asks) {
+        var why;
+        if (FileSystem_1.FileSystem.strict_answers) {
+            why = 'FileSystem.strict_answers (SPINAL_STRICT_ANSWERS=1) refuses every JavaScript answer';
+        }
+        else if (asks && this.answersAsAsked) {
+            why = "the hub said it answers ".concat(FileSystem_1.FileSystem.answer_format, " when the session opened");
+        }
+        if (why === undefined)
+            return;
+        throw new Error("a JavaScript answer of the hub was refused, not run : ".concat(why));
+    };
     /** the version of the hub, from the PowerBy header of an answer ("SpinalHub v4.3.0") */
     HubConnection.prototype.noteHubVersion = function (powerBy) {
         if (typeof powerBy !== 'string')
@@ -385,7 +408,7 @@ var HubConnection = /** @class */ (function () {
                         if (opening)
                             fs._session_num = OPENING_SESSION;
                         if (FileSystem_1.FileSystem._disp)
-                            console.log('sent ->', typeof body === 'string' ? body : "".concat(body.length, " bytes of binary commands"));
+                            console.log('sent ->', typeof body === 'string' ? hidePassword(body) : "".concat(body.length, " bytes of binary commands"));
                         attempt = {
                             batch: batch,
                             written: resent ? resent.written : written.length,
@@ -1308,11 +1331,12 @@ var HubConnection = /** @class */ (function () {
         var _a, _b;
         if (contentType === void 0) { contentType = 'text/plain'; }
         return __awaiter(this, void 0, void 0, function () {
-            var fs, controller, poll, query, inUrl, format, asks, params, loadsInChannel, url, askHeaders, config, response, _c;
+            var fs, opening, controller, poll, query, inUrl, format, asks, params, loadsInChannel, url, askHeaders, config, response, _c, answer;
             return __generator(this, function (_d) {
                 switch (_d.label) {
                     case 0:
                         fs = this.fs;
+                        opening = method === 'post' && fs._session_num === OPENING_SESSION;
                         controller = typeof AbortController !== 'undefined' ? new AbortController() : undefined;
                         if (controller)
                             this.inFlight.add(controller);
@@ -1352,7 +1376,13 @@ var HubConnection = /** @class */ (function () {
                     case 5:
                         response = _c;
                         this.noteHubVersion((_a = response.headers) === null || _a === void 0 ? void 0 : _a.powerby);
-                        return [2 /*return*/, (0, HubAnswer_1.readAnswer)((_b = response.headers) === null || _b === void 0 ? void 0 : _b['content-type'], response.data)];
+                        // the answer opening a session says whether the hub answers in the format asked (SpinalHub 4.4.0)
+                        if (opening)
+                            this.answersAsAsked = asks && fs._hub_reads_commands();
+                        answer = (0, HubAnswer_1.readAnswer)((_b = response.headers) === null || _b === void 0 ? void 0 : _b['content-type'], response.data);
+                        if (typeof answer === 'string')
+                            this.checkJavaScriptAnswer(asks);
+                        return [2 /*return*/, answer];
                     case 6:
                         if (controller)
                             this.inFlight["delete"](controller);
@@ -1690,6 +1720,10 @@ function classify(error) {
     if (status === 500 && /^An error occurred: 'internal error'/.test(data))
         return 'hub_error';
     return 'http';
+}
+/** the batch opening a session starts with "U user password" : the password stays out of the logs */
+function hidePassword(body) {
+    return body.replace(/^U (\S+) \S+ /, 'U $1 *** ');
 }
 function describe(error) {
     var _a;

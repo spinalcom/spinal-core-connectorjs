@@ -22,7 +22,9 @@
  * <http://resources.spinalcom.com/licenses.pdf>.
  */
 
+import axios from 'axios';
 import { FileSystem } from '../FileSystem/FileSystem';
+import { HUB_MAX_REDIRECTS, hubRedirectGuard } from './hubRedirect';
 
 export type HTTP_METHOD = 'GET' | 'POST';
 
@@ -54,6 +56,37 @@ export function sendXhr(
     path = `${parsedOpt.protocol}//${url}${port ? ':' + port : ''}${command}`;
   } else if (FileSystem.CONNECTOR_TYPE === 'Browser') {
     path = command;
+  }
+  if (FileSystem.CONNECTOR_TYPE === 'Node' && !FileSystem.is_cordova) {
+    // in Node, only the upgrade to https of the same host is followed, once (hubRedirectGuard) : xhr2 followed every
+    // redirect, with the headers (the token of createSession); a refused 3xx is rejected with its status
+    const guard = hubRedirectGuard(path, httpMethod);
+    let redirectStatus: number | undefined;
+    return axios
+      .request({
+        url: path,
+        method: httpMethod,
+        headers: header,
+        data: body,
+        maxRedirects: HUB_MAX_REDIRECTS,
+        beforeRedirect: (options: Record<string, any>, response: { statusCode?: number }): void => {
+          redirectStatus = response && response.statusCode;
+          guard(options, response);
+        },
+        responseType: 'text',
+        transformResponse: [(data: any): any => data],
+        validateStatus: (): boolean => true,
+      })
+      .then(
+        (response): string => {
+          if (response.status !== 200) throw response.status;
+          return typeof response.data === 'string' ? response.data : String(response.data);
+        },
+        (error: any): never => {
+          // a redirect refused : its status ; no answer (unreachable) : status 0, as xhr2 gave
+          throw error?.response?.status ?? redirectStatus ?? 0;
+        }
+      );
   }
   return new Promise((resolve, reject): void => {
     const xhr_object = FileSystem._my_xml_http_request();
