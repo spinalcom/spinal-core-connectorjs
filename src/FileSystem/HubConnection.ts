@@ -120,6 +120,8 @@ export class HubConnection {
 
   // current wait between two attempts, 0 while the hub answers
   private retryDelay = 0;
+  /** the wait after the last refusal of the credentials (0: none since the last session opened) */
+  private loginDelay = 0;
   // no data is sent before this date
   private retryAt = 0;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -577,14 +579,17 @@ export class HubConnection {
     if (opening) {
       fs._data_to_send = attempt.batch + fs._data_to_send;
       // typically the hub is not up yet
-      this.noteFailure(
-        error,
-        kind === 'rejected'
-          ? `the hub refused the credentials of user ${this.userid}`
-          : 'cannot open a session with the hub'
-      );
+      if (kind === 'rejected') {
+        // a wrong password: tried again later, not at once (it does not become right by retrying)
+        const delay = this.loginDelayNext();
+        this.noteFailure(error, `the hub refused the credentials of user ${this.userid}, next try in ${seconds(delay)}`);
+        if (this.waitedTooLong()) return this.giveUp(4);
+        this.backOff(delay);
+        return;
+      }
+      this.noteFailure(error, 'cannot open a session with the hub');
       if (this.waitedTooLong()) return this.giveUp(4);
-      this.backOff();
+      this.backOff(retryAfter(error));
       return;
     }
     if (session !== fs._session_num) {
@@ -741,12 +746,16 @@ export class HubConnection {
         this.fs._session_num = OPENING_SESSION;
         this.noteFailure(new Error('no session in the answer'), 'cannot open a new session');
       } catch (error) {
-        this.noteFailure(
-          error,
-          classify(error) === 'rejected'
-            ? `the hub refused the credentials of user ${this.userid}`
-            : 'cannot open a new session with the hub'
-        );
+        if (classify(error) === 'rejected') {
+          // a wrong password (changed on the hub meanwhile): tried again later, not at once
+          const delay = this.loginDelayNext();
+          this.noteFailure(error, `the hub refused the credentials of user ${this.userid}, next try in ${seconds(delay)}`);
+          await waitTimeout(this.backOff(delay));
+          continue;
+        }
+        this.noteFailure(error, 'cannot open a new session with the hub');
+        await waitTimeout(this.backOff(retryAfter(error)));
+        continue;
       }
       await waitTimeout(this.backOff());
     }
@@ -981,6 +990,7 @@ export class HubConnection {
   }
 
   private sessionOpened(changedMeanwhile?: number): void {
+    this.loginDelay = 0;
     this.sessionsOpened++;
     // the hub may have been replaced (its version is read again from its answers)
     this.commandsRefused = false;
@@ -1028,14 +1038,21 @@ export class HubConnection {
     FileSystem.onConnectionError(code);
   }
 
-  /** grows the wait before the next attempt, returns it */
-  private backOff(): number {
+  /** the wait after a refusal of the credentials: login_retry_delay, doubled at each one up to login_retry_max_delay */
+  private loginDelayNext(): number {
+    const first = Math.max(500, FileSystem.login_retry_delay);
+    this.loginDelay = Math.min(Math.max(first, FileSystem.login_retry_max_delay), this.loginDelay ? this.loginDelay * 2 : first);
+    return this.loginDelay;
+  }
+
+  /** grows the wait before the next attempt (at least atLeast ms), returns it */
+  private backOff(atLeast = 0): number {
     this.retryDelay = Math.min(
       Math.max(500, FileSystem.reconnect_max_delay),
       this.retryDelay ? this.retryDelay * 2 : 500
     );
     // spread the attempts of the programs reconnecting to the same hub
-    const delay = this.retryDelay * (0.8 + Math.random() * 0.4);
+    const delay = Math.max(atLeast, this.retryDelay) * (0.8 + Math.random() * 0.4);
     this.retryAt = Date.now() + delay;
     this.scheduleRetry();
     return delay;
@@ -1391,6 +1408,14 @@ function classify(error: any): 'unreachable' | 'rejected' | 'malformed' | 'too_l
   // the answer of the hub : a proxy that can't reach it answers its own 500
   if (status === 500 && /^An error occurred: 'internal error'/.test(data)) return 'hub_error';
   return 'http';
+}
+
+/** the wait in ms a busy hub or proxy asks for (503 Retry-After in seconds), 0 when none (at most 5 minutes) */
+function retryAfter(error: any): number {
+  const headers = error?.response?.headers;
+  const value = headers && (typeof headers.get === 'function' ? headers.get('retry-after') : headers['retry-after']);
+  const s = Number(value);
+  return Number.isFinite(s) && s > 0 ? Math.min(s, 300) * 1000 : 0;
 }
 
 function describe(error: any): string {
