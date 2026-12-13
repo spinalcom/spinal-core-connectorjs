@@ -298,10 +298,10 @@ var Model = /** @class */ (function () {
                 this[name] = instanceOfModel;
             }
             else {
+                Model._check_attribute_name(name, this);
                 if (this[name] != null) {
                     console.error("attribute ".concat(name, " already exists in ").concat(ModelProcessManager_1.ModelProcessManager.get_object_class(this)));
                 }
-                Model._check_attribute_name(name);
                 FileSystem_1.FileSystem.before_change(this);
                 var model = ModelProcessManager_1.ModelProcessManager.conv(instanceOfModel);
                 if (!ModelArrays_1.ModelArrays.hasParent(model, this))
@@ -324,24 +324,64 @@ var Model = /** @class */ (function () {
         }
     };
     /**
-     * remove attribute named name
-     * @param {string} name
-     * @param {boolean} [signal_change=true]
+     * why the attribute name can't be used, undefined when it can :
+     * - a name the hub can't store : it is written as is in the commands (C id name:id,...) and in the answers of the
+     *   hub ("name":FSo[id]). A space made the whole request malformed, a comma or a colon gave other attributes
+     * - a name that would replace a member of the model : __proto__, constructor, prototype, a field of the connector
+     *   (_parents, _server_id, model_id...), a method of its class or of Model / Lst (set_or_push, trim,
+     *   destructor, mod_attr, toString...), a field its class set. An attribute it already has stays usable.
+     * @static
+     * @param {Model | undefined} model the model taking the attribute (undefined : the characters only)
+     * @param {string | number} name
+     * @return {*}  {(string | undefined)}
      * @memberof Model
      */
+    Model._attribute_name_refusal = function (model, name) {
+        var key = String(name);
+        if (/[\s,:"\\]/.test(key))
+            return "can't be stored on the hub : no space, comma, colon, quote or backslash";
+        if (Model._reserved_attribute_names.indexOf(key) >= 0)
+            return 'is a member of every model';
+        if (model == null || model._attribute_names.indexOf(key) >= 0)
+            return undefined;
+        if (Object.prototype.hasOwnProperty.call(model, key)) {
+            // a field declared by its class and not set yet takes the attribute
+            return model[key] == null ? undefined : 'is a field of this model';
+        }
+        if (key in model)
+            return "is a member of ".concat(ModelProcessManager_1.ModelProcessManager.get_object_class(model));
+        return undefined;
+    };
     /**
-     * throws for a name the hub can't store : it is written as is in the commands (C id name:id,...) and in the
-     * answers of the hub ("name":FSo[id]). A space made the whole request malformed, a comma or a colon gave
-     * other attributes
+     * throws for a name an attribute can't have (see _attribute_name_refusal)
      * @private
      * @static
      * @param {string | number} name
+     * @param {Model} [model]
      * @memberof Model
      */
-    Model._check_attribute_name = function (name) {
-        if (/[\s,:"\\]/.test(String(name))) {
-            throw new Error("attribute name ".concat(JSON.stringify(name), " can't be stored on the hub : no space, comma, colon, quote or backslash"));
+    Model._check_attribute_name = function (name, model) {
+        var why = Model._attribute_name_refusal(model, name);
+        if (why !== undefined) {
+            throw new Error("attribute name ".concat(JSON.stringify(name), " ").concat(why));
         }
+    };
+    /**
+     * the attributes of a map (set_attr, an answer of the hub) a model can take ; the others are left out, with a
+     * warning, so that the rest of the answer still applies
+     * @private
+     */
+    Model.prototype._attribute_name_taken = function (name) {
+        var why = Model._attribute_name_refusal(this, name);
+        if (why === undefined)
+            return true;
+        var type = ModelProcessManager_1.ModelProcessManager.get_object_class(this);
+        var key = "".concat(type, " ").concat(name);
+        if (!Model._refused_names_told[key]) {
+            Model._refused_names_told[key] = true;
+            console.warn("[model] attribute ".concat(JSON.stringify(String(name).slice(0, 80)), " of a ").concat(type, " ignored : the name ").concat(why));
+        }
+        return false;
     };
     Model.prototype.rem_attr = function (name, signal_change) {
         if (signal_change === void 0) { signal_change = true; }
@@ -384,12 +424,15 @@ var Model = /** @class */ (function () {
      */
     Model.prototype.set_attr = function (instanceOfModel) {
         var _this = this;
-        // new ones / updates
+        // new ones / updates : its own keys only (the "__proto__" of a literal is no attribute), and none replacing a
+        // member of the model (_attribute_name_refusal)
+        var has = function (key) { return Object.prototype.hasOwnProperty.call(instanceOfModel, key); };
         for (var k in instanceOfModel) {
-            this.mod_attr(k, instanceOfModel[k]);
+            if (has(k) && this._attribute_name_taken(k))
+                this.mod_attr(k, instanceOfModel[k]);
         }
         this._attribute_names
-            .filter(function (attrName) { return instanceOfModel[attrName] == null; })
+            .filter(function (attrName) { return !has(attrName) || instanceOfModel[attrName] == null; })
             .forEach(function (attrName) { return _this.rem_attr(attrName); });
     };
     /**
@@ -700,6 +743,8 @@ var Model = /** @class */ (function () {
                 for (var _c = __values(str.split(',')), _d = _c.next(); !_d.done; _d = _c.next()) {
                     var spl = _d.value;
                     var _e = __read(spl.split(':'), 2), attr = _e[0], k_id = _e[1];
+                    if (!this._attribute_name_taken(attr))
+                        continue;
                     used[attr] = true;
                     var model = this[attr];
                     if (map[k_id].buff != null) {
@@ -820,6 +865,32 @@ var Model = /** @class */ (function () {
         return map;
     };
     Model._constructorName = 'Model';
+    /**
+     * remove attribute named name
+     * @param {string} name
+     * @param {boolean} [signal_change=true]
+     * @memberof Model
+     */
+    /**
+     * names no attribute takes: they would replace a field every model has, or its prototype
+     * (an answer of the hub giving one is not applied, see set_attr)
+     * @private
+     * @static
+     */
+    Model._reserved_attribute_names = [
+        '__proto__',
+        'constructor',
+        'prototype',
+        '_attribute_names',
+        'model_id',
+        '_processes',
+        '_parents',
+        '_par',
+        '_date_last_modification',
+        '_server_id',
+    ];
+    /** the attribute names refused in what the hub sent, written once each */
+    Model._refused_names_told = Object.create(null);
     return Model;
 }());
 exports.Model = Model;

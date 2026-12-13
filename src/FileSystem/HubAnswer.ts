@@ -114,6 +114,15 @@ export function readAnswer(contentType: unknown, body: ArrayBuffer | Uint8Array 
   return text;
 }
 
+/**
+ * attrs[key] = value, "__proto__" included : an own key (refused by Model.set_attr, with a warning), never the
+ * prototype of attrs
+ */
+function ownKey(attrs: { [key: string]: any }, key: string, value: any): void {
+  if (key === '__proto__') Object.defineProperty(attrs, key, { value, enumerable: true, writable: true, configurable: true });
+  else attrs[key] = value;
+}
+
 const TWO_32 = 4294967296;
 const TWO_53 = 9007199254740992;
 // exact doubles
@@ -297,8 +306,7 @@ export function applyBinary(data: Uint8Array, target: AnswerTarget): number {
         const n = uv();
         const attrs: { [key: string]: any } = {};
         for (let i = 0; i < n; i++) {
-          const key = str();
-          attrs[key] = target.model(uv());
+          ownKey(attrs, str(), target.model(uv()));
         }
         const m = model(id);
         if (m) m.set_attr(attrs);
@@ -496,7 +504,7 @@ export function applyJson(doc: any, target: AnswerTarget): number {
       case 'A': {
         const attrs: { [key: string]: any } = {};
         const given = e[3] || {};
-        for (const key in given) if (Object.prototype.hasOwnProperty.call(given, key)) attrs[key] = target.model(given[key]);
+        for (const key in given) if (Object.prototype.hasOwnProperty.call(given, key)) ownKey(attrs, key, target.model(given[key]));
         m.set_attr(attrs);
         break;
       }

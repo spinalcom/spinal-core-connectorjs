@@ -99,6 +99,7 @@ exports.__esModule = true;
 exports._fileSize = exports.pathFileRequest = exports.pathFileUrl = exports.savePathAs = exports.downloadPathBlob = exports.downloadPath = exports.uploadPath = exports.PathTransferError = void 0;
 var FileSystem_1 = require("./FileSystem");
 var getUrlPath_1 = require("../Utils/getUrlPath");
+var hubRedirect_1 = require("../Utils/hubRedirect");
 var waitTimeout_1 = require("../Utils/waitTimeout");
 /** a download or an upload that stopped for good */
 var PathTransferError = /** @class */ (function (_super) {
@@ -242,7 +243,8 @@ var UPLOAD_CHUNK = 65536;
  * counts the bytes it buffered, the whole file at once : its progress jumped to the end at the start, and the stall
  * timeout stopped slow uploads that were going well.
  */
-function nodePut(fs, url, headers, file, signal, onSent) {
+function nodePut(fs, url, headers, file, signal, onSent, hops) {
+    if (hops === void 0) { hops = 0; }
     var secure = /^https:/.test(url);
     var lib = secure ? require('https') : require('http');
     var all = __assign(__assign({}, headers), { 'Content-Length': String(file.length) });
@@ -264,6 +266,23 @@ function nodePut(fs, url, headers, file, signal, onSent) {
             res.on('error', fail);
             res.on('end', function () {
                 var status = res.statusCode;
+                // the upgrade to https of the same host, once (hubRedirectGuard) : the file is sent again there
+                var location = res.headers && res.headers.location;
+                if (status >= 300 && status < 400 && location && hops < hubRedirect_1.HUB_MAX_REDIRECTS && !settled) {
+                    var to = void 0;
+                    try {
+                        to = new URL(String(location), url);
+                    }
+                    catch (error) {
+                        to = undefined;
+                    }
+                    if (to && (0, hubRedirect_1.hubRedirectRefusal)(url, to, 'PUT', status) === undefined) {
+                        settled = true;
+                        req.destroy();
+                        resolve(nodePut(fs, to.href, headers, file, signal, onSent, hops + 1));
+                        return;
+                    }
+                }
                 if (status >= 200 && status < 300) {
                     if (!settled) {
                         settled = true;

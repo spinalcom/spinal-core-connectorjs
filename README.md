@@ -289,6 +289,38 @@ throwaway hub, and the batches of changes sent to it through a proxy that
 delays or refuses them. The hub is started on free ports with an empty
 database : set `SPINALHUB_BIN` to a spinalhub binary.
 
+## What a hub can make the program do
+
+The connector treats what a hub answers as data, except the JavaScript answers of the hubs before 4.4.0, which are
+run with `eval`. Since 2.7.3 :
+
+- **JavaScript answers** : a hub that says, in the answer opening the session, that it answers in binary or JSON
+  (SpinalHub 4.4.0 and later) gets its JavaScript answers refused until the next session : they are not run, the
+  request is tried again later, as when the hub does not answer. A hub before 4.4.0 still answers JavaScript, run
+  as before. To refuse every JavaScript answer (every hub of the program is 4.4.0 or later, answering binary or
+  JSON) :
+
+  ```js
+  FileSystem.strict_answers = true; // or SPINAL_STRICT_ANSWERS=1 in the environment (Node)
+  ```
+
+  Without it, a hub that pretends to be older than 4.4.0 from the start of a session, or a man in the middle of a
+  plain HTTP connection, can still make the program run JavaScript : use HTTPS, and `strict_answers` once the hubs
+  are 4.4.0 or later.
+- **type names** : a type the program did not register becomes a `Model` whose class has that name ; the name is
+  never run as code. A name that is not a plain identifier is not registered in `spinal` (a warning says so).
+- **attribute names** : an attribute can't be named `__proto__`, `constructor`, `prototype`, like a field of the
+  connector (`_parents`, `_server_id`, `model_id`...) or like a member of the model (`set_or_push`, `trim`,
+  `destructor`, `mod_attr`, `toString`, `set`, `get`, `size`...). `add_attr` throws for such a name ; in what
+  the hub sends, the attribute is left out, with a warning, and the rest applies.
+- **redirects** : a request to the hub (session, long poll, files, account commands in Node) follows one redirect
+  only : the upgrade to https of the same host (`http://<host>/` behind a gateway answering `https://<host>/`, port
+  80 to 443 or the same port given ; a POST or a PUT only on a 307 / 308, which keep its body). Any other redirect
+  (another host, https to http, another port, a second hop) is an error of the request : it sent the request again
+  there with its body (the `U user password` opening a session). In a browser the redirects are followed by the
+  browser itself.
+- the password of the hub is no longer in the `sent ->` lines of `FileSystem._disp`.
+
 ## API Documentation
 
 https://spinalcom.github.io/spinal-core-connectorjs/

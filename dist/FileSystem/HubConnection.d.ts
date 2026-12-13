@@ -25,6 +25,11 @@ export declare class HubConnection {
     private readonly fs;
     private readonly userid?;
     private readonly password?;
+    /**
+     * the hub said, in the answer opening the current session, that it answers in the format asked (binary or JSON,
+     * SpinalHub 4.4.0) : a JavaScript answer is refused until the next session (checkJavaScriptAnswer)
+     */
+    private answersAsAsked;
     private state;
     private since;
     private disconnections;
@@ -99,6 +104,13 @@ export declare class HubConnection {
      * restart. A new session is opened, as for the long poll.
      */
     rejectedByHub(session: unknown, error: any): void;
+    /**
+     * A JavaScript answer is run with eval : whatever the hub (or a man in the middle of a plain HTTP connection) writes
+     * runs in the program. It is refused, not run, with FileSystem.strict_answers, or when the connector asked for binary
+     * or JSON and the hub said, in the answer opening the session, that it answers them. Thrown like a hub that does
+     * not answer : the request is tried again later, the program keeps running with what it has in memory.
+     */
+    private checkJavaScriptAnswer;
     /** the version of the hub, from the PowerBy header of an answer ("SpinalHub v4.3.0") */
     noteHubVersion(powerBy: unknown): void;
     /** the answer to a load if different (H): the branches the hub has the same */

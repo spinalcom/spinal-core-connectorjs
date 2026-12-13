@@ -101,6 +101,16 @@ function readAnswer(contentType, body) {
     return text;
 }
 exports.readAnswer = readAnswer;
+/**
+ * attrs[key] = value, "__proto__" included : an own key (refused by Model.set_attr, with a warning), never the
+ * prototype of attrs
+ */
+function ownKey(attrs, key, value) {
+    if (key === '__proto__')
+        Object.defineProperty(attrs, key, { value: value, enumerable: true, writable: true, configurable: true });
+    else
+        attrs[key] = value;
+}
 var TWO_32 = 4294967296;
 var TWO_53 = 9007199254740992;
 // exact doubles
@@ -308,8 +318,7 @@ function applyBinary(data, target) {
                 var n = uv();
                 var attrs = {};
                 for (var i = 0; i < n; i++) {
-                    var key = str();
-                    attrs[key] = target.model(uv());
+                    ownKey(attrs, str(), target.model(uv()));
                 }
                 var m = model(id);
                 if (m)
@@ -621,7 +630,7 @@ function applyJson(doc, target) {
                     var given = e[3] || {};
                     for (var key in given)
                         if (Object.prototype.hasOwnProperty.call(given, key))
-                            attrs[key] = target.model(given[key]);
+                            ownKey(attrs, key, target.model(given[key]));
                     m.set_attr(attrs);
                     break;
                 }

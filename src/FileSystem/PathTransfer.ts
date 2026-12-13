@@ -25,6 +25,7 @@
 import type { Path } from './Models/Path';
 import { FileSystem } from './FileSystem';
 import { getUrlPath } from '../Utils/getUrlPath';
+import { HUB_MAX_REDIRECTS, hubRedirectRefusal } from '../Utils/hubRedirect';
 import { waitTimeout } from '../Utils/waitTimeout';
 
 /**
@@ -184,7 +185,8 @@ function nodePut(
   headers: { [name: string]: string },
   file: Uint8Array,
   signal: AbortSignal,
-  onSent: (sent: number) => void
+  onSent: (sent: number) => void,
+  hops: number = 0
 ): Promise<{ status: number; headers: any }> {
   const secure = /^https:/.test(url);
   const lib = secure ? require('https') : require('http');
@@ -208,6 +210,22 @@ function nodePut(
         res.on('error', fail);
         res.on('end', (): void => {
           const status: number = res.statusCode;
+          // the upgrade to https of the same host, once (hubRedirectGuard) : the file is sent again there
+          const location = res.headers && res.headers.location;
+          if (status >= 300 && status < 400 && location && hops < HUB_MAX_REDIRECTS && !settled) {
+            let to: URL | undefined;
+            try {
+              to = new URL(String(location), url);
+            } catch (error) {
+              to = undefined;
+            }
+            if (to && hubRedirectRefusal(url, to, 'PUT', status) === undefined) {
+              settled = true;
+              req.destroy();
+              resolve(nodePut(fs, to.href, headers, file, signal, onSent, hops + 1));
+              return;
+            }
+          }
           if (status >= 200 && status < 300) {
             if (!settled) {
               settled = true;

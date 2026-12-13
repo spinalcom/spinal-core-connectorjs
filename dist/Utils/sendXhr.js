@@ -24,7 +24,9 @@
  */
 exports.__esModule = true;
 exports.sendXhr = void 0;
+var axios_1 = require("axios");
 var FileSystem_1 = require("../FileSystem/FileSystem");
+var hubRedirect_1 = require("./hubRedirect");
 function sendXhr(options, command, httpMethod, header, body) {
     var path = '';
     var parsedOpt = typeof options === 'string' ? new URL(options) : options;
@@ -35,6 +37,36 @@ function sendXhr(options, command, httpMethod, header, body) {
     }
     else if (FileSystem_1.FileSystem.CONNECTOR_TYPE === 'Browser') {
         path = command;
+    }
+    if (FileSystem_1.FileSystem.CONNECTOR_TYPE === 'Node' && !FileSystem_1.FileSystem.is_cordova) {
+        // in Node, only the upgrade to https of the same host is followed, once (hubRedirectGuard) : xhr2 followed every
+        // redirect, with the headers (the token of createSession); a refused 3xx is rejected with its status
+        var guard_1 = (0, hubRedirect_1.hubRedirectGuard)(path, httpMethod);
+        var redirectStatus_1;
+        return axios_1["default"]
+            .request({
+            url: path,
+            method: httpMethod,
+            headers: header,
+            data: body,
+            maxRedirects: hubRedirect_1.HUB_MAX_REDIRECTS,
+            beforeRedirect: function (options, response) {
+                redirectStatus_1 = response && response.statusCode;
+                guard_1(options, response);
+            },
+            responseType: 'text',
+            transformResponse: [function (data) { return data; }],
+            validateStatus: function () { return true; }
+        })
+            .then(function (response) {
+            if (response.status !== 200)
+                throw response.status;
+            return typeof response.data === 'string' ? response.data : String(response.data);
+        }, function (error) {
+            var _a, _b, _c;
+            // a redirect refused : its status ; no answer (unreachable) : status 0, as xhr2 gave
+            throw (_c = (_b = (_a = error === null || error === void 0 ? void 0 : error.response) === null || _a === void 0 ? void 0 : _a.status) !== null && _b !== void 0 ? _b : redirectStatus_1) !== null && _c !== void 0 ? _c : 0;
+        });
     }
     return new Promise(function (resolve, reject) {
         var xhr_object = FileSystem_1.FileSystem._my_xml_http_request();
