@@ -22,6 +22,21 @@
  * with this file. If not, see
  * <http://resources.spinalcom.com/licenses.pdf>.
  */
+var __extends = (this && this.__extends) || (function () {
+    var extendStatics = function (d, b) {
+        extendStatics = Object.setPrototypeOf ||
+            ({ __proto__: [] } instanceof Array && function (d, b) { d.__proto__ = b; }) ||
+            function (d, b) { for (var p in b) if (Object.prototype.hasOwnProperty.call(b, p)) d[p] = b[p]; };
+        return extendStatics(d, b);
+    };
+    return function (d, b) {
+        if (typeof b !== "function" && b !== null)
+            throw new TypeError("Class extends value " + String(b) + " is not a constructor or null");
+        extendStatics(d, b);
+        function __() { this.constructor = d; }
+        d.prototype = b === null ? Object.create(b) : (__.prototype = b.prototype, new __());
+    };
+})();
 var __assign = (this && this.__assign) || function () {
     __assign = Object.assign || function(t) {
         for (var s, i = 1, n = arguments.length; i < n; i++) {
@@ -106,6 +121,7 @@ var Directory_1 = require("./Models/Directory");
 var HubConnection_1 = require("./HubConnection");
 var ModelTable_1 = require("./ModelTable");
 var axios_1 = require("axios");
+var hubRedirect_1 = require("../Utils/hubRedirect");
 var SpinalEventEmitter_1 = require("../Utils/SpinalEventEmitter");
 var debounce = require("lodash.debounce");
 var EventConnectorJS;
@@ -170,7 +186,24 @@ var FileSystem = /** @class */ (function () {
         }
         this._axiosInst = axios_1["default"].create(__assign({ headers: {
                 authorization: this._accessToken
-            }, maxBodyLength: Infinity, maxContentLength: Infinity }, FileSystem._get_keep_alive_agents()));
+            }, maxBodyLength: Infinity, maxContentLength: Infinity, 
+            // only the upgrade to https of the same host is followed, once (hubRedirectGuard) : a redirect followed sent the
+            // request again to its Location, with its body (the "U user password" opening a session on a 307 / 308)
+            maxRedirects: hubRedirect_1.HUB_MAX_REDIRECTS }, FileSystem._get_keep_alive_agents()));
+        if (FileSystem.CONNECTOR_TYPE === 'Node') {
+            var hubBase_1 = "".concat(this._protocol, "//").concat(this._url).concat(this._port ? ":".concat(this._port) : '', "/");
+            this._axiosInst.interceptors.request.use(function (config) {
+                var from = hubBase_1;
+                try {
+                    from = new URL(config.url || '', hubBase_1).href;
+                }
+                catch (error) {
+                    // the hub itself
+                }
+                config.beforeRedirect = (0, hubRedirect_1.hubRedirectGuard)(from, config.method);
+                return config;
+            });
+        }
         // the credentials open a new session when the hub restarts
         this._hub = new HubConnection_1.HubConnection(this, userid, password);
         this.make_channel_loop();
@@ -729,7 +762,7 @@ var FileSystem = /** @class */ (function () {
         }
     };
     FileSystem._is_instance_of = function (model, className) {
-        var ctor = ModelProcessManager_1.ModelProcessManager._def[className] || ModelProcessManager_1.ModelProcessManager.spinal[className];
+        var ctor = FileSystem._model_class(className);
         if (ctor !== undefined && model.constructor === ctor)
             return true;
         return ModelProcessManager_1.ModelProcessManager.get_object_class(model) === className;
@@ -1038,21 +1071,83 @@ var FileSystem = /** @class */ (function () {
             });
         });
     };
+    /**
+     * a type name that is a plain JavaScript identifier (not a reserved word, not a member of every object, at most 128
+     * characters) : the class made for it is registered in spinal, as before
+     */
+    FileSystem._plain_type_name = function (name) {
+        return (typeof name === 'string' &&
+            name.length <= 128 &&
+            /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name) &&
+            FileSystem._reserved_words.indexOf(name) < 0 &&
+            !(name in Object.prototype));
+    };
+    /** a class of model (or a process) : a function whose prototype has add_attr / onchange */
+    FileSystem._is_model_class = function (ctor) {
+        return (typeof ctor === 'function' &&
+            ctor.prototype != null &&
+            (typeof ctor.prototype.add_attr === 'function' || typeof ctor.prototype.onchange === 'function'));
+    };
+    /**
+     * the class of the type a hub names : one the program registered (register_models, or a model class in spinal),
+     * else the one made for it before, undefined if none. Only own entries : a name like "constructor" or
+     * "toString" finds nothing.
+     */
+    FileSystem._model_class = function (name) {
+        var own = Object.prototype.hasOwnProperty;
+        if (own.call(ModelProcessManager_1.ModelProcessManager._def, name) && typeof ModelProcessManager_1.ModelProcessManager._def[name] === 'function') {
+            return ModelProcessManager_1.ModelProcessManager._def[name];
+        }
+        if (own.call(ModelProcessManager_1.ModelProcessManager.spinal, name) && FileSystem._is_model_class(ModelProcessManager_1.ModelProcessManager.spinal[name])) {
+            return ModelProcessManager_1.ModelProcessManager.spinal[name];
+        }
+        return FileSystem._unknown_types.get(name);
+    };
+    /**
+     * The class of a type the hub names and the program did not register : a Model whose class is named after it.
+     * Never made from the text of the hub (no eval / new Function) : the name of a hub can't run code. A plain name is
+     * registered in spinal as before ; any other (a hub sending "A/ ** /extends(...)") is kept aside, with a warning.
+     */
+    FileSystem._unknown_type_class = function (name) {
+        var ctor = FileSystem._unknown_types.get(name);
+        if (ctor !== undefined)
+            return ctor;
+        var own = Object.prototype.hasOwnProperty;
+        var Base = own.call(ModelProcessManager_1.ModelProcessManager._def, 'Model') ? ModelProcessManager_1.ModelProcessManager._def['Model'] : undefined;
+        ctor = /** @class */ (function (_super) {
+            __extends(ctor, _super);
+            function ctor() {
+                return _super !== null && _super.apply(this, arguments) || this;
+            }
+            return ctor;
+        }(Base));
+        try {
+            Object.defineProperty(ctor, 'name', { value: name, configurable: true });
+        }
+        catch (error) {
+            // an engine whose function names can't be set : the class keeps its own name
+        }
+        FileSystem._unknown_types.set(name, ctor);
+        if (FileSystem._plain_type_name(name)) {
+            if (!own.call(ModelProcessManager_1.ModelProcessManager.spinal, name))
+                ModelProcessManager_1.ModelProcessManager.spinal[name] = ctor;
+        }
+        else {
+            console.warn("[hub] the hub named a model type that is not a plain name (".concat(JSON.stringify(name.slice(0, 80)), ") : loaded as a Model"));
+        }
+        return ctor;
+    };
     FileSystem._create_model_by_name = function (name) {
         if (typeof name !== 'string') {
             return name; // for old spinalcore version
         }
-        if (typeof ModelProcessManager_1.ModelProcessManager._def[name] !== 'undefined') {
-            return new ModelProcessManager_1.ModelProcessManager._def[name]();
+        var ctor = FileSystem._model_class(name);
+        if (ctor !== undefined)
+            return new ctor();
+        if (FileSystem.debug === true) {
+            console.warn("Got Model type \"".concat(name, "\" from hub but not registered."));
         }
-        if (typeof ModelProcessManager_1.ModelProcessManager.spinal[name] === 'undefined') {
-            if (FileSystem.debug === true) {
-                console.warn("Got Model type \"".concat(name, "\" from hub but not registered."));
-            }
-            ModelProcessManager_1.ModelProcessManager.spinal[name] = new Function("return class ".concat(name, " extends ModelProcessManager._def[\"Model\"] {}"))();
-            return new ModelProcessManager_1.ModelProcessManager.spinal[name]();
-        }
-        return new ModelProcessManager_1.ModelProcessManager.spinal[name]();
+        return new (FileSystem._unknown_type_class(name))();
     };
     /**
      * @deprecated
@@ -1485,6 +1580,12 @@ var FileSystem = /** @class */ (function () {
      * @memberof FileSystem
      */
     FileSystem.onConnectionStateChange = FileSystem._onConnectionStateChange;
+    /** the classes made for the model types the hub names and the program did not register (see _unknown_type_class) */
+    FileSystem._unknown_types = new Map();
+    /** the JavaScript words a type name registered in spinal can't be */
+    FileSystem._reserved_words = ('arguments await break case catch class const continue debugger default delete do else enum eval export extends ' +
+        'false finally for function if implements import in instanceof interface let new null package private protected ' +
+        'public return static super switch this throw true try typeof undefined var void while with yield').split(' ');
     return FileSystem;
 }());
 exports.FileSystem = FileSystem;

@@ -628,6 +628,29 @@ export declare class FileSystem {
      * @memberof FileSystem
      */
     static _tmp_id_to_real(tmp_id: number, res: number): Promise<void>;
+    /** the classes made for the model types the hub names and the program did not register (see _unknown_type_class) */
+    private static _unknown_types;
+    /** the JavaScript words a type name registered in spinal can't be */
+    private static readonly _reserved_words;
+    /**
+     * a type name that is a plain JavaScript identifier (not a reserved word, not a member of every object, at most 128
+     * characters) : the class made for it is registered in spinal, as before
+     */
+    static _plain_type_name(name: string): boolean;
+    /** a class of model (or a process) : a function whose prototype has add_attr / onchange */
+    private static _is_model_class;
+    /**
+     * the class of the type a hub names : one the program registered (register_models, or a model class in spinal),
+     * else the one made for it before, undefined if none. Only own entries : a name like "constructor" or
+     * "toString" finds nothing.
+     */
+    static _model_class(name: string): any;
+    /**
+     * The class of a type the hub names and the program did not register : a Model whose class is named after it.
+     * Never made from the text of the hub (no eval / new Function) : the name of a hub can't run code. A plain name is
+     * registered in spinal as before ; any other (a hub sending "A/ ** /extends(...)") is kept aside, with a warning.
+     */
+    private static _unknown_type_class;
     private static _create_model_by_name;
     /**
      * @deprecated

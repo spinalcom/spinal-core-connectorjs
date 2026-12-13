@@ -248,7 +248,7 @@ export class HubConnection {
     if (!opening && !alone) this.pendingLoads = '';
     const body = opening ? `${batch}E ` : `s ${session} ${batch}${loads}E `;
     if (opening) fs._session_num = OPENING_SESSION;
-    if (FileSystem._disp) console.log('sent ->', body);
+    if (FileSystem._disp) console.log('sent ->', hidePassword(body));
     const attempt: Unanswered = {
       batch,
       written: resent ? resent.written : written.length,
@@ -871,6 +871,11 @@ function classify(error: any): 'unreachable' | 'rejected' | 'malformed' | 'too_l
   // the answer of the hub : a proxy that can't reach it answers its own 500
   if (status === 500 && /^An error occurred: 'internal error'/.test(data)) return 'hub_error';
   return 'http';
+}
+
+/** the batch opening a session starts with "U user password" : the password stays out of the logs */
+function hidePassword(body: string): string {
+  return body.replace(/^U (\S+) \S+ /, 'U $1 *** ');
 }
 
 function describe(error: any): string {

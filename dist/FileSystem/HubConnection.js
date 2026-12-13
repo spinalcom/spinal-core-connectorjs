@@ -285,7 +285,7 @@ var HubConnection = /** @class */ (function () {
                         if (opening)
                             fs._session_num = OPENING_SESSION;
                         if (FileSystem_1.FileSystem._disp)
-                            console.log('sent ->', body);
+                            console.log('sent ->', hidePassword(body));
                         attempt = {
                             batch: batch,
                             written: resent ? resent.written : written.length,
@@ -1073,6 +1073,10 @@ function classify(error) {
     if (status === 500 && /^An error occurred: 'internal error'/.test(data))
         return 'hub_error';
     return 'http';
+}
+/** the batch opening a session starts with "U user password" : the password stays out of the logs */
+function hidePassword(body) {
+    return body.replace(/^U (\S+) \S+ /, 'U $1 *** ');
 }
 function describe(error) {
     var _a;

@@ -302,6 +302,7 @@ export class Model {
       if (typeof instanceOfModel === 'function') {
         this[name] = instanceOfModel;
       } else {
+        Model._check_attribute_name(name, this);
         if (this[name] != null) {
           console.error(
             `attribute ${name} already exists in ${ModelProcessManager.get_object_class(
@@ -309,7 +310,6 @@ export class Model {
             )}`
           );
         }
-        Model._check_attribute_name(name);
         const model: Model = ModelProcessManager.conv(instanceOfModel);
         if (model._parents.indexOf(this) < 0) {
           const names = this._attribute_names;
@@ -341,20 +341,83 @@ export class Model {
    * @memberof Model
    */
   /**
-   * throws for a name the hub can't store : it is written as is in the commands (C id name:id,...) and in the
-   * answers of the hub ("name":FSo[id]). A space made the whole request malformed, a comma or a colon gave
-   * other attributes
+   * names no attribute takes: they would replace a field every model has, or its prototype
+   * (an answer of the hub giving one is not applied, see set_attr)
+   * @private
+   * @static
+   */
+  private static readonly _reserved_attribute_names: string[] = [
+    '__proto__',
+    'constructor',
+    'prototype',
+    '_attribute_names',
+    'model_id',
+    '_processes',
+    '_parents',
+    '_par',
+    '_date_last_modification',
+    '_server_id',
+  ];
+
+  /**
+   * why the attribute name can't be used, undefined when it can :
+   * - a name the hub can't store : it is written as is in the commands (C id name:id,...) and in the answers of the
+   *   hub ("name":FSo[id]). A space made the whole request malformed, a comma or a colon gave other attributes
+   * - a name that would replace a member of the model : __proto__, constructor, prototype, a field of the connector
+   *   (_parents, _server_id, model_id...), a method of its class or of Model / Lst (set_or_push, trim,
+   *   destructor, mod_attr, toString...), a field its class set. An attribute it already has stays usable.
+   * @static
+   * @param {Model | undefined} model the model taking the attribute (undefined : the characters only)
+   * @param {string | number} name
+   * @return {*}  {(string | undefined)}
+   * @memberof Model
+   */
+  public static _attribute_name_refusal(model: Model | undefined, name: string | number): string | undefined {
+    const key = String(name);
+    if (/[\s,:"\\]/.test(key)) return "can't be stored on the hub : no space, comma, colon, quote or backslash";
+    if (Model._reserved_attribute_names.indexOf(key) >= 0) return 'is a member of every model';
+    if (model == null || model._attribute_names.indexOf(key) >= 0) return undefined;
+    if (Object.prototype.hasOwnProperty.call(model, key)) {
+      // a field declared by its class and not set yet takes the attribute
+      return (<any>model)[key] == null ? undefined : 'is a field of this model';
+    }
+    if (key in model) return `is a member of ${ModelProcessManager.get_object_class(model)}`;
+    return undefined;
+  }
+
+  /**
+   * throws for a name an attribute can't have (see _attribute_name_refusal)
    * @private
    * @static
    * @param {string | number} name
+   * @param {Model} [model]
    * @memberof Model
    */
-  private static _check_attribute_name(name: string | number): void {
-    if (/[\s,:"\\]/.test(String(name))) {
-      throw new Error(
-        `attribute name ${JSON.stringify(name)} can't be stored on the hub : no space, comma, colon, quote or backslash`
-      );
+  private static _check_attribute_name(name: string | number, model?: Model): void {
+    const why = Model._attribute_name_refusal(model, name);
+    if (why !== undefined) {
+      throw new Error(`attribute name ${JSON.stringify(name)} ${why}`);
     }
+  }
+
+  /** the attribute names refused in what the hub sent, written once each */
+  private static _refused_names_told: { [key: string]: true } = Object.create(null);
+
+  /**
+   * the attributes of a map (set_attr, an answer of the hub) a model can take ; the others are left out, with a
+   * warning, so that the rest of the answer still applies
+   * @private
+   */
+  private _attribute_name_taken(name: string): boolean {
+    const why = Model._attribute_name_refusal(this, name);
+    if (why === undefined) return true;
+    const type = ModelProcessManager.get_object_class(this);
+    const key = `${type} ${name}`;
+    if (!Model._refused_names_told[key]) {
+      Model._refused_names_told[key] = true;
+      console.warn(`[model] attribute ${JSON.stringify(String(name).slice(0, 80))} of a ${type} ignored : the name ${why}`);
+    }
+    return false;
   }
 
   public rem_attr(name: string, signal_change: boolean = true): void {
@@ -404,12 +467,14 @@ export class Model {
    * @memberof Model
    */
   public set_attr(instanceOfModel: { [key: string]: any }): void {
-    // new ones / updates
+    // new ones / updates : its own keys only (the "__proto__" of a literal is no attribute), and none replacing a
+    // member of the model (_attribute_name_refusal)
+    const has = (key: string): boolean => Object.prototype.hasOwnProperty.call(instanceOfModel, key);
     for (const k in instanceOfModel) {
-      this.mod_attr(k, instanceOfModel[k]);
+      if (has(k) && this._attribute_name_taken(k)) this.mod_attr(k, instanceOfModel[k]);
     }
     this._attribute_names
-      .filter((attrName: string): boolean => instanceOfModel[attrName] == null)
+      .filter((attrName: string): boolean => !has(attrName) || instanceOfModel[attrName] == null)
       .forEach((attrName: string): void => this.rem_attr(attrName));
   }
 
@@ -648,6 +713,7 @@ export class Model {
     if (str.length) {
       for (const spl of str.split(',')) {
         const [attr, k_id] = spl.split(':');
+        if (!this._attribute_name_taken(attr)) continue;
         used[attr] = true;
         const model: Model = this[attr];
         if (map[k_id].buff != null) {

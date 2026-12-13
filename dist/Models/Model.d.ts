@@ -158,15 +158,43 @@ export declare class Model {
      * @memberof Model
      */
     /**
-     * throws for a name the hub can't store : it is written as is in the commands (C id name:id,...) and in the
-     * answers of the hub ("name":FSo[id]). A space made the whole request malformed, a comma or a colon gave
-     * other attributes
+     * names no attribute takes: they would replace a field every model has, or its prototype
+     * (an answer of the hub giving one is not applied, see set_attr)
+     * @private
+     * @static
+     */
+    private static readonly _reserved_attribute_names;
+    /**
+     * why the attribute name can't be used, undefined when it can :
+     * - a name the hub can't store : it is written as is in the commands (C id name:id,...) and in the answers of the
+     *   hub ("name":FSo[id]). A space made the whole request malformed, a comma or a colon gave other attributes
+     * - a name that would replace a member of the model : __proto__, constructor, prototype, a field of the connector
+     *   (_parents, _server_id, model_id...), a method of its class or of Model / Lst (set_or_push, trim,
+     *   destructor, mod_attr, toString...), a field its class set. An attribute it already has stays usable.
+     * @static
+     * @param {Model | undefined} model the model taking the attribute (undefined : the characters only)
+     * @param {string | number} name
+     * @return {*}  {(string | undefined)}
+     * @memberof Model
+     */
+    static _attribute_name_refusal(model: Model | undefined, name: string | number): string | undefined;
+    /**
+     * throws for a name an attribute can't have (see _attribute_name_refusal)
      * @private
      * @static
      * @param {string | number} name
+     * @param {Model} [model]
      * @memberof Model
      */
     private static _check_attribute_name;
+    /** the attribute names refused in what the hub sent, written once each */
+    private static _refused_names_told;
+    /**
+     * the attributes of a map (set_attr, an answer of the hub) a model can take ; the others are left out, with a
+     * warning, so that the rest of the answer still applies
+     * @private
+     */
+    private _attribute_name_taken;
     rem_attr(name: string, signal_change?: boolean): void;
     /**
      * change attribute named nname to instanceOfModel (use references for comparison)
