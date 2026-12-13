@@ -147,6 +147,23 @@ export class FileSystem {
    */
   public static reconnect_max_delay: number = 10000;
   /**
+   * wait, in ms, before trying again after the hub refused the credentials (a wrong password does not become right
+   * by retrying at once: the hub may be fixed meanwhile). Doubles at each refusal up to login_retry_max_delay
+   * @static
+   * @type {number}
+   * @default 30000
+   * @memberof FileSystem
+   */
+  public static login_retry_delay: number = 30000;
+  /**
+   * longest wait, in ms, between two attempts after the hub refused the credentials
+   * @static
+   * @type {number}
+   * @default 900000 (15 minutes)
+   * @memberof FileSystem
+   */
+  public static login_retry_max_delay: number = 900000;
+  /**
    * number of models loaded back per request once a new session is open
    * @static
    * @type {number}

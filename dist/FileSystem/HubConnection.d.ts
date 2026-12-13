@@ -31,6 +31,8 @@ export declare class HubConnection {
     private lastResync;
     private readonly hubUrl;
     private retryDelay;
+    /** the wait after the last refusal of the credentials (0: none since the last session opened) */
+    private loginDelay;
     private retryAt;
     private retryTimer;
     private failingSince;
@@ -146,7 +148,9 @@ export declare class HubConnection {
      * a browser.
      */
     private giveUp;
-    /** grows the wait before the next attempt, returns it */
+    /** the wait after a refusal of the credentials: login_retry_delay, doubled at each one up to login_retry_max_delay */
+    private loginDelayNext;
+    /** grows the wait before the next attempt (at least atLeast ms), returns it */
     private backOff;
     private scheduleRetry;
     /** records a failure, logs the first one of an outage then every LOG_INTERVAL */

@@ -143,6 +143,8 @@ var HubConnection = /** @class */ (function () {
         this.lastResync = null;
         // current wait between two attempts, 0 while the hub answers
         this.retryDelay = 0;
+        /** the wait after the last refusal of the credentials (0: none since the last session opened) */
+        this.loginDelay = 0;
         // no data is sent before this date
         this.retryAt = 0;
         this.retryTimer = null;
@@ -468,12 +470,19 @@ var HubConnection = /** @class */ (function () {
         if (opening) {
             fs._data_to_send = attempt.batch + fs._data_to_send;
             // typically the hub is not up yet
-            this.noteFailure(error, kind === 'rejected'
-                ? "the hub refused the credentials of user ".concat(this.userid)
-                : 'cannot open a session with the hub');
+            if (kind === 'rejected') {
+                // a wrong password: tried again later, not at once (it does not become right by retrying)
+                var delay = this.loginDelayNext();
+                this.noteFailure(error, "the hub refused the credentials of user ".concat(this.userid, ", next try in ").concat(seconds(delay)));
+                if (this.waitedTooLong())
+                    return this.giveUp(4);
+                this.backOff(delay);
+                return;
+            }
+            this.noteFailure(error, 'cannot open a session with the hub');
             if (this.waitedTooLong())
                 return this.giveUp(4);
-            this.backOff();
+            this.backOff(retryAfter(error));
             return;
         }
         if (session !== fs._session_num) {
@@ -613,7 +622,7 @@ var HubConnection = /** @class */ (function () {
     };
     HubConnection.prototype.reopenSession = function () {
         return __awaiter(this, void 0, void 0, function () {
-            var generation, answer, error_3, changedMeanwhile;
+            var generation, answer, error_3, delay, changedMeanwhile;
             return __generator(this, function (_a) {
                 switch (_a.label) {
                     case 0:
@@ -622,31 +631,40 @@ var HubConnection = /** @class */ (function () {
                         this.setState('reconnecting');
                         _a.label = 1;
                     case 1:
-                        if (!!this.closed) return [3 /*break*/, 7];
+                        if (!!this.closed) return [3 /*break*/, 10];
                         _a.label = 2;
                     case 2:
-                        _a.trys.push([2, 4, , 5]);
+                        _a.trys.push([2, 4, , 8]);
                         return [4 /*yield*/, this.request('post', '', "U ".concat(this.userid, " ").concat(this.password, " S ").concat(this.fs._num_inst, " E "), FileSystem_1.FileSystem.send_timeout)];
                     case 3:
                         answer = _a.sent();
                         this.onHubAnswered();
                         this.fs.send_data_eval(answer);
                         if (isOpenSession(this.fs._session_num))
-                            return [3 /*break*/, 7];
+                            return [3 /*break*/, 10];
                         this.fs._session_num = OPENING_SESSION;
                         this.noteFailure(new Error('no session in the answer'), 'cannot open a new session');
-                        return [3 /*break*/, 5];
+                        return [3 /*break*/, 8];
                     case 4:
                         error_3 = _a.sent();
-                        this.noteFailure(error_3, classify(error_3) === 'rejected'
-                            ? "the hub refused the credentials of user ".concat(this.userid)
-                            : 'cannot open a new session with the hub');
-                        return [3 /*break*/, 5];
-                    case 5: return [4 /*yield*/, (0, waitTimeout_1.waitTimeout)(this.backOff())];
-                    case 6:
+                        if (!(classify(error_3) === 'rejected')) return [3 /*break*/, 6];
+                        delay = this.loginDelayNext();
+                        this.noteFailure(error_3, "the hub refused the credentials of user ".concat(this.userid, ", next try in ").concat(seconds(delay)));
+                        return [4 /*yield*/, (0, waitTimeout_1.waitTimeout)(this.backOff(delay))];
+                    case 5:
                         _a.sent();
                         return [3 /*break*/, 1];
+                    case 6:
+                        this.noteFailure(error_3, 'cannot open a new session with the hub');
+                        return [4 /*yield*/, (0, waitTimeout_1.waitTimeout)(this.backOff(retryAfter(error_3)))];
                     case 7:
+                        _a.sent();
+                        return [3 /*break*/, 1];
+                    case 8: return [4 /*yield*/, (0, waitTimeout_1.waitTimeout)(this.backOff())];
+                    case 9:
+                        _a.sent();
+                        return [3 /*break*/, 1];
+                    case 10:
                         this.reopening = false;
                         if (this.closed)
                             return [2 /*return*/];
@@ -655,7 +673,7 @@ var HubConnection = /** @class */ (function () {
                         this.replayRecentChanges();
                         this.sessionOpened(changedMeanwhile);
                         return [4 /*yield*/, this.resync(generation)];
-                    case 8:
+                    case 11:
                         _a.sent();
                         return [2 /*return*/];
                 }
@@ -820,6 +838,7 @@ var HubConnection = /** @class */ (function () {
         return new Promise(function (resolve) { return _this.sessionWaiters.push(resolve); });
     };
     HubConnection.prototype.sessionOpened = function (changedMeanwhile) {
+        this.loginDelay = 0;
         this.sessionsOpened++;
         var waiters = this.sessionWaiters;
         this.sessionWaiters = [];
@@ -861,11 +880,18 @@ var HubConnection = /** @class */ (function () {
         this.close();
         FileSystem_1.FileSystem.onConnectionError(code);
     };
-    /** grows the wait before the next attempt, returns it */
-    HubConnection.prototype.backOff = function () {
+    /** the wait after a refusal of the credentials: login_retry_delay, doubled at each one up to login_retry_max_delay */
+    HubConnection.prototype.loginDelayNext = function () {
+        var first = Math.max(500, FileSystem_1.FileSystem.login_retry_delay);
+        this.loginDelay = Math.min(Math.max(first, FileSystem_1.FileSystem.login_retry_max_delay), this.loginDelay ? this.loginDelay * 2 : first);
+        return this.loginDelay;
+    };
+    /** grows the wait before the next attempt (at least atLeast ms), returns it */
+    HubConnection.prototype.backOff = function (atLeast) {
+        if (atLeast === void 0) { atLeast = 0; }
         this.retryDelay = Math.min(Math.max(500, FileSystem_1.FileSystem.reconnect_max_delay), this.retryDelay ? this.retryDelay * 2 : 500);
         // spread the attempts of the programs reconnecting to the same hub
-        var delay = this.retryDelay * (0.8 + Math.random() * 0.4);
+        var delay = Math.max(atLeast, this.retryDelay) * (0.8 + Math.random() * 0.4);
         this.retryAt = Date.now() + delay;
         this.scheduleRetry();
         return delay;
@@ -1073,6 +1099,14 @@ function classify(error) {
     if (status === 500 && /^An error occurred: 'internal error'/.test(data))
         return 'hub_error';
     return 'http';
+}
+/** the wait in ms a busy hub or proxy asks for (503 Retry-After in seconds), 0 when none (at most 5 minutes) */
+function retryAfter(error) {
+    var _a;
+    var headers = (_a = error === null || error === void 0 ? void 0 : error.response) === null || _a === void 0 ? void 0 : _a.headers;
+    var value = headers && (typeof headers.get === 'function' ? headers.get('retry-after') : headers['retry-after']);
+    var s = Number(value);
+    return Number.isFinite(s) && s > 0 ? Math.min(s, 300) * 1000 : 0;
 }
 function describe(error) {
     var _a;
