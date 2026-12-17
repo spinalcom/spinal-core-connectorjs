@@ -55,11 +55,14 @@ var Path = /** @class */ (function (_super) {
      * @memberof Path
      */
     function Path(file, mimeType) {
-        var _this = _super.call(this) || this;
+        var _this = this;
+        var _a;
+        _this = _super.call(this) || this;
         _this.file = file;
         _this.mimeType = mimeType;
+        // a browser File / Blob has size (fileSize was only in old browsers: their files were announced empty), a Buffer length
         // @ts-ignore
-        var size = file === null || file === void 0 ? void 0 : file.fileSize;
+        var size = (_a = file === null || file === void 0 ? void 0 : file.size) !== null && _a !== void 0 ? _a : file === null || file === void 0 ? void 0 : file.fileSize;
         if (file && typeof Buffer !== 'undefined' && file instanceof Buffer) {
             size = file.length;
         }

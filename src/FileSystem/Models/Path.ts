@@ -73,8 +73,9 @@ export class Path extends Model {
     super();
     this.file = file;
     this.mimeType = mimeType;
+    // a browser File / Blob has size (fileSize was only in old browsers: their files were announced empty), a Buffer length
     // @ts-ignore
-    let size = file?.fileSize;
+    let size = file?.size ?? file?.fileSize;
     if (file && typeof Buffer !== 'undefined' && file instanceof Buffer) {
       size = file.length;
     }
