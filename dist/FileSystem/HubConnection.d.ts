@@ -96,6 +96,8 @@ export declare class HubConnection {
      * @memberof HubConnection
      */
     pollChannel(): Promise<string>;
+    /** asks the hub with an empty request: true when it knows the session, false when it refuses it, undefined when it does not say */
+    private sessionKnown;
     /** called by FileSystem.signal_change for every local change */
     onLocalChange(model: Model): void;
     private applyResponse;

@@ -104,8 +104,11 @@ var FileSystem_1 = require("./FileSystem");
 // values of FileSystem._session_num before the hub gave a session
 var NO_SESSION = -2;
 var OPENING_SESSION = -1;
-// http errors in a row before the session is considered lost
+// http errors in a row before the hub is asked whether it still knows the session
 var MAX_HTTP_ERRORS = 3;
+// http errors for this long while the hub cannot be asked (a proxy answers its own errors to every request): the
+// session is considered lost (a proxy that would hide the hub's refusal)
+var MAX_HTTP_ERRORS_MS = 5 * 60000;
 // a long outage logs once every LOG_INTERVAL ms
 var LOG_INTERVAL = 30000;
 /**
@@ -345,21 +348,22 @@ var HubConnection = /** @class */ (function () {
      */
     HubConnection.prototype.pollChannel = function () {
         return __awaiter(this, void 0, void 0, function () {
-            var httpErrors, session, data, error_2, kind;
+            var httpErrors, httpErrorsSince, session, data, error_2, kind, known;
             return __generator(this, function (_a) {
                 switch (_a.label) {
                     case 0:
                         httpErrors = 0;
+                        httpErrorsSince = 0;
                         _a.label = 1;
                     case 1:
-                        if (!true) return [3 /*break*/, 8];
+                        if (!true) return [3 /*break*/, 13];
                         return [4 /*yield*/, this.sessionOpen()];
                     case 2:
                         _a.sent();
                         session = this.fs._session_num;
                         _a.label = 3;
                     case 3:
-                        _a.trys.push([3, 5, , 7]);
+                        _a.trys.push([3, 5, , 12]);
                         return [4 /*yield*/, this.request('get', "?s=".concat(session), undefined, FileSystem_1.FileSystem.poll_timeout)];
                     case 4:
                         data = _a.sent();
@@ -371,18 +375,65 @@ var HubConnection = /** @class */ (function () {
                         if (session !== this.fs._session_num)
                             return [3 /*break*/, 1];
                         kind = classify(error_2);
-                        if (kind === 'rejected' || (kind !== 'unreachable' && ++httpErrors >= MAX_HTTP_ERRORS)) {
+                        if (kind === 'rejected') {
                             httpErrors = 0;
                             this.onSessionRejected(session, error_2);
                             return [3 /*break*/, 1];
                         }
+                        if (!(kind !== 'unreachable')) return [3 /*break*/, 9];
+                        httpErrorsSince = httpErrorsSince || Date.now();
+                        if (!(++httpErrors >= MAX_HTTP_ERRORS)) return [3 /*break*/, 8];
+                        httpErrors = 0;
+                        return [4 /*yield*/, this.sessionKnown(session)];
+                    case 6:
+                        known = _a.sent();
+                        if (session !== this.fs._session_num)
+                            return [3 /*break*/, 1];
+                        if (known === false || (known === undefined && Date.now() - httpErrorsSince > MAX_HTTP_ERRORS_MS)) {
+                            httpErrorsSince = 0;
+                            this.onSessionRejected(session, error_2);
+                            return [3 /*break*/, 1];
+                        }
+                        if (!known) return [3 /*break*/, 8];
+                        // the hub answered (sessionKnown): the long poll goes on
+                        httpErrorsSince = 0;
+                        return [4 /*yield*/, (0, waitTimeout_1.waitTimeout)(this.backOff())];
+                    case 7:
+                        _a.sent();
+                        return [3 /*break*/, 1];
+                    case 8: return [3 /*break*/, 10];
+                    case 9:
+                        httpErrorsSince = 0;
+                        _a.label = 10;
+                    case 10:
                         this.onUnreachable(error_2);
                         return [4 /*yield*/, (0, waitTimeout_1.waitTimeout)(this.backOff())];
-                    case 6:
+                    case 11:
                         _a.sent();
-                        return [3 /*break*/, 7];
-                    case 7: return [3 /*break*/, 1];
-                    case 8: return [2 /*return*/];
+                        return [3 /*break*/, 12];
+                    case 12: return [3 /*break*/, 1];
+                    case 13: return [2 /*return*/];
+                }
+            });
+        });
+    };
+    /** asks the hub with an empty request: true when it knows the session, false when it refuses it, undefined when it does not say */
+    HubConnection.prototype.sessionKnown = function (session) {
+        return __awaiter(this, void 0, void 0, function () {
+            var error_3;
+            return __generator(this, function (_a) {
+                switch (_a.label) {
+                    case 0:
+                        _a.trys.push([0, 2, , 3]);
+                        return [4 /*yield*/, this.request('post', '', "s ".concat(session, " E "), FileSystem_1.FileSystem.poll_timeout)];
+                    case 1:
+                        _a.sent();
+                        this.onHubAnswered();
+                        return [2 /*return*/, true];
+                    case 2:
+                        error_3 = _a.sent();
+                        return [2 /*return*/, classify(error_3) === 'rejected' ? false : undefined];
+                    case 3: return [2 /*return*/];
                 }
             });
         });
@@ -622,7 +673,7 @@ var HubConnection = /** @class */ (function () {
     };
     HubConnection.prototype.reopenSession = function () {
         return __awaiter(this, void 0, void 0, function () {
-            var generation, answer, error_3, delay, changedMeanwhile;
+            var generation, answer, error_4, delay, changedMeanwhile;
             return __generator(this, function (_a) {
                 switch (_a.label) {
                     case 0:
@@ -646,17 +697,17 @@ var HubConnection = /** @class */ (function () {
                         this.noteFailure(new Error('no session in the answer'), 'cannot open a new session');
                         return [3 /*break*/, 8];
                     case 4:
-                        error_3 = _a.sent();
-                        if (!(classify(error_3) === 'rejected')) return [3 /*break*/, 6];
+                        error_4 = _a.sent();
+                        if (!(classify(error_4) === 'rejected')) return [3 /*break*/, 6];
                         delay = this.loginDelayNext();
-                        this.noteFailure(error_3, "the hub refused the credentials of user ".concat(this.userid, ", next try in ").concat(seconds(delay)));
+                        this.noteFailure(error_4, "the hub refused the credentials of user ".concat(this.userid, ", next try in ").concat(seconds(delay)));
                         return [4 /*yield*/, (0, waitTimeout_1.waitTimeout)(this.backOff(delay))];
                     case 5:
                         _a.sent();
                         return [3 /*break*/, 1];
                     case 6:
-                        this.noteFailure(error_3, 'cannot open a new session with the hub');
-                        return [4 /*yield*/, (0, waitTimeout_1.waitTimeout)(this.backOff(retryAfter(error_3)))];
+                        this.noteFailure(error_4, 'cannot open a new session with the hub');
+                        return [4 /*yield*/, (0, waitTimeout_1.waitTimeout)(this.backOff(retryAfter(error_4)))];
                     case 7:
                         _a.sent();
                         return [3 /*break*/, 1];

@@ -35,8 +35,11 @@ import { FileSystem } from './FileSystem';
 // values of FileSystem._session_num before the hub gave a session
 const NO_SESSION = -2;
 const OPENING_SESSION = -1;
-// http errors in a row before the session is considered lost
+// http errors in a row before the hub is asked whether it still knows the session
 const MAX_HTTP_ERRORS = 3;
+// http errors for this long while the hub cannot be asked (a proxy answers its own errors to every request): the
+// session is considered lost (a proxy that would hide the hub's refusal)
+const MAX_HTTP_ERRORS_MS = 5 * 60000;
 // a long outage logs once every LOG_INTERVAL ms
 const LOG_INTERVAL = 30000;
 
@@ -297,6 +300,7 @@ export class HubConnection {
    */
   async pollChannel(): Promise<string> {
     let httpErrors = 0;
+    let httpErrorsSince = 0;
     while (true) {
       await this.sessionOpen();
       const session = this.fs._session_num;
@@ -308,14 +312,47 @@ export class HubConnection {
         // the session was replaced while waiting, poll with the new one
         if (session !== this.fs._session_num) continue;
         const kind = classify(error);
-        if (kind === 'rejected' || (kind !== 'unreachable' && ++httpErrors >= MAX_HTTP_ERRORS)) {
+        if (kind === 'rejected') {
           httpErrors = 0;
           this.onSessionRejected(session, error);
           continue;
         }
+        if (kind !== 'unreachable') {
+          httpErrorsSince = httpErrorsSince || Date.now();
+          if (++httpErrors >= MAX_HTTP_ERRORS) {
+            httpErrors = 0;
+            // a proxy in front of the hub answers its own 502 / 503 / 504 while the hub is slow, restarts, or for the
+            // time it marks it down: the session is often still there. A new one sent again the changes of the last
+            // seconds (undoing newer changes of other programs) and loaded back every model, for nothing
+            const known = await this.sessionKnown(session);
+            if (session !== this.fs._session_num) continue;
+            if (known === false || (known === undefined && Date.now() - httpErrorsSince > MAX_HTTP_ERRORS_MS)) {
+              httpErrorsSince = 0;
+              this.onSessionRejected(session, error);
+              continue;
+            }
+            if (known) {
+              // the hub answered (sessionKnown): the long poll goes on
+              httpErrorsSince = 0;
+              await waitTimeout(this.backOff());
+              continue;
+            }
+          }
+        } else httpErrorsSince = 0;
         this.onUnreachable(error);
         await waitTimeout(this.backOff());
       }
+    }
+  }
+
+  /** asks the hub with an empty request: true when it knows the session, false when it refuses it, undefined when it does not say */
+  private async sessionKnown(session: unknown): Promise<boolean | undefined> {
+    try {
+      await this.request('post', '', `s ${session} E `, FileSystem.poll_timeout);
+      this.onHubAnswered();
+      return true;
+    } catch (error) {
+      return classify(error) === 'rejected' ? false : undefined;
     }
   }
 
