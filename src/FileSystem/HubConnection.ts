@@ -176,6 +176,12 @@ export class HubConnection {
   private deferred = '';
   // requests carrying changes that left and are not answered yet
   private changesInFlight = 0;
+  // the hub numbers its long poll answers with changes (X-Spinal-Poll): the next long poll gives back the last number
+  // received (ack=), and the hub sends again what an answer lost on the way carried (bug hunt 2026-12-19, H01-4)
+  private hubNumbersPolls = false;
+  private pollAck: { session: unknown; number: string } | null = null;
+  private nextPollAck: string | undefined;
+  private lastPollNumber: string | undefined;
 
   /**
    * @param {FileSystem} fs
@@ -427,7 +433,16 @@ export class HubConnection {
       // every request answered before; a local change made since may be newer than what it brings, kept
       const protectFrom = this.resyncing ? this.ackedTick : undefined;
       try {
+        // the first long poll of a session confirms 0 (nothing received yet) to a hub that numbers its answers
+        this.nextPollAck =
+          this.pollAck && this.pollAck.session === session ? this.pollAck.number : this.hubNumbersPolls ? '0' : undefined;
+        this.lastPollNumber = undefined;
         const data = await this.request('get', session, undefined, FileSystem.poll_timeout);
+        const number = this.lastPollNumber;
+        if (number !== undefined && /^\d+$/.test(number)) {
+          this.hubNumbersPolls = true;
+          this.pollAck = { session, number };
+        }
         this.onHubAnswered();
         return { data, afterEval: () => this.protectLocal(protectFrom) };
       } catch (error) {
@@ -1155,6 +1170,8 @@ export class HubConnection {
       // the data of the loads through the long poll (SpinalHub 4.4.0)
       const loadsInChannel = method === 'post' && fs._hub_loads_in_channel();
       if (inUrl && loadsInChannel) params.push('loads=channel');
+      // the last long poll answer received (H01-4): in the URL, a header would need a CORS preflight
+      if (method === 'get' && this.nextPollAck !== undefined) params.push(`ack=${this.nextPollAck}`);
       const url = getUrlPath(
         fs._protocol,
         fs._url,
@@ -1182,6 +1199,10 @@ export class HubConnection {
             })
           : await fs._axiosInst.get<ArrayBuffer | string>(url, { ...config, headers: { ...poll.headers, ...askHeaders } });
       this.noteHubVersion(response.headers?.powerby);
+      if (method === 'get') {
+        const number = response.headers?.['x-spinal-poll'];
+        this.lastPollNumber = number == null ? undefined : String(number);
+      }
       return readAnswer(response.headers?.['content-type'], response.data as any);
     } finally {
       if (controller) this.inFlight.delete(controller);

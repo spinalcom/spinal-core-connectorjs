@@ -219,6 +219,10 @@ var HubConnection = /** @class */ (function () {
         this.deferred = '';
         // requests carrying changes that left and are not answered yet
         this.changesInFlight = 0;
+        // the hub numbers its long poll answers with changes (X-Spinal-Poll): the next long poll gives back the last number
+        // received (ack=), and the hub sends again what an answer lost on the way carried (bug hunt 2026-12-19, H01-4)
+        this.hubNumbersPolls = false;
+        this.pollAck = null;
         var url = (0, getUrlPath_1.getUrlPath)(fs._protocol, fs._url, fs._port);
         this.hubUrl = url.slice(0, url.length - FileSystem_1.FileSystem.url_com.length);
         if (isOpenSession(fs._session_num)) {
@@ -467,7 +471,7 @@ var HubConnection = /** @class */ (function () {
                         httpErrors = 0;
                         httpErrorsSince = 0;
                         _loop_1 = function () {
-                            var session, protectFrom, data, error_2, kind, known;
+                            var session, protectFrom, data, number, error_2, kind, known;
                             return __generator(this, function (_b) {
                                 switch (_b.label) {
                                     case 0: return [4 /*yield*/, this_1.sessionOpen()];
@@ -478,9 +482,18 @@ var HubConnection = /** @class */ (function () {
                                         _b.label = 2;
                                     case 2:
                                         _b.trys.push([2, 4, , 11]);
+                                        // the first long poll of a session confirms 0 (nothing received yet) to a hub that numbers its answers
+                                        this_1.nextPollAck =
+                                            this_1.pollAck && this_1.pollAck.session === session ? this_1.pollAck.number : this_1.hubNumbersPolls ? '0' : undefined;
+                                        this_1.lastPollNumber = undefined;
                                         return [4 /*yield*/, this_1.request('get', session, undefined, FileSystem_1.FileSystem.poll_timeout)];
                                     case 3:
                                         data = _b.sent();
+                                        number = this_1.lastPollNumber;
+                                        if (number !== undefined && /^\d+$/.test(number)) {
+                                            this_1.hubNumbersPolls = true;
+                                            this_1.pollAck = { session: session, number: number };
+                                        }
                                         this_1.onHubAnswered();
                                         return [2 /*return*/, { value: { data: data, afterEval: function () { return _this.protectLocal(protectFrom); } } }];
                                     case 4:
@@ -1382,20 +1395,20 @@ var HubConnection = /** @class */ (function () {
      * A POST of commands, or the long poll of a session (method get, the session in place of a body)
      */
     HubConnection.prototype.request = function (method, sessionOrQuery, body, timeout, contentType) {
-        var _a, _b;
+        var _a, _b, _c;
         if (contentType === void 0) { contentType = 'text/plain'; }
         return __awaiter(this, void 0, void 0, function () {
-            var fs, controller, poll, query, inUrl, format, asks, params, loadsInChannel, url, askHeaders, config, response, _c;
-            return __generator(this, function (_d) {
-                switch (_d.label) {
+            var fs, controller, poll, query, inUrl, format, asks, params, loadsInChannel, url, askHeaders, config, response, _d, number;
+            return __generator(this, function (_e) {
+                switch (_e.label) {
                     case 0:
                         fs = this.fs;
                         controller = typeof AbortController !== 'undefined' ? new AbortController() : undefined;
                         if (controller)
                             this.inFlight.add(controller);
-                        _d.label = 1;
+                        _e.label = 1;
                     case 1:
-                        _d.trys.push([1, , 6, 7]);
+                        _e.trys.push([1, , 6, 7]);
                         poll = method === 'get' ? fs._session_transport(sessionOrQuery) : undefined;
                         query = poll ? poll.query : String(sessionOrQuery);
                         inUrl = FileSystem_1.FileSystem._connector_in_url();
@@ -1409,6 +1422,9 @@ var HubConnection = /** @class */ (function () {
                         loadsInChannel = method === 'post' && fs._hub_loads_in_channel();
                         if (inUrl && loadsInChannel)
                             params.push('loads=channel');
+                        // the last long poll answer received (H01-4): in the URL, a header would need a CORS preflight
+                        if (method === 'get' && this.nextPollAck !== undefined)
+                            params.push("ack=".concat(this.nextPollAck));
                         url = (0, getUrlPath_1.getUrlPath)(fs._protocol, fs._url, fs._port, params.length ? "".concat(query).concat(query ? '&' : '?').concat(params.join('&')) : query);
                         askHeaders = asks && !inUrl ? { 'X-Spinal-Answer': format } : {};
                         config = {
@@ -1420,16 +1436,20 @@ var HubConnection = /** @class */ (function () {
                         if (!(method === 'post')) return [3 /*break*/, 3];
                         return [4 /*yield*/, fs._axiosInst.post(url, typeof body === 'string' ? body : exactBuffer(body), __assign(__assign({}, config), { headers: __assign(__assign(__assign({ 'Content-Type': contentType, authorization: fs._accessToken }, (inUrl ? {} : { 'X-Spinal-Connector': FileSystem_1.FileSystem.CONNECTOR })), (loadsInChannel && !inUrl ? { 'X-Spinal-Loads': 'channel' } : {})), askHeaders) }))];
                     case 2:
-                        _c = _d.sent();
+                        _d = _e.sent();
                         return [3 /*break*/, 5];
                     case 3: return [4 /*yield*/, fs._axiosInst.get(url, __assign(__assign({}, config), { headers: __assign(__assign({}, poll.headers), askHeaders) }))];
                     case 4:
-                        _c = _d.sent();
-                        _d.label = 5;
+                        _d = _e.sent();
+                        _e.label = 5;
                     case 5:
-                        response = _c;
+                        response = _d;
                         this.noteHubVersion((_a = response.headers) === null || _a === void 0 ? void 0 : _a.powerby);
-                        return [2 /*return*/, (0, HubAnswer_1.readAnswer)((_b = response.headers) === null || _b === void 0 ? void 0 : _b['content-type'], response.data)];
+                        if (method === 'get') {
+                            number = (_b = response.headers) === null || _b === void 0 ? void 0 : _b['x-spinal-poll'];
+                            this.lastPollNumber = number == null ? undefined : String(number);
+                        }
+                        return [2 /*return*/, (0, HubAnswer_1.readAnswer)((_c = response.headers) === null || _c === void 0 ? void 0 : _c['content-type'], response.data)];
                     case 6:
                         if (controller)
                             this.inFlight["delete"](controller);
