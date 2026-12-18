@@ -129,6 +129,8 @@ export declare class HubConnection {
         data: HubAnswer;
         afterEval: () => (() => void) | undefined;
     }>;
+    /** asks the hub with an empty request: true when it knows the session, false when it refuses it, undefined when it does not say */
+    private sessionKnown;
     /** called by FileSystem.signal_change for every local change */
     onLocalChange(model: Model): void;
     /** called by FileSystem.before_change before a local change of a model of the hub */
