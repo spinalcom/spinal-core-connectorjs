@@ -207,6 +207,21 @@ describe('a proxy between the program and the hub misbehaves, the hub keeps the 
     assert.equal(await onHub(id), '1201', 'the newer change of the other program is kept');
   });
 
+  it('gets a change the hub wrote into its long poll just as the connection dropped (H01-4)', async (t) => {
+    const id = root.value._server_id;
+    await other(`C ${id} 1300 `);
+    assert.ok(await until(() => root.value.get() === 1300, 20000), 'a change through the long poll');
+    if (!conn._hub.hubNumbersPolls) return t.skip('the hub does not number its long poll answers (before the fix)');
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const value = 1301 + attempt;
+      await sleep(500);
+      proxy.cut();
+      // the hub still holds the long poll: written into the dropped connection
+      await other(`C ${id} ${value} `);
+      assert.ok(await until(() => root.value.get() === value, 20000), `got ${value} (has ${root.value.get()})`);
+    }
+  });
+
   it('never gave up', () => {
     assert.deepEqual(exits, []);
   });
