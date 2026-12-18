@@ -185,6 +185,10 @@ var HubConnection = /** @class */ (function () {
         this.deferred = '';
         // requests carrying changes that left and are not answered yet
         this.changesInFlight = 0;
+        // the hub numbers its long poll answers with changes (X-Spinal-Poll): the next long poll gives back the last number
+        // received (ack=), and the hub sends again what an answer lost on the way carried (bug hunt 2026-12-19, H01-4)
+        this.hubNumbersPolls = false;
+        this.pollAck = null;
         var url = (0, getUrlPath_1.getUrlPath)(fs._protocol, fs._url, fs._port);
         this.hubUrl = url.slice(0, url.length - FileSystem_1.FileSystem.url_com.length);
         if (isOpenSession(fs._session_num)) {
@@ -348,7 +352,7 @@ var HubConnection = /** @class */ (function () {
      */
     HubConnection.prototype.pollChannel = function () {
         return __awaiter(this, void 0, void 0, function () {
-            var httpErrors, httpErrorsSince, session, data, error_2, kind, known;
+            var httpErrors, httpErrorsSince, session, ack, data, number, error_2, kind, known;
             return __generator(this, function (_a) {
                 switch (_a.label) {
                     case 0:
@@ -361,12 +365,19 @@ var HubConnection = /** @class */ (function () {
                     case 2:
                         _a.sent();
                         session = this.fs._session_num;
+                        ack = this.pollAck && this.pollAck.session === session ? this.pollAck.number : this.hubNumbersPolls ? '0' : undefined;
                         _a.label = 3;
                     case 3:
                         _a.trys.push([3, 5, , 12]);
-                        return [4 /*yield*/, this.request('get', "?s=".concat(session), undefined, FileSystem_1.FileSystem.poll_timeout)];
+                        this.lastPollNumber = undefined;
+                        return [4 /*yield*/, this.request('get', "?s=".concat(session).concat(ack === undefined ? '' : "&ack=".concat(ack)), undefined, FileSystem_1.FileSystem.poll_timeout)];
                     case 4:
                         data = _a.sent();
+                        number = this.lastPollNumber;
+                        if (number !== undefined && /^\d+$/.test(number)) {
+                            this.hubNumbersPolls = true;
+                            this.pollAck = { session: session, number: number };
+                        }
                         this.onHubAnswered();
                         return [2 /*return*/, data];
                     case 5:
@@ -984,18 +995,19 @@ var HubConnection = /** @class */ (function () {
         safely(function () { return FileSystem_1.FileSystem.onConnectionStateChange(status, _this.fs); }, 'FileSystem.onConnectionStateChange');
     };
     HubConnection.prototype.request = function (method, query, body, timeout) {
+        var _a;
         return __awaiter(this, void 0, void 0, function () {
-            var fs, controller, inUrl, url, config, response, _a;
-            return __generator(this, function (_b) {
-                switch (_b.label) {
+            var fs, controller, inUrl, url, config, response, _b, number;
+            return __generator(this, function (_c) {
+                switch (_c.label) {
                     case 0:
                         fs = this.fs;
                         controller = typeof AbortController !== 'undefined' ? new AbortController() : undefined;
                         if (controller)
                             this.inFlight.add(controller);
-                        _b.label = 1;
+                        _c.label = 1;
                     case 1:
-                        _b.trys.push([1, , 6, 7]);
+                        _c.trys.push([1, , 6, 7]);
                         inUrl = method === 'post' && FileSystem_1.FileSystem._connector_in_url();
                         url = (0, getUrlPath_1.getUrlPath)(fs._protocol, fs._url, fs._port, inUrl ? "".concat(query).concat(query ? '&' : '?', "connector=").concat(encodeURIComponent(FileSystem_1.FileSystem.CONNECTOR)) : query);
                         config = {
@@ -1007,14 +1019,18 @@ var HubConnection = /** @class */ (function () {
                         if (!(method === 'post')) return [3 /*break*/, 3];
                         return [4 /*yield*/, fs._axiosInst.post(url, body, __assign(__assign({}, config), { headers: __assign({ 'Content-Type': 'text/plain', authorization: fs._accessToken }, (inUrl ? {} : { 'X-Spinal-Connector': FileSystem_1.FileSystem.CONNECTOR })) }))];
                     case 2:
-                        _a = _b.sent();
+                        _b = _c.sent();
                         return [3 /*break*/, 5];
                     case 3: return [4 /*yield*/, fs._axiosInst.get(url, config)];
                     case 4:
-                        _a = _b.sent();
-                        _b.label = 5;
+                        _b = _c.sent();
+                        _c.label = 5;
                     case 5:
-                        response = _a;
+                        response = _b;
+                        if (method === 'get') {
+                            number = (_a = response.headers) === null || _a === void 0 ? void 0 : _a['x-spinal-poll'];
+                            this.lastPollNumber = number == null ? undefined : String(number);
+                        }
                         return [2 /*return*/, typeof response.data === 'string' ? response.data : ''];
                     case 6:
                         if (controller)

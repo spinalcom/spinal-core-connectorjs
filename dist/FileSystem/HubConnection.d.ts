@@ -55,6 +55,9 @@ export declare class HubConnection {
     private deferring;
     private deferred;
     private changesInFlight;
+    private hubNumbersPolls;
+    private pollAck;
+    private lastPollNumber;
     /**
      * @param {FileSystem} fs
      * @param {(string | number)} [userid] with password, opens the new sessions

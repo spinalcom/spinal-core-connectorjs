@@ -133,6 +133,11 @@ export class HubConnection {
   private deferred = '';
   // requests carrying changes that left and are not answered yet
   private changesInFlight = 0;
+  // the hub numbers its long poll answers with changes (X-Spinal-Poll): the next long poll gives back the last number
+  // received (ack=), and the hub sends again what an answer lost on the way carried (bug hunt 2026-12-19, H01-4)
+  private hubNumbersPolls = false;
+  private pollAck: { session: unknown; number: string } | null = null;
+  private lastPollNumber: string | undefined;
 
   /**
    * @param {FileSystem} fs
@@ -304,8 +309,22 @@ export class HubConnection {
     while (true) {
       await this.sessionOpen();
       const session = this.fs._session_num;
+      // the first long poll of a session confirms 0 (nothing received yet) to a hub that numbers its answers
+      const ack =
+        this.pollAck && this.pollAck.session === session ? this.pollAck.number : this.hubNumbersPolls ? '0' : undefined;
       try {
-        const data = await this.request('get', `?s=${session}`, undefined, FileSystem.poll_timeout);
+        this.lastPollNumber = undefined;
+        const data = await this.request(
+          'get',
+          `?s=${session}${ack === undefined ? '' : `&ack=${ack}`}`,
+          undefined,
+          FileSystem.poll_timeout
+        );
+        const number = this.lastPollNumber;
+        if (number !== undefined && /^\d+$/.test(number)) {
+          this.hubNumbersPolls = true;
+          this.pollAck = { session, number };
+        }
         this.onHubAnswered();
         return data;
       } catch (error) {
@@ -824,6 +843,10 @@ export class HubConnection {
               },
             })
           : await fs._axiosInst.get<string>(url, config);
+      if (method === 'get') {
+        const number = response.headers?.['x-spinal-poll'];
+        this.lastPollNumber = number == null ? undefined : String(number);
+      }
       return typeof response.data === 'string' ? response.data : '';
     } finally {
       if (controller) this.inFlight.delete(controller);
