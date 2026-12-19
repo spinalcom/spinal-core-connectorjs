@@ -100,20 +100,30 @@ class ThrowawayHub {
     if (this.disposed) throw new Error('the hub was disposed');
     fs.mkdirSync(path.join(this.dir, 'memory'), { recursive: true });
     fs.mkdirSync(path.join(this.dir, 'html'), { recursive: true });
+    const logPath = path.join(this.dir, 'hub.log');
+    const log = fs.openSync(logPath, 'a');
     this.proc = spawn(
       hubBinary,
       ['-b', 'html', '--db-file', 'memory/dump.db', '--db-dir', 'memory/data.db',
         '-p', String(this.port), '-q', String(this.binaryPort), '-t', '2', '-x', this.password,
         // a dump every 2s : the dump of a young database at shutdown loses data
         '-d', '*/2 * * * * *'],
-      { cwd: this.dir, stdio: 'ignore' }
+      // its output kept: why it did not start is in the error (bug hunt 2026-12-19, round 8)
+      { cwd: this.dir, stdio: ['ignore', log, log] }
     );
+    fs.closeSync(log);
     const proc = this.proc;
     const startedAt = Date.now();
     while (!(await canConnect(this.port))) {
       if (proc.exitCode !== null || proc.signalCode !== null) {
         this.proc = null;
-        throw new Error(`the hub exited at start (${proc.signalCode || proc.exitCode})`);
+        let text;
+        try {
+          text = fs.readFileSync(logPath, 'utf8').slice(-600).trim().replace(/\s*\n\s*/g, ' | ');
+        } catch (error) {
+          text = `no log (${error.code})`;
+        }
+        throw new Error(`the hub exited at start (${proc.signalCode || proc.exitCode}): ${text}`);
       }
       if (Date.now() - startedAt > 20000) throw new Error('the hub did not start');
       await sleep(50);
