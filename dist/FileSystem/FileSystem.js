@@ -1009,9 +1009,10 @@ var FileSystem = /** @class */ (function () {
      */
     FileSystem._tmp_id_to_real = function (tmp_id, res) {
         return __awaiter(this, void 0, void 0, function () {
-            var tmp, ptr, p, fs, path, contentType, error_4;
-            return __generator(this, function (_a) {
-                switch (_a.label) {
+            var tmp, ptr, _a, _b, p, p, fs, path, contentType, error_4;
+            var e_6, _d;
+            return __generator(this, function (_e) {
+                switch (_e.label) {
                     case 0:
                         tmp = FileSystem._tmp_objects[tmp_id];
                         FileSystem._models.set(res, tmp);
@@ -1020,7 +1021,23 @@ var FileSystem = /** @class */ (function () {
                         ptr = FileSystem._ptr_to_update[tmp_id];
                         if (ptr != null) {
                             delete FileSystem._ptr_to_update[tmp_id];
-                            ptr.data.value = res;
+                            try {
+                                // every pointer to the model : two of them written in one batch kept the temporary id in the first one
+                                // (bug hunt 2026-12-19, round 12)
+                                for (_a = __values(Array.isArray(ptr) ? ptr : [ptr]), _b = _a.next(); !_b.done; _b = _a.next()) {
+                                    p = _b.value;
+                                    // not a pointer set to another model meanwhile
+                                    if (p.data.model == null || p.data.model === tmp)
+                                        p.data.value = res;
+                                }
+                            }
+                            catch (e_6_1) { e_6 = { error: e_6_1 }; }
+                            finally {
+                                try {
+                                    if (_b && !_b.done && (_d = _a["return"])) _d.call(_a);
+                                }
+                                finally { if (e_6) throw e_6.error; }
+                            }
                         }
                         FileSystem.signal_change(tmp);
                         if (!(FileSystem._files_to_upload[tmp_id] != null && tmp.file != null)) return [3 /*break*/, 5];
@@ -1029,9 +1046,9 @@ var FileSystem = /** @class */ (function () {
                         fs = FileSystem.get_inst();
                         path = (0, getUrlPath_1.getUrlPath)(fs._protocol, fs._url, fs._port, "?s=".concat(fs._session_num, "&p=").concat(p._server_id));
                         FileSystem._uploads_in_flight++;
-                        _a.label = 1;
+                        _e.label = 1;
                     case 1:
-                        _a.trys.push([1, 3, 4, 5]);
+                        _e.trys.push([1, 3, 4, 5]);
                         contentType = p.mimeType
                             ? p.mimeType
                             : 'application/octet-stream';
@@ -1041,12 +1058,12 @@ var FileSystem = /** @class */ (function () {
                                 }
                             })];
                     case 2:
-                        _a.sent();
+                        _e.sent();
                         delete tmp.file;
                         tmp.remaining.set(0);
                         return [3 /*break*/, 5];
                     case 3:
-                        error_4 = _a.sent();
+                        error_4 = _e.sent();
                         console.error('Error sending file', error_4.response);
                         return [3 /*break*/, 5];
                     case 4:
@@ -1134,7 +1151,7 @@ var FileSystem = /** @class */ (function () {
      * @memberof FileSystem
      */
     FileSystem._get_chan_data = function (budget) {
-        var e_6, _a, e_7, _b;
+        var e_7, _a, e_8, _b;
         var out = { cre: '', mod: '', budget: budget, later: [], taken: [], registered: [] };
         var nb_model = 0;
         try {
@@ -1157,12 +1174,12 @@ var FileSystem = /** @class */ (function () {
                 }
             }
         }
-        catch (e_6_1) { e_6 = { error: e_6_1 }; }
+        catch (e_7_1) { e_7 = { error: e_7_1 }; }
         finally {
             try {
                 if (_e && !_e.done && (_a = _d["return"])) _a.call(_d);
             }
-            finally { if (e_6) throw e_6.error; }
+            finally { if (e_7) throw e_7.error; }
         }
         try {
             // after the loop, which would take them again
@@ -1171,12 +1188,12 @@ var FileSystem = /** @class */ (function () {
                 FileSystem._objects_to_send.set(model.model_id, model);
             }
         }
-        catch (e_7_1) { e_7 = { error: e_7_1 }; }
+        catch (e_8_1) { e_8 = { error: e_8_1 }; }
         finally {
             try {
                 if (_h && !_h.done && (_b = _g["return"])) _b.call(_g);
             }
-            finally { if (e_7) throw e_7.error; }
+            finally { if (e_8) throw e_8.error; }
         }
         return out;
     };
@@ -1434,6 +1451,7 @@ var FileSystem = /** @class */ (function () {
      * @type {{ [key: number]: Model }}
      * @memberof FileSystem
      */
+    // the pointers written with the temporary id of their model, per id : one or several (bug hunt 2026-12-19, round 12)
     FileSystem._ptr_to_update = {};
     /**
      * objects waiting for a real _server_id

@@ -109,3 +109,24 @@ describe('binds within a round', () => {
     assert.deepEqual(out, { other: 1, errors: ['bug of the app'] });
   });
 });
+
+describe('pointers to a model new in the batch', () => {
+  it('every pointer written with its temporary id gets the id of the hub', () => {
+    const target = new Model({ label: 't' });
+    const p1 = new Ptr(target);
+    const p2 = new Ptr(target);
+    const out = { cre: '', mod: '', later: [], taken: [], registered: [] };
+    FileSystem._register(out, p1);
+    FileSystem._register(out, p2);
+    const tmp = target._server_id;
+    assert.ok(tmp & 3);
+    assert.equal(p1.data.value, tmp);
+    assert.equal(p2.data.value, tmp);
+    // what the answer of the hub runs
+    for (const m of out.registered) FileSystem._tmp_id_to_real(m._server_id, 0x7f3b00000000 + 16 * out.registered.indexOf(m));
+    assert.equal(p1.data.value, target._server_id);
+    assert.equal(p2.data.value, target._server_id);
+    assert.ok(!(target._server_id & 3));
+    FileSystem._objects_to_send.clear();
+  });
+});

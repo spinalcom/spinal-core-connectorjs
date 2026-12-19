@@ -235,7 +235,7 @@ export declare class FileSystem {
      * @memberof FileSystem
      */
     static _ptr_to_update: {
-        [key: number]: Model;
+        [key: number]: Model | Model[];
     };
     /**
      * objects waiting for a real _server_id

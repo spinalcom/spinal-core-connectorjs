@@ -105,7 +105,15 @@ var Ptr = /** @class */ (function (_super) {
             out.mod += "C ".concat(this._server_id, " ").concat(this.data.model._server_id, " ");
             this.data.value = this.data.model._server_id;
             if (this.data.model._server_id & 3) {
-                FileSystem_1.FileSystem._ptr_to_update[this.data.model._server_id] = this;
+                // several pointers may wait for the same model (bug hunt 2026-12-19, round 12)
+                var tmp = this.data.model._server_id;
+                var waiting = FileSystem_1.FileSystem._ptr_to_update[tmp];
+                if (waiting === undefined || waiting === this)
+                    FileSystem_1.FileSystem._ptr_to_update[tmp] = this;
+                else if (!Array.isArray(waiting))
+                    FileSystem_1.FileSystem._ptr_to_update[tmp] = [waiting, this];
+                else if (waiting.indexOf(this) < 0)
+                    waiting.push(this);
             }
         }
         else {
