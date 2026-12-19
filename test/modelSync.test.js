@@ -168,3 +168,38 @@ describe('a registered class that throws when built without arguments', () => {
     assert.equal(m.label.get(), 'again');
   });
 });
+
+describe('typed arrays sent by the hub', () => {
+  const fs = Object.create(FileSystem.prototype);
+  const apply = (...lines) =>
+    fs.send_data_eval(`var FSo=FileSystem._objects,dUriC=decodeURIComponent;\n${lines.join('\n')}\n`);
+  let lastId = 0x7f3d00000000;
+  const newId = () => (lastId += 16);
+
+  it('are built with their values (as the hub writes them), and the models after them in the answer too', () => {
+    const { TypedArray_Float64, TypedArray_Int32 } = require('..');
+    const [f, i, after] = [newId(), newId(), newId()];
+    const errors = [];
+    const error = console.error;
+    console.error = (...a) => errors.push(a.join(' '));
+    try {
+      apply(`_w(${f},"TypedArray_Float64");`, `FSo[${f}].set('1,4,NaN,-Infinity,1e+21,0.30000000000000004');`,
+        `_w(${i},"TypedArray_Int32");`, `FSo[${i}].set('2,2,2,1,-2,3,2147483647');`, `_w(${after},"Model");`);
+    } finally {
+      console.error = error;
+    }
+    assert.deepEqual(errors, []);
+    const fa = FileSystem._models.get(f);
+    assert.ok(fa instanceof TypedArray_Float64 && fa.get() instanceof Float64Array);
+    assert.deepEqual(Array.from(fa.get()), [NaN, -Infinity, 1e21, 0.30000000000000004]);
+    const ia = FileSystem._models.get(i);
+    assert.ok(ia instanceof TypedArray_Int32 && ia.get() instanceof Int32Array);
+    assert.deepEqual(ia.size(), [2, 2]);
+    assert.deepEqual(Array.from(ia.get()), [1, -2, 3, 2147483647]);
+    assert.ok(FileSystem._models.get(after) instanceof Model);
+    // and written back as they came
+    assert.equal(fa._get_state(), '1,4,NaN,-Infinity,1e+21,0.30000000000000004');
+    const fresh = new TypedArray_Float64([2, 3]);
+    assert.equal(fresh.get().length, 6);
+  });
+});
