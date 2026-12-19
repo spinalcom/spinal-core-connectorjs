@@ -54,6 +54,8 @@ export declare class HubConnection {
     private pendingLoads;
     private deferring;
     private deferred;
+    private probing;
+    private probeTimer;
     private changesInFlight;
     private hubNumbersPolls;
     private pollAck;
@@ -102,6 +104,14 @@ export declare class HubConnection {
      * @memberof HubConnection
      */
     pollChannel(): Promise<string>;
+    /**
+     * While the hub does not answer, the changes wait (deferring) for its next answer, the long poll's most of the time.
+     * The hub holds a long poll up to 30 s: behind a NAT, firewall or load balancer that resets a connection idle for
+     * less than that, every long poll was reset, the hub never answered one, and the changes of the program never left
+     * (bug hunt 2026-12-19, H04-1); after a mere blip they waited for the next change pushed. When changes wait, an empty
+     * request asks the hub whether it answers: then they leave at once.
+     */
+    private probeIfWaiting;
     /** asks the hub with an empty request: true when it knows the session, false when it refuses it, undefined when it does not say */
     private sessionKnown;
     /** the number of the next request of the session (request-ids), from 1 for each session */
