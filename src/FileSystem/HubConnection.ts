@@ -303,7 +303,8 @@ export class HubConnection {
     if (carriesChanges) this.changesInFlight++;
     let responseText: string;
     try {
-      responseText = await this.request('post', '', body, attempt.timeout, request && request.number);
+      responseText = await this.request('post', '', body, attempt.timeout, request && request.number,
+        opening && FileSystem.stuck_request_timeout > 0 && opensOnly(written, queued) ? FileSystem.stuck_request_timeout : 0);
     } catch (error) {
       if (carriesChanges) this.changesInFlight--;
       this.pendingLoads = loads + this.pendingLoads;
@@ -350,7 +351,9 @@ export class HubConnection {
           'get',
           `?s=${session}${ack === undefined ? '' : `&ack=${ack}`}`,
           undefined,
-          FileSystem.poll_timeout
+          FileSystem.poll_timeout,
+          undefined,
+          this.hubNumbersPolls && FileSystem.poll_idle_timeout > 0 ? FileSystem.poll_idle_timeout : 0
         );
         const number = this.lastPollNumber;
         if (number !== undefined && /^\d+$/.test(number)) {
@@ -669,7 +672,10 @@ export class HubConnection {
           'post',
           '',
           `U ${this.userid} ${this.password} S ${this.fs._num_inst} E `,
-          FileSystem.send_timeout
+          FileSystem.send_timeout,
+          undefined,
+          // run twice it only opens a second session: given up when its connection died without a reset
+          FileSystem.stuck_request_timeout
         );
         this.onHubAnswered();
         this.fs.send_data_eval(answer);
@@ -904,11 +910,23 @@ export class HubConnection {
     query: string,
     body: string | undefined,
     timeout: number,
-    requestNumber?: number
+    requestNumber?: number,
+    idleAbort = 0
   ): Promise<string> {
     const fs = this.fs;
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : undefined;
     if (controller) this.inFlight.add(controller);
+    // idleAbort: given up when no byte moved for that long (a connection that died without a reset), as a timeout
+    let movedAt = Date.now();
+    let idle = false;
+    const moved = idleAbort > 0 && controller ? (): void => void (movedAt = Date.now()) : undefined;
+    const idleTimer = moved
+      ? setInterval(() => {
+          if (Date.now() - movedAt < idleAbort) return;
+          idle = true;
+          controller!.abort();
+        }, Math.min(1000, Math.max(50, idleAbort / 4)))
+      : undefined;
     try {
       // the hub logs the old connectors (FileSystem.CONNECTOR)
       const inUrl = method === 'post' && FileSystem._connector_in_url();
@@ -944,8 +962,8 @@ export class HubConnection {
         method === 'post'
           ? requestNumber !== undefined && FileSystem.stuck_request_timeout > 0 && controller
             ? await this.postWithCopies(post, controller)
-            : await post(controller?.signal)
-          : await fs._axiosInst.get<string>(url, config);
+            : await post(controller?.signal, moved)
+          : await fs._axiosInst.get<string>(url, { ...config, ...(moved ? { onDownloadProgress: moved } : {}) });
       // the features of the hub, after its version in PowerBy ("SpinalHub v4.2.18 (request-ids)")
       const powerBy = response.headers?.powerby;
       if (typeof powerBy === 'string') this.hubNumbersRequests = /[(,\s]request-ids[,)\s]/.test(powerBy);
@@ -954,7 +972,13 @@ export class HubConnection {
         this.lastPollNumber = number == null ? undefined : String(number);
       }
       return typeof response.data === 'string' ? response.data : '';
+    } catch (error) {
+      if (!idle) throw error;
+      const timeout: any = new Error(`no byte for ${seconds(idleAbort)}`);
+      timeout.code = 'ECONNABORTED';
+      throw timeout;
     } finally {
+      if (idleTimer) clearInterval(idleTimer);
       if (controller) this.inFlight.delete(controller);
     }
   }
@@ -1143,6 +1167,16 @@ function classify(error: any): 'unreachable' | 'rejected' | 'malformed' | 'too_l
 }
 
 /** the wait in ms a busy hub or proxy asks for (503 Retry-After in seconds), 0 when none (at most 5 minutes) */
+/**
+ * the request opening a session carries nothing but the opening and loads (no change, no other command of the program):
+ * run twice it only opens a second session (the first one expires), so it may be given up and sent again when its
+ * connection died without a reset (the opening has no number: it waited send_timeout, 10 min, bug hunt 2026-12-19
+ * round 5 lead 1)
+ */
+function opensOnly(written: string, queued: string): boolean {
+  return written.length === 0 && /^(?:U \S+ \S+ )?(?:S \d+ )?(?:L \d+ \S+ |l \d+ \d+ )*$/.test(queued);
+}
+
 /** the hub still runs the first copy of a numbered batch sent again (503 request_running) */
 function isRequestRunning(error: any): boolean {
   const headers = error?.response?.headers;

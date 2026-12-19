@@ -334,7 +334,7 @@ var HubConnection = /** @class */ (function () {
                         _a.label = 1;
                     case 1:
                         _a.trys.push([1, 3, , 4]);
-                        return [4 /*yield*/, this.request('post', '', body, attempt.timeout, request && request.number)];
+                        return [4 /*yield*/, this.request('post', '', body, attempt.timeout, request && request.number, opening && FileSystem_1.FileSystem.stuck_request_timeout > 0 && opensOnly(written, queued) ? FileSystem_1.FileSystem.stuck_request_timeout : 0)];
                     case 2:
                         responseText = _a.sent();
                         return [3 /*break*/, 4];
@@ -396,7 +396,7 @@ var HubConnection = /** @class */ (function () {
                     case 3:
                         _a.trys.push([3, 5, , 12]);
                         this.lastPollNumber = undefined;
-                        return [4 /*yield*/, this.request('get', "?s=".concat(session).concat(ack === undefined ? '' : "&ack=".concat(ack)), undefined, FileSystem_1.FileSystem.poll_timeout)];
+                        return [4 /*yield*/, this.request('get', "?s=".concat(session).concat(ack === undefined ? '' : "&ack=".concat(ack)), undefined, FileSystem_1.FileSystem.poll_timeout, undefined, this.hubNumbersPolls && FileSystem_1.FileSystem.poll_idle_timeout > 0 ? FileSystem_1.FileSystem.poll_idle_timeout : 0)];
                     case 4:
                         data = _a.sent();
                         number = this.lastPollNumber;
@@ -785,7 +785,9 @@ var HubConnection = /** @class */ (function () {
                         _a.label = 2;
                     case 2:
                         _a.trys.push([2, 4, , 8]);
-                        return [4 /*yield*/, this.request('post', '', "U ".concat(this.userid, " ").concat(this.password, " S ").concat(this.fs._num_inst, " E "), FileSystem_1.FileSystem.send_timeout)];
+                        return [4 /*yield*/, this.request('post', '', "U ".concat(this.userid, " ").concat(this.password, " S ").concat(this.fs._num_inst, " E "), FileSystem_1.FileSystem.send_timeout, undefined, 
+                            // run twice it only opens a second session: given up when its connection died without a reset
+                            FileSystem_1.FileSystem.stuck_request_timeout)];
                     case 3:
                         answer = _a.sent();
                         this.onHubAnswered();
@@ -1082,10 +1084,11 @@ var HubConnection = /** @class */ (function () {
         var status = this.getStatus();
         safely(function () { return FileSystem_1.FileSystem.onConnectionStateChange(status, _this.fs); }, 'FileSystem.onConnectionStateChange');
     };
-    HubConnection.prototype.request = function (method, query, body, timeout, requestNumber) {
+    HubConnection.prototype.request = function (method, query, body, timeout, requestNumber, idleAbort) {
         var _a, _b;
+        if (idleAbort === void 0) { idleAbort = 0; }
         return __awaiter(this, void 0, void 0, function () {
-            var fs, controller, inUrl_1, params, url_1, config_1, post, response, _c, _d, powerBy, number;
+            var fs, controller, movedAt, idle, moved, idleTimer, inUrl_1, params, url_1, config_1, post, response, _c, _d, powerBy, number, error_5, timeout_1;
             return __generator(this, function (_e) {
                 switch (_e.label) {
                     case 0:
@@ -1093,9 +1096,20 @@ var HubConnection = /** @class */ (function () {
                         controller = typeof AbortController !== 'undefined' ? new AbortController() : undefined;
                         if (controller)
                             this.inFlight.add(controller);
+                        movedAt = Date.now();
+                        idle = false;
+                        moved = idleAbort > 0 && controller ? function () { return void (movedAt = Date.now()); } : undefined;
+                        idleTimer = moved
+                            ? setInterval(function () {
+                                if (Date.now() - movedAt < idleAbort)
+                                    return;
+                                idle = true;
+                                controller.abort();
+                            }, Math.min(1000, Math.max(50, idleAbort / 4)))
+                            : undefined;
                         _e.label = 1;
                     case 1:
-                        _e.trys.push([1, , 9, 10]);
+                        _e.trys.push([1, 9, 10, 11]);
                         inUrl_1 = method === 'post' && FileSystem_1.FileSystem._connector_in_url();
                         params = [];
                         if (inUrl_1)
@@ -1119,14 +1133,14 @@ var HubConnection = /** @class */ (function () {
                     case 2:
                         _d = _e.sent();
                         return [3 /*break*/, 5];
-                    case 3: return [4 /*yield*/, post(controller === null || controller === void 0 ? void 0 : controller.signal)];
+                    case 3: return [4 /*yield*/, post(controller === null || controller === void 0 ? void 0 : controller.signal, moved)];
                     case 4:
                         _d = _e.sent();
                         _e.label = 5;
                     case 5:
                         _c = _d;
                         return [3 /*break*/, 8];
-                    case 6: return [4 /*yield*/, fs._axiosInst.get(url_1, config_1)];
+                    case 6: return [4 /*yield*/, fs._axiosInst.get(url_1, __assign(__assign({}, config_1), (moved ? { onDownloadProgress: moved } : {})))];
                     case 7:
                         _c = _e.sent();
                         _e.label = 8;
@@ -1141,10 +1155,19 @@ var HubConnection = /** @class */ (function () {
                         }
                         return [2 /*return*/, typeof response.data === 'string' ? response.data : ''];
                     case 9:
+                        error_5 = _e.sent();
+                        if (!idle)
+                            throw error_5;
+                        timeout_1 = new Error("no byte for ".concat(seconds(idleAbort)));
+                        timeout_1.code = 'ECONNABORTED';
+                        throw timeout_1;
+                    case 10:
+                        if (idleTimer)
+                            clearInterval(idleTimer);
                         if (controller)
                             this.inFlight["delete"](controller);
                         return [7 /*endfinally*/];
-                    case 10: return [2 /*return*/];
+                    case 11: return [2 /*return*/];
                 }
             });
         });
@@ -1361,6 +1384,15 @@ function classify(error) {
     return 'http';
 }
 /** the wait in ms a busy hub or proxy asks for (503 Retry-After in seconds), 0 when none (at most 5 minutes) */
+/**
+ * the request opening a session carries nothing but the opening and loads (no change, no other command of the program):
+ * run twice it only opens a second session (the first one expires), so it may be given up and sent again when its
+ * connection died without a reset (the opening has no number: it waited send_timeout, 10 min, bug hunt 2026-12-19
+ * round 5 lead 1)
+ */
+function opensOnly(written, queued) {
+    return written.length === 0 && /^(?:U \S+ \S+ )?(?:S \d+ )?(?:L \d+ \S+ |l \d+ \d+ )*$/.test(queued);
+}
 /** the hub still runs the first copy of a numbered batch sent again (503 request_running) */
 function isRequestRunning(error) {
     var _a, _b;
