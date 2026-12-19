@@ -202,6 +202,21 @@ class Proxy {
           rule.fired = true;
           active = rule;
           counted = 0;
+          if (rule.kind === 'answer_500') {
+            // the whole request read here, never given to the hub, answered 500 (a hub whose write failed: it keeps
+            // the file it had)
+            const length = Number(header('content-length') || 0);
+            let got = Buffer.byteLength(text, 'latin1') - (text.indexOf('\r\n\r\n', start.index) + 4);
+            hub.destroy();
+            const done = () => client.end('HTTP/1.1 500 Internal Server Error\r\nContent-Length: 3\r\nConnection: close\r\n\r\n500');
+            if (got >= length) return done();
+            client.removeAllListeners('data');
+            client.on('data', (more) => {
+              got += more.length;
+              if (got >= length) done();
+            });
+            return;
+          }
           if (rule.kind === 'reject') {
             client.end('HTTP/1.1 401 Unauthorized\r\nContent-Length: 16\r\nConnection: close\r\n\r\n401 Unauthorized');
             hub.destroy();
@@ -440,6 +455,23 @@ describe('files of the Path models', { skip, timeout: 240000 }, () => {
     } finally {
       FileSystem.transfer_retries = retries;
       rules.forEach((r) => { r.fired = true; });
+    }
+  });
+
+  it('sends the file again when the hub answered an error, though its older file has the same size (round 14)', async () => {
+    const first = bytes(100000);
+    const p = await stored(first, 'same-size.bin');
+    const second = bytes(100000);
+    const rule = proxy.arm({ re: /^PUT /, kind: 'answer_500' });
+    try {
+      p.file = second;
+      if (p.remaining) p.remaining.set(second.length);
+      await p.upload();
+      assert.ok(rule.fired, 'the 500 was answered');
+      const raw = await hub.request('GET', `/sceen/_?u=${p._server_id}`, undefined, { 'X-Spinal-Session': String(conn._session_num) });
+      assert.ok(raw.body.equals(second), 'the hub still has the older file: the upload was taken as done');
+    } finally {
+      rule.fired = true;
     }
   });
 

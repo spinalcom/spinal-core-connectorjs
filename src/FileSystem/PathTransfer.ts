@@ -386,7 +386,11 @@ async function runUpload(path: Path, fs: FileSystem): Promise<void> {
       // the whole file went and its answer did not come : the hub may have it all (it set remaining to 0 then).
       // Before, remaining went back to the size on the hub, and stayed there if the next attempts gave up (bug hunt
       // 2026-12-19, round 9). A file of this size there is this one (the hub keeps no part of a file)
-      if (sentWhole && total > 0 && (await hubFileSize(fs, id)) === total) {
+      // Only when the hub's own answer is missing (no answer, a proxy's 502 / 504): a hub that answered an error (a
+      // write that failed: 500) kept its file, which may be an older one of the same size (round 14)
+      const status = statusOf(error);
+      const noHubAnswer = status === undefined || status === 502 || status === 504;
+      if (sentWhole && noHubAnswer && total > 0 && (await hubFileSize(fs, id)) === total) {
         if (path.file === file) delete path.file;
         setUploaded(path);
         return;
