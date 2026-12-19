@@ -419,7 +419,8 @@ export class HubConnection {
     if (carries) this.changesInFlight++;
     let responseText: HubAnswer;
     try {
-      responseText = await this.request('post', '', body, attempt.timeout, contentType, request && request.number);
+      responseText = await this.request('post', '', body, attempt.timeout, contentType, request && request.number,
+        opening && FileSystem.stuck_request_timeout > 0 && opensOnly(written, queued) ? FileSystem.stuck_request_timeout : 0);
     } catch (error) {
       if (carries) this.changesInFlight--;
       this.pendingLoads = loads + this.pendingLoads;
@@ -468,7 +469,8 @@ export class HubConnection {
         this.nextPollAck =
           this.pollAck && this.pollAck.session === session ? this.pollAck.number : this.hubNumbersPolls ? '0' : undefined;
         this.lastPollNumber = undefined;
-        const data = await this.request('get', session, undefined, FileSystem.poll_timeout);
+        const data = await this.request('get', session, undefined, FileSystem.poll_timeout, undefined, undefined,
+          this.hubNumbersPolls && FileSystem.poll_idle_timeout > 0 ? FileSystem.poll_idle_timeout : 0);
         const number = this.lastPollNumber;
         if (number !== undefined && /^\d+$/.test(number)) {
           this.hubNumbersPolls = true;
@@ -876,7 +878,11 @@ export class HubConnection {
           'post',
           '',
           `U ${this.userid} ${this.password} S ${this.fs._num_inst} E `,
-          FileSystem.send_timeout
+          FileSystem.send_timeout,
+          undefined,
+          undefined,
+          // run twice it only opens a second session: given up when its connection died without a reset
+          FileSystem.stuck_request_timeout
         );
         this.onHubAnswered();
         this.fs.send_data_eval(answer);
@@ -1240,11 +1246,23 @@ export class HubConnection {
     body: string | Uint8Array | undefined,
     timeout: number,
     contentType = 'text/plain',
-    requestNumber?: number
+    requestNumber?: number,
+    idleAbort = 0
   ): Promise<HubAnswer> {
     const fs = this.fs;
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : undefined;
     if (controller) this.inFlight.add(controller);
+    // idleAbort: given up when no byte moved for that long (a connection that died without a reset), as a timeout
+    let movedAt = Date.now();
+    let idle = false;
+    const moved = idleAbort > 0 && controller ? (): void => void (movedAt = Date.now()) : undefined;
+    const idleTimer = moved
+      ? setInterval(() => {
+          if (Date.now() - movedAt < idleAbort) return;
+          idle = true;
+          controller!.abort();
+        }, Math.min(1000, Math.max(50, idleAbort / 4)))
+      : undefined;
     try {
       // the long poll gives its session in the X-Spinal-Session header, or in the URL (s=) to the hubs before 4.3.0
       // and from a page on another origin (see FileSystem._session_transport)
@@ -1296,15 +1314,25 @@ export class HubConnection {
         method === 'post'
           ? requestNumber !== undefined && FileSystem.stuck_request_timeout > 0 && controller
             ? await this.postWithCopies(post, controller)
-            : await post(controller?.signal)
-          : await fs._axiosInst.get<ArrayBuffer | string>(url, { ...config, headers: { ...poll.headers, ...askHeaders } });
+            : await post(controller?.signal, moved)
+          : await fs._axiosInst.get<ArrayBuffer | string>(url, {
+              ...config,
+              headers: { ...poll.headers, ...askHeaders },
+              ...(moved ? { onDownloadProgress: moved } : {}),
+            });
       this.noteHubVersion(response.headers?.powerby);
       if (method === 'get') {
         const number = response.headers?.['x-spinal-poll'];
         this.lastPollNumber = number == null ? undefined : String(number);
       }
       return readAnswer(response.headers?.['content-type'], response.data as any);
+    } catch (error) {
+      if (!idle) throw error;
+      const timeout: any = new Error(`no byte for ${seconds(idleAbort)}`);
+      timeout.code = 'ECONNABORTED';
+      throw timeout;
     } finally {
+      if (idleTimer) clearInterval(idleTimer);
       if (controller) this.inFlight.delete(controller);
     }
   }
@@ -1651,6 +1679,16 @@ function classify(error: any): 'unreachable' | 'rejected' | 'malformed' | 'too_l
   // the answer of the hub : a proxy that can't reach it answers its own 500
   if (status === 500 && /^An error occurred: 'internal error'/.test(data)) return 'hub_error';
   return 'http';
+}
+
+/**
+ * the request opening a session carries nothing but the opening and loads (no change, no other command of the program):
+ * run twice it only opens a second session (the first one expires), so it may be given up and sent again when its
+ * connection died without a reset (the opening has no number: it waited send_timeout, 10 min, bug hunt 2026-12-19
+ * round 5 lead 1)
+ */
+function opensOnly(written: string, queued: string): boolean {
+  return written.length === 0 && /^(?:U \S+ \S+ )?(?:S \d+ )?(?:L \d+ \S+ |l \d+ \d+ )*$/.test(queued);
 }
 
 /** the hub still runs the first copy of a numbered batch sent again (503 request_running) */

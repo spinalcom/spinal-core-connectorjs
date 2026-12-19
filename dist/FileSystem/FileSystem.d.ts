@@ -136,6 +136,16 @@ export declare class FileSystem {
      */
     static stuck_request_timeout: number;
     /**
+     * ms after which a long poll that moved no byte is given up and sent again, with a hub that numbers its long poll
+     * answers (it answers within 30 s, and sends again what the client did not confirm): on a connection that died without
+     * a reset it waited poll_timeout (2 min), no push came meanwhile (bug hunt 2026-12-19, round 7). 0: never
+     * @static
+     * @type {number}
+     * @default 45000
+     * @memberof FileSystem
+     */
+    static poll_idle_timeout: number;
+    /**
      * failed attempts in a row before the upload or the download of the file of a Path gives up (an attempt that
      * moved data starts a new count for a download)
      * @static
