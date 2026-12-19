@@ -92,6 +92,12 @@ interface Unanswered {
   tooLarge: boolean;
   // its changes in binary or JSON (before batch), until it is turned back into text to be sent again
   writer?: CommandWriter;
+  // its number for a hub that numbers the requests (feature request-ids): sent again alone with it, the hub answers
+  // the copy with the answer of the first run if it ran it (bug hunt 2026-12-19, H01-2, H03-5)
+  request?: { session: unknown; number: number };
+  // the loads of the resync it carried after the batch, and the tick protected from its answer
+  loads?: string;
+  protectFrom?: number;
 }
 
 /**
@@ -182,6 +188,9 @@ export class HubConnection {
   private pollAck: { session: unknown; number: string } | null = null;
   private nextPollAck: string | undefined;
   private lastPollNumber: string | undefined;
+  // the number of the last request of the session (requestSession) to a hub that numbers them (request-ids)
+  private requestSession: unknown = undefined;
+  private requestNumber = 0;
 
   /**
    * @param {FileSystem} fs
@@ -337,7 +346,7 @@ export class HubConnection {
     // while resyncing, the hub answers the loads with the state of the models
     // at the end of the batch : the changes made before it leaves are in it,
     // the ones made after are protected when the answer is applied
-    const protectFrom = this.resyncing ? this.tick : undefined;
+    let protectFrom = this.resyncing ? this.tick : undefined;
     FileSystem._sending_data = true;
     const session = fs._session_num;
     // the first batch starts with the "U user password S n" opening the session
@@ -347,7 +356,17 @@ export class HubConnection {
     // a load sees the changes made before it
     const resent = this.unanswered;
     this.unanswered = null;
-    const alone = resent !== null && resent.tooLarge;
+    // a numbered batch goes again alone, with its loads and its number: a hub that ran it answers with the answer of
+    // the first run and runs nothing (the changes made since by other programs stay, its loads get their models)
+    const numberedAgain =
+      !opening && resent !== null && resent.request !== undefined && resent.request.session === session;
+    const alone = resent !== null && (resent.tooLarge || numberedAgain);
+    const request = numberedAgain
+      ? resent.request
+      : !opening && this.fs._hub_has('request-ids')
+        ? { session, number: this.nextRequestNumber(session) }
+        : undefined;
+    if (numberedAgain) protectFrom = resent.protectFrom;
     const queued = alone ? resent.batch : fs._data_to_send;
     fs._data_to_send = fs._data_to_send.slice(queued.length);
     // a session is opened in text (the version of the hub is not known yet)
@@ -355,8 +374,13 @@ export class HubConnection {
       written = writer.toText();
       writer = undefined;
     }
-    const loads = opening || alone ? '' : this.pendingLoads;
+    let loads = opening || alone ? '' : this.pendingLoads;
     if (!opening && !alone) this.pendingLoads = '';
+    if (numberedAgain && resent.loads) {
+      // given back to pendingLoads when the first copy failed
+      loads = resent.loads;
+      if (this.pendingLoads.startsWith(loads)) this.pendingLoads = this.pendingLoads.slice(loads.length);
+    }
     let body = writer ? writer.body(String(session), queued + loads) : undefined;
     if (writer && body === undefined) {
       // a command of the program that is not well formed : the request goes in text
@@ -379,7 +403,10 @@ export class HubConnection {
       registered: (resent ? resent.registered : []).concat(changes ? changes.registered : []),
       taken: (resent ? resent.taken : []).concat(changes && changes.taken ? changes.taken : []),
       timeout: resent ? resent.timeout : FileSystem.send_timeout > 0 ? Math.max(FileSystem.send_timeout, this.sendTimeout) : 0,
-      tooLarge: alone,
+      tooLarge: resent !== null && resent.tooLarge,
+      request,
+      loads,
+      protectFrom,
     };
     // the pushes of these models wait for this answer (4.4.0)
     this.order.sending(attempt.taken);
@@ -388,7 +415,7 @@ export class HubConnection {
     if (carries) this.changesInFlight++;
     let responseText: HubAnswer;
     try {
-      responseText = await this.request('post', '', body, attempt.timeout, contentType);
+      responseText = await this.request('post', '', body, attempt.timeout, contentType, request && request.number);
     } catch (error) {
       if (carries) this.changesInFlight--;
       this.pendingLoads = loads + this.pendingLoads;
@@ -479,6 +506,15 @@ export class HubConnection {
         await waitTimeout(this.backOff());
       }
     }
+  }
+
+  /** the number of the next request of the session (request-ids), from 1 for each session */
+  private nextRequestNumber(session: unknown): number {
+    if (this.requestSession !== session) {
+      this.requestSession = session;
+      this.requestNumber = 0;
+    }
+    return ++this.requestNumber;
   }
 
   /** asks the hub with an empty request: true when it knows the session, false when it refuses it, undefined when it does not say */
@@ -666,6 +702,12 @@ export class HubConnection {
       return;
     }
     this.keepUnanswered(attempt);
+    if (isRequestRunning(error)) {
+      // the hub still runs the first copy of this numbered batch: asked again once it is done
+      this.retryDelay = 0;
+      this.backOff(retryAfter(error));
+      return;
+    }
     if (kind === 'rejected') {
       this.onSessionRejected(session, error);
       return;
@@ -1149,7 +1191,8 @@ export class HubConnection {
     sessionOrQuery: string | number,
     body: string | Uint8Array | undefined,
     timeout: number,
-    contentType = 'text/plain'
+    contentType = 'text/plain',
+    requestNumber?: number
   ): Promise<HubAnswer> {
     const fs = this.fs;
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : undefined;
@@ -1170,6 +1213,8 @@ export class HubConnection {
       // the data of the loads through the long poll (SpinalHub 4.4.0)
       const loadsInChannel = method === 'post' && fs._hub_loads_in_channel();
       if (inUrl && loadsInChannel) params.push('loads=channel');
+      // the number of the request (request-ids), in the URL from another origin (no preflight)
+      if (inUrl && requestNumber !== undefined) params.push(`request=${requestNumber}`);
       // the last long poll answer received (H01-4): in the URL, a header would need a CORS preflight
       if (method === 'get' && this.nextPollAck !== undefined) params.push(`ack=${this.nextPollAck}`);
       const url = getUrlPath(
@@ -1194,6 +1239,7 @@ export class HubConnection {
                 authorization: fs._accessToken,
                 ...(inUrl ? {} : { 'X-Spinal-Connector': FileSystem.CONNECTOR }),
                 ...(loadsInChannel && !inUrl ? { 'X-Spinal-Loads': 'channel' } : {}),
+                ...(requestNumber !== undefined && !inUrl ? { 'X-Spinal-Request': String(requestNumber) } : {}),
                 ...askHeaders,
               },
             })
@@ -1465,6 +1511,13 @@ function classify(error: any): 'unreachable' | 'rejected' | 'malformed' | 'too_l
   // the answer of the hub : a proxy that can't reach it answers its own 500
   if (status === 500 && /^An error occurred: 'internal error'/.test(data)) return 'hub_error';
   return 'http';
+}
+
+/** the hub still runs the first copy of a numbered batch sent again (503 request_running) */
+function isRequestRunning(error: any): boolean {
+  const headers = error?.response?.headers;
+  const value = headers && (typeof headers.get === 'function' ? headers.get('x-spinal-error') : headers['x-spinal-error']);
+  return error?.response?.status === 503 && value === 'request_running';
 }
 
 /** the wait in ms a busy hub or proxy asks for (503 Retry-After in seconds), 0 when none (at most 5 minutes) */
