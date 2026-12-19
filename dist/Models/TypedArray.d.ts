@@ -12,6 +12,7 @@ export declare abstract class TypedArray<T extends Int32Array | Float64Array> ex
      */
     protected constructor(size?: number | number[], data?: T);
     /**
+     * the array the values are held in (Int32Array, Float64Array)
      * @abstract
      * @return {*}  {*}
      * @memberof TypedArray
