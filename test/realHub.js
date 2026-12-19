@@ -61,13 +61,19 @@ class Hub {
   async start(env = {}) {
     fs.mkdirSync(path.join(this.dir, 'memory'), { recursive: true });
     fs.mkdirSync(path.join(this.dir, 'html'), { recursive: true });
+    // its output kept: why it did not start is in the error (bug hunt 2026-12-19, round 8)
+    const log = fs.openSync(path.join(this.dir, 'hub.log'), 'a');
     this.proc = spawn(hubBinary, ['-b', 'html', '--db-file', 'memory/dump.db', '--db-dir', 'memory/data.db',
       '-p', String(this.port), '-q', String(this.binaryPort), '-t', '2', '-x', this.password,
       '-w', `${this.password}-root`, '-r', `${this.password}-user`, '-d', '*/2 * * * * *'],
-      { cwd: this.dir, stdio: 'ignore', env: { ...process.env, ...env } });
+      { cwd: this.dir, stdio: ['ignore', log, log], env: { ...process.env, ...env } });
+    fs.closeSync(log);
     const startedAt = Date.now();
     while (!(await canConnect(this.port))) {
-      if (this.proc.exitCode !== null) throw new Error('the hub exited at start');
+      if (this.proc.exitCode !== null) {
+        const text = fs.readFileSync(path.join(this.dir, 'hub.log'), 'utf8').slice(-600).trim().replace(/\s*\n\s*/g, ' | ');
+        throw new Error(`the hub exited at start (${this.proc.exitCode}): ${text}`);
+      }
       if (Date.now() - startedAt > 20000) throw new Error('the hub did not start');
       await sleep(50);
     }

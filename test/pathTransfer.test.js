@@ -97,7 +97,10 @@ class Hub {
     );
     const started = Date.now();
     while (!(await canConnect(this.port))) {
-      if (this.proc.exitCode !== null) throw new Error(`the hub exited at start (${this.proc.exitCode})`);
+      if (this.proc.exitCode !== null) {
+        const log = fs.readFileSync(path.join(this.dir, 'hub.log'), 'utf8').slice(-600).trim().replace(/\s*\n\s*/g, ' | ');
+        throw new Error(`the hub exited at start (${this.proc.exitCode}): ${log}`);
+      }
       if (Date.now() - started > 20000) throw new Error('the hub did not start');
       await sleep(50);
     }

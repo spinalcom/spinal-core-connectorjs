@@ -64,6 +64,16 @@ function canConnect(port) {
   });
 }
 
+/** the last lines a hub wrote (its passwords are given on its command line, never printed by it) */
+function tail(file, bytes = 600) {
+  try {
+    const text = fs.readFileSync(file, 'utf8');
+    return text.slice(-bytes).trim().replace(/\s*\n\s*/g, ' | ');
+  } catch (error) {
+    return `no log (${error.code})`;
+  }
+}
+
 /** distinct free ports, held together so that none is handed out twice */
 async function freePorts(count) {
   const servers = await Promise.all(
@@ -94,6 +104,8 @@ class ThrowawayHub {
     if (this.disposed) throw new Error('the hub was disposed');
     fs.mkdirSync(path.join(this.dir, 'memory'), { recursive: true });
     fs.mkdirSync(path.join(this.dir, 'html'), { recursive: true });
+    const logPath = path.join(this.dir, 'hub.log');
+    const log = fs.openSync(logPath, 'a');
     this.proc = spawn(
       hubBinary,
       ['-b', 'html', '--db-file', 'memory/dump.db', '--db-dir', 'memory/data.db',
@@ -102,14 +114,16 @@ class ThrowawayHub {
         '-w', `${this.password}-root`, '-r', `${this.password}-user`,
         // a dump every 2s : the dump of a young database at shutdown loses data
         '-d', '*/2 * * * * *'],
-      { cwd: this.dir, stdio: 'ignore' }
+      // its output kept: why it did not start is in the error (bug hunt 2026-12-19, round 8)
+      { cwd: this.dir, stdio: ['ignore', log, log] }
     );
+    fs.closeSync(log);
     const proc = this.proc;
     const startedAt = Date.now();
     while (!(await canConnect(this.port))) {
       if (proc.exitCode !== null || proc.signalCode !== null) {
         this.proc = null;
-        throw new Error(`the hub exited at start (${proc.signalCode || proc.exitCode})`);
+        throw new Error(`the hub exited at start (${proc.signalCode || proc.exitCode}): ${tail(logPath)}`);
       }
       if (Date.now() - startedAt > 20000) throw new Error('the hub did not start');
       await sleep(50);
