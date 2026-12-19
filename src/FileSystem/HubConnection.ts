@@ -513,11 +513,17 @@ export class HubConnection {
     }
   }
 
-  /** the number of the next request of the session (request-ids), from 1 for each session */
+  /**
+   * the number of the next request of the session (request-ids). Counted from a random start for each session: two
+   * programs on one session (connectWithSessionId with the session of another program, a page reloaded keeping its
+   * session) both counted from 1, and the hub answered the request n of the second with the kept answer of the request
+   * n of the first, running nothing (bug hunt 2026-12-19, round 5)
+   */
   private nextRequestNumber(session: unknown): number {
     if (this.requestSession !== session) {
       this.requestSession = session;
-      this.requestNumber = 0;
+      // below 2^52: a JavaScript number counts on, the hub reads up to 18 digits
+      this.requestNumber = Math.floor(Math.random() * 2 ** 44) * 16;
     }
     return ++this.requestNumber;
   }
