@@ -626,18 +626,31 @@ export class Model {
     if (change_level === 2 && this._server_id != null) {
       FileSystem.signal_change(this);
     }
-    // register this as a modified model
-    ModelProcessManager._modlist.set(this.model_id, this);
-    // do the same thing for the parents
-    if (this._date_last_modification <= ModelProcessManager._counter) {
-      this._date_last_modification =
-        ModelProcessManager._counter + change_level;
-      const par = this._par;
-      if (par !== undefined) {
-        if (Array.isArray(par)) {
-          for (let i = 0; i < par.length; i++) par[i]._signal_change(1);
-        } else par._signal_change(1);
+    // this, then its parents, theirs... in the order of a recursive walk, without recursion: a chain of 10,000 models
+    // and more overflowed the stack, the change was dropped half-way (bug hunt 2026-12-19, round 13). A class that
+    // redefines _signal_change has it called, as before
+    const base = Model.prototype._signal_change;
+    const stack: Model[] = [];
+    let m: Model = this;
+    let level = change_level;
+    for (;;) {
+      // register this as a modified model
+      ModelProcessManager._modlist.set(m.model_id, m);
+      // do the same thing for the parents
+      if (m._date_last_modification <= ModelProcessManager._counter) {
+        m._date_last_modification = ModelProcessManager._counter + level;
+        const par = m._par;
+        if (par !== undefined) {
+          if (Array.isArray(par)) {
+            for (let i = par.length - 1; i >= 0; i--) stack.push(par[i]);
+          } else stack.push(par);
+        }
       }
+      let next: Model | undefined;
+      while ((next = stack.pop()) !== undefined && next._signal_change !== base) next._signal_change(1);
+      if (next === undefined) break;
+      m = next;
+      level = 1;
     }
     // start if not done a timer
     return ModelProcessManager._need_sync_processes();
