@@ -244,140 +244,189 @@ function applyBinary(data, target) {
             missing++;
         return m;
     };
-    while (pos < end) {
+    // an operation the program fails to apply (a model whose set throws, an id of a model of another kind): the next
+    // ones are applied all the same, the first error thrown after them. Each operation is read whole before (the
+    // reading goes on in step); one error stopped the rest of the answer: values, temporary ids (the new models kept
+    // them, their later changes were lost), callbacks (bug hunt 2026-12-19, round 13)
+    var firstError;
+    var errors = 0;
+    var apply = function (fn) {
+        try {
+            fn();
+        }
+        catch (error) {
+            if (error instanceof AnswerError)
+                throw error;
+            if (errors++ === 0)
+                firstError = error;
+        }
+    };
+    var _loop_1 = function () {
         var op = u8();
         switch (op) {
             case 1: {
-                var id = uv();
-                target.create(id, name());
+                var id_1 = uv();
+                var type_1 = name();
+                apply(function () { return target.create(id_1, type_1); });
                 break;
             }
             case 2: {
-                var id = uv();
-                var man = sv();
-                var manText = bigText;
-                var exp = sv();
-                var m = model(id);
-                if (m)
-                    m.set(decimalValue(man, exp, manText));
+                var id_2 = uv();
+                var man_1 = sv();
+                var manText_1 = bigText;
+                var exp_1 = sv();
+                apply(function () {
+                    var m = model(id_2);
+                    if (m)
+                        m.set(decimalValue(man_1, exp_1, manText_1));
+                });
                 break;
             }
             case 3: {
-                var m = model(uv());
-                if (m)
-                    m.set(NaN);
+                var id_3 = uv();
+                apply(function () {
+                    var m = model(id_3);
+                    if (m)
+                        m.set(NaN);
+                });
                 break;
             }
-            case 4: {
-                var id = uv();
-                var text = str();
-                var m = model(id);
-                if (m)
-                    m.set(text);
+            case 4:
+            case 10: {
+                var id_4 = uv();
+                var text_1 = str();
+                apply(function () {
+                    var m = model(id_4);
+                    if (m)
+                        m.set(text_1);
+                });
                 break;
             }
             case 5: {
-                var id = uv();
-                var v = u8() ? 1 : 0;
-                var m = model(id);
-                if (m)
-                    m.set(v);
+                var id_5 = uv();
+                var v_1 = u8() ? 1 : 0;
+                apply(function () {
+                    var m = model(id_5);
+                    if (m)
+                        m.set(v_1);
+                });
                 break;
             }
             case 6: {
-                var id = uv();
-                var to = uv();
-                var m = model(id);
-                if (m)
-                    m.set(to);
+                var id_6 = uv();
+                var to_1 = uv();
+                apply(function () {
+                    var m = model(id_6);
+                    if (m)
+                        m.set(to_1);
+                });
                 break;
             }
             case 7:
             case 8: {
-                var id = uv();
-                var n = uv();
-                var attrs = {};
-                for (var i = 0; i < n; i++) {
-                    var key = str();
-                    attrs[key] = target.model(uv());
+                var id_7 = uv();
+                var n_1 = uv();
+                var keys_1 = [];
+                var ids_1 = [];
+                for (var i = 0; i < n_1; i++) {
+                    keys_1.push(str());
+                    ids_1.push(uv());
                 }
-                var m = model(id);
-                if (m)
-                    m.set_attr(attrs);
+                apply(function () {
+                    var attrs = {};
+                    for (var i = 0; i < n_1; i++)
+                        attrs[keys_1[i]] = target.model(ids_1[i]);
+                    var m = model(id_7);
+                    if (m)
+                        m.set_attr(attrs);
+                });
                 break;
             }
             case 9: {
-                var id = uv();
-                var n = uv();
-                if (n > end - pos)
+                var id_8 = uv();
+                var n_2 = uv();
+                if (n_2 > end - pos)
                     fail('list past the end');
-                var items = [];
-                for (var i = 0; i < n; i++)
-                    items.push(uv());
-                var m = model(id);
-                if (m) {
-                    for (var i = 0; i < n; i++)
-                        if (items[i])
-                            m.set_or_push(i, target.model(items[i]));
-                    m.trim(n);
-                }
-                break;
-            }
-            case 10: {
-                var id = uv();
-                var text = str();
-                var m = model(id);
-                if (m)
-                    m.set(text);
+                var items_1 = [];
+                for (var i = 0; i < n_2; i++)
+                    items_1.push(uv());
+                apply(function () {
+                    var m = model(id_8);
+                    if (m) {
+                        for (var i = 0; i < n_2; i++)
+                            if (items_1[i])
+                                m.set_or_push(i, target.model(items_1[i]));
+                        m.trim(n_2);
+                    }
+                });
                 break;
             }
             case 11: {
-                var cb = uv();
-                var id = uv();
-                target.callback(cb, id, u8() !== 0);
+                var cb_1 = uv();
+                var id_9 = uv();
+                var error_1 = u8() !== 0;
+                apply(function () { return target.callback(cb_1, id_9, error_1); });
                 break;
             }
             case 12: {
-                var tmp = uv();
-                target.tmpId(tmp, uv());
+                var tmp_1 = uv();
+                var id_10 = uv();
+                apply(function () { return target.tmpId(tmp_1, id_10); });
                 break;
             }
             case 13: {
-                var inst = uv();
-                target.session(inst, str());
+                var inst_1 = uv();
+                var session_1 = str();
+                apply(function () { return target.session(inst_1, session_1); });
                 break;
             }
-            case 14:
-                target.poll(uv());
+            case 14: {
+                var n_3 = uv();
+                apply(function () { return target.poll(n_3); });
                 break;
+            }
             case 15: {
-                var id = uv();
-                var order = uv();
-                if (target.seq)
-                    target.seq(id, order);
+                var id_11 = uv();
+                var order_1 = uv();
+                apply(function () {
+                    if (target.seq)
+                        target.seq(id_11, order_1);
+                });
                 break;
             }
             case 16: {
-                var cb = uv();
-                var ids = [];
+                var cb_2 = uv();
+                var ids_2 = [];
                 for (var n = uv(); n > 0; n--)
-                    ids.push(uv());
-                if (target.same)
-                    target.same(cb, ids);
+                    ids_2.push(uv());
+                apply(function () {
+                    if (target.same)
+                        target.same(cb_2, ids_2);
+                });
                 break;
             }
             case 17: {
-                var cb = uv();
-                var chunks = [];
+                var cb_3 = uv();
+                var chunks_1 = [];
                 for (var n = uv(); n > 0; n--)
-                    chunks.push([uv(), uv(), uv()]);
-                if (target.sameChunks)
-                    target.sameChunks(cb, chunks);
+                    chunks_1.push([uv(), uv(), uv()]);
+                apply(function () {
+                    if (target.sameChunks)
+                        target.sameChunks(cb_3, chunks_1);
+                });
                 break;
             }
             default:
                 fail("unknown operation ".concat(op));
         }
+    };
+    while (pos < end) {
+        _loop_1();
+    }
+    if (errors > 0) {
+        if (errors > 1)
+            console.error("[hub] ".concat(errors - 1, " more operations of the answer failed"));
+        throw firstError;
     }
     return missing;
 }
@@ -393,10 +442,24 @@ function applyJson(doc, target) {
         throw new AnswerError(doc && doc.malformed ? "malformed JSON answer: ".concat(doc.malformed) : 'unknown version of a JSON answer');
     }
     var missing = 0;
+    // as applyBinary: an entry the program fails to apply does not stop the next ones, the first error thrown after them
+    var firstError;
+    var errors = 0;
+    var apply = function (fn) {
+        try {
+            fn();
+        }
+        catch (error) {
+            if (error instanceof AnswerError)
+                throw error;
+            if (errors++ === 0)
+                firstError = error;
+        }
+    };
     if (doc.s !== undefined) {
         if (!(doc.s instanceof Array) || !isId(doc.s[0]) || typeof doc.s[1] !== 'string')
             throw new AnswerError('JSON answer: s');
-        target.session(doc.s[0], doc.s[1]);
+        apply(function () { return target.session(doc.s[0], doc.s[1]); });
     }
     var list = function (key) {
         var v = doc[key];
@@ -406,12 +469,15 @@ function applyJson(doc, target) {
             throw new AnswerError("JSON answer: ".concat(key));
         return v;
     };
+    var _loop_2 = function (t) {
+        if (!(t instanceof Array) || !isId(t[0]) || !isId(t[1]))
+            throw new AnswerError('JSON answer: t');
+        apply(function () { return target.tmpId(t[0], t[1]); });
+    };
     try {
         for (var _h = __values(list('t')), _j = _h.next(); !_j.done; _j = _h.next()) {
             var t = _j.value;
-            if (!(t instanceof Array) || !isId(t[0]) || !isId(t[1]))
-                throw new AnswerError('JSON answer: t');
-            target.tmpId(t[0], t[1]);
+            _loop_2(t);
         }
     }
     catch (e_1_1) { e_1 = { error: e_1_1 }; }
@@ -421,13 +487,18 @@ function applyJson(doc, target) {
         }
         finally { if (e_1) throw e_1.error; }
     }
+    var _loop_3 = function (q) {
+        if (!(q instanceof Array) || !isId(q[0]) || !isId(q[1]))
+            throw new AnswerError('JSON answer: q');
+        apply(function () {
+            if (target.seq)
+                target.seq(q[0], q[1]);
+        });
+    };
     try {
         for (var _k = __values(list('q')), _l = _k.next(); !_l.done; _l = _k.next()) {
             var q = _l.value;
-            if (!(q instanceof Array) || !isId(q[0]) || !isId(q[1]))
-                throw new AnswerError('JSON answer: q');
-            if (target.seq)
-                target.seq(q[0], q[1]);
+            _loop_3(q);
         }
     }
     catch (e_2_1) { e_2 = { error: e_2_1 }; }
@@ -437,14 +508,19 @@ function applyJson(doc, target) {
         }
         finally { if (e_2) throw e_2.error; }
     }
+    var _loop_4 = function (h) {
+        if (!(h instanceof Array) || !isId(h[0]) || !(h[1] instanceof Array) || !h[1].every(isId)) {
+            throw new AnswerError('JSON answer: h');
+        }
+        apply(function () {
+            if (target.same)
+                target.same(h[0], h[1]);
+        });
+    };
     try {
         for (var _m = __values(list('h')), _o = _m.next(); !_o.done; _o = _m.next()) {
             var h = _o.value;
-            if (!(h instanceof Array) || !isId(h[0]) || !(h[1] instanceof Array) || !h[1].every(isId)) {
-                throw new AnswerError('JSON answer: h');
-            }
-            if (target.same)
-                target.same(h[0], h[1]);
+            _loop_4(h);
         }
     }
     catch (e_3_1) { e_3 = { error: e_3_1 }; }
@@ -454,15 +530,20 @@ function applyJson(doc, target) {
         }
         finally { if (e_3) throw e_3.error; }
     }
+    var _loop_5 = function (h) {
+        var chunk = function (c) { return c instanceof Array && c.length === 3 && c.every(isId); };
+        if (!(h instanceof Array) || !isId(h[0]) || !(h[1] instanceof Array) || !h[1].every(chunk)) {
+            throw new AnswerError('JSON answer: hk');
+        }
+        apply(function () {
+            if (target.sameChunks)
+                target.sameChunks(h[0], h[1]);
+        });
+    };
     try {
         for (var _p = __values(list('hk')), _q = _p.next(); !_q.done; _q = _p.next()) {
             var h = _q.value;
-            var chunk = function (c) { return c instanceof Array && c.length === 3 && c.every(isId); };
-            if (!(h instanceof Array) || !isId(h[0]) || !(h[1] instanceof Array) || !h[1].every(chunk)) {
-                throw new AnswerError('JSON answer: hk');
-            }
-            if (target.sameChunks)
-                target.sameChunks(h[0], h[1]);
+            _loop_5(h);
         }
     }
     catch (e_4_1) { e_4 = { error: e_4_1 }; }
@@ -473,14 +554,17 @@ function applyJson(doc, target) {
         finally { if (e_4) throw e_4.error; }
     }
     var models = list('m');
+    var _loop_6 = function (e) {
+        if (!(e instanceof Array) || !isId(e[0]) || (e[1] !== null && typeof e[1] !== 'string')) {
+            throw new AnswerError('JSON answer: m');
+        }
+        if (e[1] !== null)
+            apply(function () { return target.create(e[0], e[1]); });
+    };
     try {
         for (var models_1 = __values(models), models_1_1 = models_1.next(); !models_1_1.done; models_1_1 = models_1.next()) {
             var e = models_1_1.value;
-            if (!(e instanceof Array) || !isId(e[0]) || (e[1] !== null && typeof e[1] !== 'string')) {
-                throw new AnswerError('JSON answer: m');
-            }
-            if (e[1] !== null)
-                target.create(e[0], e[1]);
+            _loop_6(e);
         }
     }
     catch (e_5_1) { e_5 = { error: e_5_1 }; }
@@ -490,15 +574,14 @@ function applyJson(doc, target) {
         }
         finally { if (e_5) throw e_5.error; }
     }
-    try {
-        for (var models_2 = __values(models), models_2_1 = models_2.next(); !models_2_1.done; models_2_1 = models_2.next()) {
-            var e = models_2_1.value;
-            if (e.length < 3)
-                continue;
+    var _loop_7 = function (e) {
+        if (e.length < 3)
+            return "continue";
+        apply(function () {
             var m = target.values ? target.values(e[0]) : target.model(e[0]);
             if (m === undefined || m === null) {
                 missing++;
-                continue;
+                return;
             }
             switch (e[2]) {
                 case 'V':
@@ -538,6 +621,12 @@ function applyJson(doc, target) {
                 default:
                     throw new AnswerError("JSON answer: kind ".concat(e[2]));
             }
+        });
+    };
+    try {
+        for (var models_2 = __values(models), models_2_1 = models_2.next(); !models_2_1.done; models_2_1 = models_2.next()) {
+            var e = models_2_1.value;
+            _loop_7(e);
         }
     }
     catch (e_6_1) { e_6 = { error: e_6_1 }; }
@@ -547,12 +636,15 @@ function applyJson(doc, target) {
         }
         finally { if (e_6) throw e_6.error; }
     }
+    var _loop_8 = function (c) {
+        if (!(c instanceof Array) || !isId(c[0]) || !isId(c[1]))
+            throw new AnswerError('JSON answer: c');
+        apply(function () { return target.callback(c[0], c[1], !!c[2]); });
+    };
     try {
         for (var _r = __values(list('c')), _s = _r.next(); !_s.done; _s = _r.next()) {
             var c = _s.value;
-            if (!(c instanceof Array) || !isId(c[0]) || !isId(c[1]))
-                throw new AnswerError('JSON answer: c');
-            target.callback(c[0], c[1], !!c[2]);
+            _loop_8(c);
         }
     }
     catch (e_7_1) { e_7 = { error: e_7_1 }; }
@@ -563,7 +655,12 @@ function applyJson(doc, target) {
         finally { if (e_7) throw e_7.error; }
     }
     if (doc.p !== undefined)
-        target.poll(doc.p);
+        apply(function () { return target.poll(doc.p); });
+    if (errors > 0) {
+        if (errors > 1)
+            console.error("[hub] ".concat(errors - 1, " more entries of the answer failed"));
+        throw firstError;
+    }
     return missing;
 }
 exports.applyJson = applyJson;
