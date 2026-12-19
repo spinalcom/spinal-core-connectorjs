@@ -383,7 +383,8 @@ export class FileSystem {
    * @type {{ [key: number]: Model }}
    * @memberof FileSystem
    */
-  public static _ptr_to_update: { [key: number]: Model } = {};
+  // the pointers written with the temporary id of their model, per id : one or several (bug hunt 2026-12-19, round 12)
+  public static _ptr_to_update: { [key: number]: Model | Model[] } = {};
   /**
    * objects waiting for a real _server_id
    * @static
@@ -1694,7 +1695,12 @@ export class FileSystem {
     const ptr = FileSystem._ptr_to_update[tmp_id];
     if (ptr != null) {
       delete FileSystem._ptr_to_update[tmp_id];
-      ptr.data.value = res;
+      // every pointer to the model : two of them written in one batch kept the temporary id in the first one
+      // (bug hunt 2026-12-19, round 12)
+      for (const p of Array.isArray(ptr) ? ptr : [ptr]) {
+        // not a pointer set to another model meanwhile
+        if (p.data.model == null || p.data.model === tmp) p.data.value = res;
+      }
     }
     FileSystem.signal_change(tmp);
     if (FileSystem._files_to_upload[tmp_id] != null && tmp.file != null) {
