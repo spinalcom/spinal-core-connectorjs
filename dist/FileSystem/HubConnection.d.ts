@@ -45,6 +45,7 @@ export declare class HubConnection {
     private sessionWaiters;
     private generation;
     private reopening;
+    private openingIdled;
     private resyncing;
     private closed;
     private readonly inFlight;

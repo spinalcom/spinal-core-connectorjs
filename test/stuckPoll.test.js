@@ -75,6 +75,10 @@ class FreezingProxy {
     this.sockets = new Set();
     this.armed = null;
     this.held = 0;
+    // every POST answered that many ms late (no byte meanwhile: a hub slow to answer), counted in slowSeen
+    this.slowPost = 0;
+    this.slowSeen = 0;
+    this.onSlow = null;
   }
   async start() {
     this.port = await freePort();
@@ -94,11 +98,17 @@ class FreezingProxy {
       upstream.on('error', end);
       client.on('close', end);
       upstream.on('close', end);
+      let slowUntil = 0;
       client.on('data', (d) => {
         if (!seen && this.armed && d.toString('latin1', 0, this.armed.length) === this.armed) {
           frozen = true;
           this.armed = null;
           this.held++;
+        }
+        if (!seen && this.slowPost && d.toString('latin1', 0, 5) === 'POST ') {
+          slowUntil = Date.now() + this.slowPost;
+          this.slowSeen++;
+          if (this.onSlow) this.onSlow(d.toString('latin1'));
         }
         seen = true;
         if (frozen) return;
@@ -106,7 +116,9 @@ class FreezingProxy {
       });
       upstream.on('data', (d) => {
         if (frozen) return;
-        client.write(d);
+        const wait = slowUntil - Date.now();
+        if (wait > 0) setTimeout(() => client.destroyed || client.write(d), wait);
+        else client.write(d);
       });
     });
     await new Promise((resolve) => this.server.listen(this.port, '127.0.0.1', resolve));
@@ -214,6 +226,44 @@ describe('a long poll or an opening request on a connection that died silently',
     assert.ok(await until(() => proxy.held === held + 1, 5000), 'the opening request was frozen');
     assert.ok(await until(() => root !== undefined, 20000), 'the program loaded its model');
     assert.equal(root.value.get(), stored);
+  });
+
+  it('the opening answered late (its loads take long on the hub): given up once at most, the program connects', async () => {
+    const before = proxy.slowSeen;
+    const openings = [];
+    proxy.onSlow = (text) => / S \d+ /.test(text) && openings.push(text);
+    proxy.slowPost = 5000;
+    const conn = spinalCore.connect(`http://168:${password}@127.0.0.1:${proxy.port}/`);
+    conns.push(conn);
+    let root;
+    spinalCore.load(conn, '/__users__/admin/stuck-poll').then((r) => (root = r), () => {});
+    const loaded = await until(() => root !== undefined, 25000);
+    proxy.slowPost = 0;
+    proxy.onSlow = null;
+    assert.ok(loaded, `the program loaded its model (${openings.length} openings sent)`);
+    assert.ok(openings.length <= 2, `${openings.length} openings sent (stuck_request_timeout 2 s, answer after 5 s)`);
+    assert.ok(proxy.slowSeen > before);
+  });
+
+  it('from another origin: no upload listener on the POSTs (it needs a CORS preflight the hubs before 4.2.14 refuse)', async () => {
+    const saved = FileSystem._connector_in_url;
+    FileSystem._connector_in_url = () => true;
+    try {
+      const conn = spinalCore.connect(`http://168:${password}@127.0.0.1:${proxy.port}/`);
+      conns.push(conn);
+      const configs = [];
+      const post = conn._axiosInst.post.bind(conn._axiosInst);
+      conn._axiosInst.post = (url, body, config) => (configs.push(config || {}), post(url, body, config));
+      let root;
+      spinalCore.load(conn, '/__users__/admin/stuck-poll').then((r) => (root = r), () => {});
+      assert.ok(await until(() => root !== undefined, 15000), 'the program loaded its model');
+      root.value.set(root.value.get() + 10);
+      await sleep(1500);
+      assert.ok(configs.length >= 2, `${configs.length} POSTs`);
+      assert.deepEqual(configs.filter((c) => typeof c.onUploadProgress === 'function').length, 0);
+    } finally {
+      FileSystem._connector_in_url = saved;
+    }
   });
 
   it('never gave up', () => {
