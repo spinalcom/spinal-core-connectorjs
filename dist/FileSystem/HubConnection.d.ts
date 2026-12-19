@@ -114,7 +114,12 @@ export declare class HubConnection {
     private probeIfWaiting;
     /** asks the hub with an empty request: true when it knows the session, false when it refuses it, undefined when it does not say */
     private sessionKnown;
-    /** the number of the next request of the session (request-ids), from 1 for each session */
+    /**
+     * the number of the next request of the session (request-ids). Counted from a random start for each session: two
+     * programs on one session (connectWithSessionId with the session of another program, a page reloaded keeping its
+     * session) both counted from 1, and the hub answered the request n of the second with the kept answer of the request
+     * n of the first, running nothing (bug hunt 2026-12-19, round 5)
+     */
     private nextRequestNumber;
     /** called by FileSystem.signal_change for every local change */
     onLocalChange(model: Model): void;
