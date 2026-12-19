@@ -1571,10 +1571,24 @@ export class FileSystem {
       }
       if (out.w) out.w.create(obj._server_id, ncl);
       else out.cre += `N ${obj._server_id} ${ncl} `;
-      // data
-      obj._get_fs_data(out);
+      // data. Past max_write_depth new models nested in one another, written after, from the top (_get_chan_data):
+      // a chain of new models some thousand deep overflowed the stack, and the change was dropped (bug hunt
+      // 2026-12-19, round 12)
+      if (out.deferred !== undefined && (out.depth || 0) >= FileSystem.max_write_depth) {
+        out.deferred.push(obj);
+      } else {
+        out.depth = (out.depth || 0) + 1;
+        try {
+          obj._get_fs_data(out);
+        } finally {
+          out.depth--;
+        }
+      }
     }
   }
+
+  /** new models nested in one another written by one call (see set_server_id_if_necessary) */
+  static max_write_depth = 200;
 
   /** the length of the changes written in a batch (bytes of the binary or JSON commands, or text) */
   static _written_size(out: IFsData): number {
@@ -1809,8 +1823,31 @@ export class FileSystem {
    * @return {*}  {IFsData}
    * @memberof FileSystem
    */
+  /** what a batch holds so far (see _out_rollback) */
+  private static _out_mark(out: IFsData): any {
+    return { cre: out.cre.length, mod: out.mod.length, registered: out.registered.length, later: out.later.length, w: out.w !== undefined ? out.w.mark() : undefined, };
+  }
+
+  /** takes back what was written in a batch since mark: its new models forget their temporary id */
+  private static _out_rollback(out: IFsData, mark: any): void {
+    out.cre = out.cre.slice(0, mark.cre);
+    out.mod = out.mod.slice(0, mark.mod);
+    for (const model of out.registered.splice(mark.registered)) {
+      const tmp = model._server_id;
+      if (tmp == null || FileSystem._tmp_objects[tmp] !== model) continue;
+      delete FileSystem._tmp_objects[tmp];
+      delete FileSystem._ptr_to_update[tmp];
+      delete FileSystem._files_to_upload[tmp];
+      model._server_id = undefined;
+    }
+    out.later.length = mark.later;
+    out.deferred.length = 0;
+    out.depth = 0;
+    if (out.w !== undefined && mark.w !== undefined) out.w.rollback(mark.w);
+  }
+
   private static _get_chan_data(budget: number, writer?: CommandWriter): IFsData {
-    const out: IFsData = { cre: '', mod: '', budget, later: [], taken: [], registered: [], w: writer };
+    const out: IFsData = { cre: '', mod: '', budget, later: [], taken: [], registered: [], w: writer, deferred: [], depth: 0 };
     let nb_model = 0;
     for (const [id, model] of FileSystem._objects_to_send) {
       if (nb_model >= FileSystem.send_model_limit || FileSystem._written_size(out) >= budget) break;
@@ -1819,8 +1856,10 @@ export class FileSystem {
       // a stand-in of a model the hub has (see _stand_in): writing its empty state would empty the real model
       if ((model as any)._hub_stand_in === true) continue;
       out.taken.push(model);
+      const mark = FileSystem._out_mark(out);
       try {
         model._get_fs_data(out);
+        while (out.deferred.length > 0) out.deferred.pop()._get_fs_data(out);
         if (FileSystem.replay_window > 0) {
           for (const k in FileSystem._insts) {
             const hub = FileSystem._insts[k]._hub;
@@ -1828,7 +1867,11 @@ export class FileSystem {
           }
         }
       } catch (error) {
-        // the others are sent : a model that can't be written stopped every change after it
+        // the others are sent : a model that can't be written stopped every change after it. What it wrote is taken
+        // back: a command written in part made the whole batch malformed (refused by the hub; 2.7 then threw reading
+        // it back, the changes after it waited for ever), and its new models forget their temporary id (bug hunt
+        // 2026-12-19, round 12)
+        FileSystem._out_rollback(out, mark);
         console.error(
           `[hub] a ${ModelProcessManager.get_object_class(model)} cannot be sent to the hub, its change is dropped`,
           error

@@ -34,6 +34,10 @@ export declare class CommandWriter {
      * (SpinalHub 4.5.0, docs/feature-merge-ops.md)
      */
     constructor(format: 'binary' | 'json', listOps?: boolean, addOp?: boolean);
+    /** the state of the batch, to take back what a model wrote when its write failed half-way (FileSystem._get_chan_data) */
+    mark(): any;
+    /** back to mark: the commands written since (a part of one made the batch malformed), the type names they defined */
+    rollback(mark: any): void;
     /** bytes written so far (an estimate in JSON) : the budget of the batch */
     size(): number;
     private json;

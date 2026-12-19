@@ -699,7 +699,16 @@ export class HubConnection {
     if (attempt.writer) {
       // sent again in text, as every batch the hub did not take
       this.noteHubVersion(error?.response?.headers?.powerby);
-      const text = attempt.writer.toText();
+      let text = '';
+      try {
+        text = attempt.writer.toText();
+      } catch (readError) {
+        // a batch that can't be read back (a fault of the connector): it threw out of here, and every change after
+        // it waited for ever (bug hunt 2026-12-19, round 12). Dropped; its new models forget their temporary id
+        console.error('[hub] a batch the hub refused cannot be sent again: its changes are dropped', readError);
+        for (const model of attempt.registered) forget(model);
+        attempt.registered = [];
+      }
       attempt.batch = text + attempt.batch;
       attempt.written = text.length;
       attempt.writer = undefined;

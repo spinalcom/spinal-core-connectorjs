@@ -792,6 +792,8 @@ export declare class FileSystem {
      * @memberof FileSystem
      */
     static set_server_id_if_necessary(out: IFsData, obj: Model): void;
+    /** new models nested in one another written by one call (see set_server_id_if_necessary) */
+    static max_write_depth: number;
     /** the length of the changes written in a batch (bytes of the binary or JSON commands, or text) */
     static _written_size(out: IFsData): number;
     /**
@@ -883,6 +885,10 @@ export declare class FileSystem {
      * @return {*}  {IFsData}
      * @memberof FileSystem
      */
+    /** what a batch holds so far (see _out_rollback) */
+    private static _out_mark;
+    /** takes back what was written in a batch since mark: its new models forget their temporary id */
+    private static _out_rollback;
     private static _get_chan_data;
     /**
      * @private

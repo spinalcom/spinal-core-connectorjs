@@ -182,6 +182,69 @@ var CommandWriter = /** @class */ (function () {
         this.fallbacks = [];
         this.jsonFallbacks = new Map();
     }
+    /** the state of the batch, to take back what a model wrote when its write failed half-way (FileSystem._get_chan_data) */
+    CommandWriter.prototype.mark = function () {
+        return {
+            cre: this.cre.length,
+            mod: this.mod.length,
+            creJ: this.creJ.length,
+            modJ: this.modJ.length,
+            named: this.named,
+            jsonSize: this.jsonSize,
+            fallbacks: this.fallbacks.length
+        };
+    };
+    /** back to mark: the commands written since (a part of one made the batch malformed), the type names they defined */
+    CommandWriter.prototype.rollback = function (mark) {
+        var e_1, _a, e_2, _b, e_3, _c;
+        this.cre.length = mark.cre;
+        this.mod.length = mark.mod;
+        try {
+            for (var _d = __values(this.creJ.splice(mark.creJ)), _e = _d.next(); !_e.done; _e = _d.next()) {
+                var cmd = _e.value;
+                this.jsonFallbacks["delete"](cmd);
+            }
+        }
+        catch (e_1_1) { e_1 = { error: e_1_1 }; }
+        finally {
+            try {
+                if (_e && !_e.done && (_a = _d["return"])) _a.call(_d);
+            }
+            finally { if (e_1) throw e_1.error; }
+        }
+        try {
+            for (var _f = __values(this.modJ.splice(mark.modJ)), _g = _f.next(); !_g.done; _g = _f.next()) {
+                var cmd = _g.value;
+                this.jsonFallbacks["delete"](cmd);
+            }
+        }
+        catch (e_2_1) { e_2 = { error: e_2_1 }; }
+        finally {
+            try {
+                if (_g && !_g.done && (_b = _f["return"])) _b.call(_f);
+            }
+            finally { if (e_2) throw e_2.error; }
+        }
+        if (this.named > mark.named) {
+            try {
+                for (var _h = __values(Object.keys(this.names)), _j = _h.next(); !_j.done; _j = _h.next()) {
+                    var name_1 = _j.value;
+                    if (this.names[name_1] >= mark.named)
+                        delete this.names[name_1];
+                }
+            }
+            catch (e_3_1) { e_3 = { error: e_3_1 }; }
+            finally {
+                try {
+                    if (_j && !_j.done && (_c = _h["return"])) _c.call(_h);
+                }
+                finally { if (e_3) throw e_3.error; }
+            }
+            this.named = mark.named;
+        }
+        this.jsonSize = mark.jsonSize;
+        this.fallbacks.length = mark.fallbacks;
+    };
     /** bytes written so far (an estimate in JSON) : the budget of the batch */
     CommandWriter.prototype.size = function () {
         return this.format === 'binary' ? this.cre.length + this.mod.length : this.jsonSize;
@@ -243,7 +306,7 @@ var CommandWriter = /** @class */ (function () {
         this.mod.uv(target);
     };
     CommandWriter.prototype.list = function (id, items) {
-        var e_1, _a;
+        var e_4, _a;
         if (this.format === 'json')
             return this.json(this.modJ, ['C', id, 'L', items], 24 + 16 * items.length);
         this.mod.u8(16);
@@ -255,12 +318,12 @@ var CommandWriter = /** @class */ (function () {
                 this.mod.uv(item);
             }
         }
-        catch (e_1_1) { e_1 = { error: e_1_1 }; }
+        catch (e_4_1) { e_4 = { error: e_4_1 }; }
         finally {
             try {
                 if (items_1_1 && !items_1_1.done && (_a = items_1["return"])) _a.call(items_1);
             }
-            finally { if (e_1) throw e_1.error; }
+            finally { if (e_4) throw e_4.error; }
         }
     };
     CommandWriter.prototype.attrs = function (id, keys, children) {
@@ -291,7 +354,7 @@ var CommandWriter = /** @class */ (function () {
      * with the first op of a list (null for the next ones: the whole list is written once)
      */
     CommandWriter.prototype.listOp = function (op, id, items, whole) {
-        var e_2, _a;
+        var e_5, _a;
         var fallback = whole === null ? '' : "C ".concat(id, " ").concat(whole.join(','), " ");
         if (this.format === 'json') {
             var cmd = [op, id, items];
@@ -307,12 +370,12 @@ var CommandWriter = /** @class */ (function () {
                 this.mod.uv(item);
             }
         }
-        catch (e_2_1) { e_2 = { error: e_2_1 }; }
+        catch (e_5_1) { e_5 = { error: e_5_1 }; }
         finally {
             try {
                 if (items_2_1 && !items_2_1.done && (_a = items_2["return"])) _a.call(items_2);
             }
-            finally { if (e_2) throw e_2.error; }
+            finally { if (e_5) throw e_5.error; }
         }
         this.fallbacks.push(fallback);
     };
@@ -343,7 +406,7 @@ var CommandWriter = /** @class */ (function () {
      * "12abc"...) : the request goes in text, and the hub refuses it as before.
      */
     CommandWriter.prototype.body = function (session, commands) {
-        var e_3, _a, e_4, _b;
+        var e_6, _a, e_7, _b;
         try {
             if (this.format === 'json') {
                 var doc_1 = [1, ['s', session]];
@@ -353,12 +416,12 @@ var CommandWriter = /** @class */ (function () {
                         doc_1.push(c);
                     }
                 }
-                catch (e_3_1) { e_3 = { error: e_3_1 }; }
+                catch (e_6_1) { e_6 = { error: e_6_1 }; }
                 finally {
                     try {
                         if (_d && !_d.done && (_a = _c["return"])) _a.call(_c);
                     }
-                    finally { if (e_3) throw e_3.error; }
+                    finally { if (e_6) throw e_6.error; }
                 }
                 try {
                     for (var _e = __values(this.modJ), _f = _e.next(); !_f.done; _f = _e.next()) {
@@ -366,12 +429,12 @@ var CommandWriter = /** @class */ (function () {
                         doc_1.push(c);
                     }
                 }
-                catch (e_4_1) { e_4 = { error: e_4_1 }; }
+                catch (e_7_1) { e_7 = { error: e_7_1 }; }
                 finally {
                     try {
                         if (_f && !_f.done && (_b = _e["return"])) _b.call(_e);
                     }
-                    finally { if (e_4) throw e_4.error; }
+                    finally { if (e_7) throw e_7.error; }
                 }
                 textCommands(commands, function (cmd) { return doc_1.push(cmd); });
                 doc_1.push(['E']);
@@ -436,7 +499,7 @@ function textCommands(text, write) {
 }
 /** a command of textCommands in binary */
 function binaryCommand(out, cmd) {
-    var e_5, _a, e_6, _b;
+    var e_8, _a, e_9, _b;
     var letter = cmd[0];
     if (letter === 'C') {
         out.u8(18);
@@ -477,12 +540,12 @@ function binaryCommand(out, cmd) {
                 hash(m[4]);
             }
         }
-        catch (e_5_1) { e_5 = { error: e_5_1 }; }
+        catch (e_8_1) { e_8 = { error: e_8_1 }; }
         finally {
             try {
                 if (branches_1_1 && !branches_1_1.done && (_a = branches_1["return"])) _a.call(branches_1);
             }
-            finally { if (e_5) throw e_5.error; }
+            finally { if (e_8) throw e_8.error; }
         }
         if (chunks.length === 0)
             return;
@@ -496,12 +559,12 @@ function binaryCommand(out, cmd) {
                 hash(m[4]);
             }
         }
-        catch (e_6_1) { e_6 = { error: e_6_1 }; }
+        catch (e_9_1) { e_9 = { error: e_9_1 }; }
         finally {
             try {
                 if (chunks_1_1 && !chunks_1_1.done && (_b = chunks_1["return"])) _b.call(chunks_1);
             }
-            finally { if (e_6) throw e_6.error; }
+            finally { if (e_9) throw e_9.error; }
         }
         return;
     }
