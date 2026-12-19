@@ -73,10 +73,21 @@ class HoldingProxy {
     this.sockets = new Set();
     this.armed = null;
     this.held = 0;
+    this.refuse = false;
+    this.refused = 0;
   }
   async start() {
     this.port = await freePort();
     this.server = net.createServer((client) => {
+      if (this.refuse) {
+        // the hub unreachable behind it: every new connection reset at its first bytes
+        client.on('error', () => {});
+        client.once('data', (d) => {
+          if (d.toString('latin1', 0, 5) === 'POST ') this.refused++;
+          client.destroy();
+        });
+        return;
+      }
       const upstream = net.connect(this.target, '127.0.0.1');
       this.sockets.add(client);
       this.sockets.add(upstream);
@@ -92,6 +103,12 @@ class HoldingProxy {
       client.on('close', end);
       upstream.on('close', end);
       client.on('data', (d) => {
+        if (this.refuse && mode !== 'request') {
+          // a kept-alive connection reused meanwhile: reset as well
+          if (d.toString('latin1', 0, 5) === 'POST ') this.refused++;
+          end();
+          return;
+        }
         if (!mode && this.armed && d.toString('latin1', 0, 5) === 'POST ') {
           mode = this.armed;
           this.armed = null;
@@ -208,6 +225,22 @@ describe('a POST on a connection that died silently', { skip, timeout: 120000 },
     const trim = at < 0 ? null : /tmp\.trim\((\d+)\)/.exec(answer.slice(at));
     assert.ok(trim, 'the list on the hub');
     assert.equal(trim[1], '1', 'one item on the hub');
+  });
+
+  it('a POST held while the hub cannot be reached: one copy per stuck_request_timeout, not one per second', async (t) => {
+    if (!conn._hub.hubNumbersRequests) return t.skip('the hub does not number the requests');
+    const id = root.value._server_id;
+    proxy.armed = 'request';
+    root.value.set(3);
+    assert.ok(await until(() => proxy.held === 3, 5000), 'the POST was held');
+    proxy.refuse = true;
+    const before = proxy.refused;
+    // held at once; copies from 2 s on: 2, 4, 6 s (stuck_request_timeout 2 s), not every tick (0.5 s)
+    await sleep(6500);
+    const copies = proxy.refused - before;
+    proxy.refuse = false;
+    assert.ok(copies >= 1 && copies <= 4, `${copies} copies refused in 6.5 s`);
+    assert.ok(await until(async () => (await onHub(id)) === '3', 15000), `the hub has the value (${await onHub(id)})`);
   });
 
   it('never gave up', () => {
