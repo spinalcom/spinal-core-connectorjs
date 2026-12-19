@@ -70,6 +70,8 @@ export declare class HubConnection {
     private pollAck;
     private nextPollAck;
     private lastPollNumber;
+    private requestSession;
+    private requestNumber;
     /**
      * @param {FileSystem} fs
      * @param {(string | number)} [userid] with password, opens the new sessions
@@ -133,6 +135,8 @@ export declare class HubConnection {
         data: HubAnswer;
         afterEval: () => (() => void) | undefined;
     }>;
+    /** the number of the next request of the session (request-ids), from 1 for each session */
+    private nextRequestNumber;
     /** asks the hub with an empty request: true when it knows the session, false when it refuses it, undefined when it does not say */
     private sessionKnown;
     /** called by FileSystem.signal_change for every local change */
