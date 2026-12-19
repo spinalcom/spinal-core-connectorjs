@@ -46,6 +46,11 @@ var SHARD_BITS = 6;
 var ModelTable = /** @class */ (function () {
     function ModelTable() {
         this._shards = [];
+        /**
+         * set while an answer of the hub in JavaScript is evaluated: what FSo[id] gives for a model not in memory (a
+         * stand-in, see FileSystem._stand_in), instead of undefined
+         */
+        this.missing = undefined;
         for (var i = 0; i < 1 << SHARD_BITS; i++)
             this._shards.push(new Map());
     }
@@ -111,7 +116,10 @@ var ModelTable = /** @class */ (function () {
         var handler = {
             get: function (target, key) {
                 var sid = serverIdOf(key);
-                return sid === sid ? table.get(sid) : Reflect.get(target, key);
+                if (sid !== sid)
+                    return Reflect.get(target, key);
+                var model = table.get(sid);
+                return model !== undefined || table.missing === undefined ? model : table.missing(sid);
             },
             set: function (target, key, value) {
                 var sid = serverIdOf(key);
