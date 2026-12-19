@@ -1479,54 +1479,65 @@ var HubConnection = /** @class */ (function () {
         var _a, _b, _c;
         if (contentType === void 0) { contentType = 'text/plain'; }
         return __awaiter(this, void 0, void 0, function () {
-            var fs, controller, poll, query, inUrl, format, asks, params, loadsInChannel, url, askHeaders, config, response, _d, number;
-            return __generator(this, function (_e) {
-                switch (_e.label) {
+            var fs, controller, poll, query, inUrl_1, format, asks, params, loadsInChannel_1, url_1, askHeaders_1, config_1, post, response, _d, _e, number;
+            return __generator(this, function (_f) {
+                switch (_f.label) {
                     case 0:
                         fs = this.fs;
                         controller = typeof AbortController !== 'undefined' ? new AbortController() : undefined;
                         if (controller)
                             this.inFlight.add(controller);
-                        _e.label = 1;
+                        _f.label = 1;
                     case 1:
-                        _e.trys.push([1, , 6, 7]);
+                        _f.trys.push([1, , 9, 10]);
                         poll = method === 'get' ? fs._session_transport(sessionOrQuery) : undefined;
                         query = poll ? poll.query : String(sessionOrQuery);
-                        inUrl = FileSystem_1.FileSystem._connector_in_url();
+                        inUrl_1 = FileSystem_1.FileSystem._connector_in_url();
                         format = FileSystem_1.FileSystem.answer_format;
                         asks = format === 'binary' || format === 'json';
                         params = [];
-                        if (inUrl && method === 'post')
+                        if (inUrl_1 && method === 'post')
                             params.push("connector=".concat(encodeURIComponent(FileSystem_1.FileSystem.CONNECTOR)));
-                        if (inUrl && asks)
+                        if (inUrl_1 && asks)
                             params.push("answer=".concat(format));
-                        loadsInChannel = method === 'post' && fs._hub_loads_in_channel();
-                        if (inUrl && loadsInChannel)
+                        loadsInChannel_1 = method === 'post' && fs._hub_loads_in_channel();
+                        if (inUrl_1 && loadsInChannel_1)
                             params.push('loads=channel');
                         // the number of the request (request-ids), in the URL from another origin (no preflight)
-                        if (inUrl && requestNumber !== undefined)
+                        if (inUrl_1 && requestNumber !== undefined)
                             params.push("request=".concat(requestNumber));
                         // the last long poll answer received (H01-4): in the URL, a header would need a CORS preflight
                         if (method === 'get' && this.nextPollAck !== undefined)
                             params.push("ack=".concat(this.nextPollAck));
-                        url = (0, getUrlPath_1.getUrlPath)(fs._protocol, fs._url, fs._port, params.length ? "".concat(query).concat(query ? '&' : '?').concat(params.join('&')) : query);
-                        askHeaders = asks && !inUrl ? { 'X-Spinal-Answer': format } : {};
-                        config = {
+                        url_1 = (0, getUrlPath_1.getUrlPath)(fs._protocol, fs._url, fs._port, params.length ? "".concat(query).concat(query ? '&' : '?').concat(params.join('&')) : query);
+                        askHeaders_1 = asks && !inUrl_1 ? { 'X-Spinal-Answer': format } : {};
+                        config_1 = {
                             timeout: timeout,
                             signal: controller === null || controller === void 0 ? void 0 : controller.signal,
                             // the hub answers with javascript (before 4.4.0), or the format asked : read as bytes, never parsed by axios
                             responseType: asks ? 'arraybuffer' : 'text'
                         };
-                        if (!(method === 'post')) return [3 /*break*/, 3];
-                        return [4 /*yield*/, fs._axiosInst.post(url, typeof body === 'string' ? body : exactBuffer(body), __assign(__assign({}, config), { headers: __assign(__assign(__assign(__assign({ 'Content-Type': contentType, authorization: fs._accessToken }, (inUrl ? {} : { 'X-Spinal-Connector': FileSystem_1.FileSystem.CONNECTOR })), (loadsInChannel && !inUrl ? { 'X-Spinal-Loads': 'channel' } : {})), (requestNumber !== undefined && !inUrl ? { 'X-Spinal-Request': String(requestNumber) } : {})), askHeaders) }))];
+                        post = function (signal, progress) {
+                            return fs._axiosInst.post(url_1, typeof body === 'string' ? body : exactBuffer(body), __assign(__assign(__assign(__assign({}, config_1), { signal: signal }), (progress ? { onUploadProgress: progress, onDownloadProgress: progress } : {})), { headers: __assign(__assign(__assign(__assign({ 'Content-Type': contentType, authorization: fs._accessToken }, (inUrl_1 ? {} : { 'X-Spinal-Connector': FileSystem_1.FileSystem.CONNECTOR })), (loadsInChannel_1 && !inUrl_1 ? { 'X-Spinal-Loads': 'channel' } : {})), (requestNumber !== undefined && !inUrl_1 ? { 'X-Spinal-Request': String(requestNumber) } : {})), askHeaders_1) }));
+                        };
+                        if (!(method === 'post')) return [3 /*break*/, 6];
+                        if (!(requestNumber !== undefined && FileSystem_1.FileSystem.stuck_request_timeout > 0 && controller)) return [3 /*break*/, 3];
+                        return [4 /*yield*/, this.postWithCopies(post, controller)];
                     case 2:
-                        _d = _e.sent();
+                        _e = _f.sent();
                         return [3 /*break*/, 5];
-                    case 3: return [4 /*yield*/, fs._axiosInst.get(url, __assign(__assign({}, config), { headers: __assign(__assign({}, poll.headers), askHeaders) }))];
+                    case 3: return [4 /*yield*/, post(controller === null || controller === void 0 ? void 0 : controller.signal)];
                     case 4:
-                        _d = _e.sent();
-                        _e.label = 5;
+                        _e = _f.sent();
+                        _f.label = 5;
                     case 5:
+                        _d = _e;
+                        return [3 /*break*/, 8];
+                    case 6: return [4 /*yield*/, fs._axiosInst.get(url_1, __assign(__assign({}, config_1), { headers: __assign(__assign({}, poll.headers), askHeaders_1) }))];
+                    case 7:
+                        _d = _f.sent();
+                        _f.label = 8;
+                    case 8:
                         response = _d;
                         this.noteHubVersion((_a = response.headers) === null || _a === void 0 ? void 0 : _a.powerby);
                         if (method === 'get') {
@@ -1534,12 +1545,97 @@ var HubConnection = /** @class */ (function () {
                             this.lastPollNumber = number == null ? undefined : String(number);
                         }
                         return [2 /*return*/, (0, HubAnswer_1.readAnswer)((_c = response.headers) === null || _c === void 0 ? void 0 : _c['content-type'], response.data)];
-                    case 6:
+                    case 9:
                         if (controller)
                             this.inFlight["delete"](controller);
                         return [7 /*endfinally*/];
-                    case 7: return [2 /*return*/];
+                    case 10: return [2 /*return*/];
                 }
+            });
+        });
+    };
+    /**
+     * A numbered POST (request-ids) that moves no byte for FileSystem.stuck_request_timeout is sent again with its
+     * number on a new connection, the first one kept (bug hunt 2026-12-19, H01-5): on a connection that died without a
+     * reset (NAT, Wi-Fi switch, a gateway restarted) it waited send_timeout (10 min) and every later change behind it.
+     * The hub answers the copy with the answer of the first run (it ran), runs it (it never came), or says the first
+     * still runs (503 request_running: waited again). The first answer that comes is taken, the other request aborted.
+     */
+    HubConnection.prototype.postWithCopies = function (post, first) {
+        var _this = this;
+        return new Promise(function (resolve, reject) {
+            var stuckAfter = FileSystem_1.FileSystem.stuck_request_timeout;
+            var done = false;
+            var firstMovedAt = Date.now();
+            var copy = null;
+            var finish = function (end) {
+                if (done)
+                    return;
+                done = true;
+                clearInterval(timer);
+                end();
+            };
+            var sendCopy = function () {
+                var controller = new AbortController();
+                var current = { controller: controller, movedAt: Date.now() };
+                copy = current;
+                _this.inFlight.add(controller);
+                post(controller.signal, function () { return (current.movedAt = Date.now()); })
+                    .then(function (response) {
+                    return finish(function () {
+                        first.abort();
+                        resolve(response);
+                    });
+                }, function (error) {
+                    if (copy === current)
+                        copy = null;
+                    if (done || controller.signal.aborted)
+                        return;
+                    if (isRequestRunning(error)) {
+                        // the hub runs the first copy: it is alive, waited again
+                        firstMovedAt = Date.now();
+                        return;
+                    }
+                    var kind = classify(error);
+                    // the hub answered for good (the session is gone, the request refused): the first gets the same
+                    if (kind === 'rejected' || kind === 'malformed' || kind === 'hub_error') {
+                        finish(function () {
+                            first.abort();
+                            reject(error);
+                        });
+                    }
+                })["finally"](function () { return _this.inFlight["delete"](controller); });
+            };
+            var timer = setInterval(function () {
+                if (done)
+                    return;
+                if (_this.closed)
+                    return finish(function () { return reject(new Error('connection closed')); });
+                var now = Date.now();
+                if (copy !== null) {
+                    // a copy stuck too is dropped, another one goes later
+                    if (now - copy.movedAt < stuckAfter)
+                        return;
+                    copy.controller.abort();
+                    copy = null;
+                    firstMovedAt = now;
+                    return;
+                }
+                if (now - firstMovedAt >= stuckAfter)
+                    sendCopy();
+            }, Math.max(100, Math.min(1000, stuckAfter / 4)));
+            post(first.signal, function () { return (firstMovedAt = Date.now()); }).then(function (response) {
+                return finish(function () {
+                    if (copy)
+                        copy.controller.abort();
+                    resolve(response);
+                });
+            }, function (error) {
+                return finish(function () {
+                    if (copy)
+                        copy.controller.abort();
+                    reject(error);
+                });
             });
         });
     };

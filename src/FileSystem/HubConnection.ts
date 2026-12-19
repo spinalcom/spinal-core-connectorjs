@@ -1272,19 +1272,25 @@ export class HubConnection {
         // the hub answers with javascript (before 4.4.0), or the format asked : read as bytes, never parsed by axios
         responseType: asks ? ('arraybuffer' as const) : ('text' as const),
       };
+      const post = (signal: AbortSignal | undefined, progress?: () => void) =>
+        fs._axiosInst.post<ArrayBuffer | string>(url, typeof body === 'string' ? body : exactBuffer(body), {
+          ...config,
+          signal,
+          ...(progress ? { onUploadProgress: progress, onDownloadProgress: progress } : {}),
+          headers: {
+            'Content-Type': contentType,
+            authorization: fs._accessToken,
+            ...(inUrl ? {} : { 'X-Spinal-Connector': FileSystem.CONNECTOR }),
+            ...(loadsInChannel && !inUrl ? { 'X-Spinal-Loads': 'channel' } : {}),
+            ...(requestNumber !== undefined && !inUrl ? { 'X-Spinal-Request': String(requestNumber) } : {}),
+            ...askHeaders,
+          },
+        });
       const response =
         method === 'post'
-          ? await fs._axiosInst.post<ArrayBuffer | string>(url, typeof body === 'string' ? body : exactBuffer(body), {
-              ...config,
-              headers: {
-                'Content-Type': contentType,
-                authorization: fs._accessToken,
-                ...(inUrl ? {} : { 'X-Spinal-Connector': FileSystem.CONNECTOR }),
-                ...(loadsInChannel && !inUrl ? { 'X-Spinal-Loads': 'channel' } : {}),
-                ...(requestNumber !== undefined && !inUrl ? { 'X-Spinal-Request': String(requestNumber) } : {}),
-                ...askHeaders,
-              },
-            })
+          ? requestNumber !== undefined && FileSystem.stuck_request_timeout > 0 && controller
+            ? await this.postWithCopies(post, controller)
+            : await post(controller?.signal)
           : await fs._axiosInst.get<ArrayBuffer | string>(url, { ...config, headers: { ...poll.headers, ...askHeaders } });
       this.noteHubVersion(response.headers?.powerby);
       if (method === 'get') {
@@ -1295,6 +1301,92 @@ export class HubConnection {
     } finally {
       if (controller) this.inFlight.delete(controller);
     }
+  }
+
+  /**
+   * A numbered POST (request-ids) that moves no byte for FileSystem.stuck_request_timeout is sent again with its
+   * number on a new connection, the first one kept (bug hunt 2026-12-19, H01-5): on a connection that died without a
+   * reset (NAT, Wi-Fi switch, a gateway restarted) it waited send_timeout (10 min) and every later change behind it.
+   * The hub answers the copy with the answer of the first run (it ran), runs it (it never came), or says the first
+   * still runs (503 request_running: waited again). The first answer that comes is taken, the other request aborted.
+   */
+  private postWithCopies<T>(
+    post: (signal: AbortSignal | undefined, progress?: () => void) => Promise<T>,
+    first: AbortController
+  ): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      const stuckAfter = FileSystem.stuck_request_timeout;
+      let done = false;
+      let firstMovedAt = Date.now();
+      let copy: { controller: AbortController; movedAt: number } | null = null;
+      const finish = (end: () => void): void => {
+        if (done) return;
+        done = true;
+        clearInterval(timer);
+        end();
+      };
+      const sendCopy = (): void => {
+        const controller = new AbortController();
+        const current = { controller, movedAt: Date.now() };
+        copy = current;
+        this.inFlight.add(controller);
+        post(controller.signal, () => (current.movedAt = Date.now()))
+          .then(
+            (response) =>
+              finish(() => {
+                first.abort();
+                resolve(response);
+              }),
+            (error) => {
+              if (copy === current) copy = null;
+              if (done || controller.signal.aborted) return;
+              if (isRequestRunning(error)) {
+                // the hub runs the first copy: it is alive, waited again
+                firstMovedAt = Date.now();
+                return;
+              }
+              const kind = classify(error);
+              // the hub answered for good (the session is gone, the request refused): the first gets the same
+              if (kind === 'rejected' || kind === 'malformed' || kind === 'hub_error') {
+                finish(() => {
+                  first.abort();
+                  reject(error);
+                });
+              }
+            }
+          )
+          .finally(() => this.inFlight.delete(controller));
+      };
+      const timer = setInterval(
+        () => {
+          if (done) return;
+          if (this.closed) return finish(() => reject(new Error('connection closed')));
+          const now = Date.now();
+          if (copy !== null) {
+            // a copy stuck too is dropped, another one goes later
+            if (now - copy.movedAt < stuckAfter) return;
+            copy.controller.abort();
+            copy = null;
+            firstMovedAt = now;
+            return;
+          }
+          if (now - firstMovedAt >= stuckAfter) sendCopy();
+        },
+        Math.max(100, Math.min(1000, stuckAfter / 4))
+      );
+      post(first.signal, () => (firstMovedAt = Date.now())).then(
+        (response) =>
+          finish(() => {
+            if (copy) copy.controller.abort();
+            resolve(response);
+          }),
+        (error) =>
+          finish(() => {
+            if (copy) copy.controller.abort();
+            reject(error);
+          })
+      );
+    });
   }
 }
 

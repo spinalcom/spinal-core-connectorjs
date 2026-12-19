@@ -1538,6 +1538,17 @@ var FileSystem = /** @class */ (function () {
      */
     FileSystem.send_timeout = 600000;
     /**
+     * ms without a byte either way after which a request sending data to a hub that numbers the requests
+     * (request-ids) is sent again with its number on a new connection, the first one kept: a connection that died
+     * without a reset (NAT, Wi-Fi switch) held every later change for send_timeout. The hub answers the copy with the
+     * answer of the first run, or runs it if the first never came, or says the first still runs. 0: never
+     * @static
+     * @type {number}
+     * @default 15000
+     * @memberof FileSystem
+     */
+    FileSystem.stuck_request_timeout = 15000;
+    /**
      * failed attempts in a row before the upload or the download of the file of a Path gives up (an attempt that
      * moved data starts a new count for a download)
      * @static
