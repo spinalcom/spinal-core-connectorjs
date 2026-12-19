@@ -229,3 +229,87 @@ describe('a model of a type this program does not know', () => {
     assert.equal(m.label.get(), 'w');
   });
 });
+
+describe('writing a batch', () => {
+  let commandWriter;
+  try {
+    commandWriter = require('../dist/FileSystem/HubCommands').CommandWriter; // 2.7: binary commands
+  } catch (error) {
+    commandWriter = undefined; // 2.5: text only
+  }
+  const formats = commandWriter ? ['text', 'binary'] : ['text'];
+  let lastId = 0x7f3f00000000;
+  const known = () => {
+    const m = new Model();
+    m._server_id = lastId += 16;
+    return m;
+  };
+  /** the batch of the changed models, as the connection writes it: [out, its text] */
+  const batch = (format) => {
+    const writer = format === 'binary' ? new commandWriter('binary', true, true) : undefined;
+    const out = FileSystem._get_chan_data(Infinity, writer);
+    return [out, writer ? writer.toText() : out.cre + out.mod];
+  };
+  const quiet = (fn) => {
+    const errors = [];
+    const error = console.error;
+    console.error = (...a) => errors.push(a.map(String).join(' '));
+    try {
+      return [fn(), errors];
+    } finally {
+      console.error = error;
+    }
+  };
+
+  for (const format of formats) {
+    it(`a chain of 5,000 new models is written whole (${format})`, () => {
+      FileSystem._objects_to_send.clear();
+      const root = known();
+      const head = new Model({ i: 0 });
+      let cur = head;
+      for (let i = 1; i < 5000; i++) {
+        const next = new Model({ i });
+        cur.add_attr('next', next);
+        cur = next;
+      }
+      root.add_attr('head', head);
+      const [[out, text], errors] = quiet(() => batch(format));
+      assert.deepEqual(errors, []);
+      // the 5,000 models and their 5,000 values
+      assert.equal(out.registered.length, 10000);
+      assert.equal((text.match(/N \d+ Model /g) || []).length, 5000);
+      assert.equal((text.match(/:\d+,next:\d+ /g) || []).length, 4999);
+      assert.ok(cur._server_id & 3);
+      for (const m of out.registered) delete FileSystem._tmp_objects[m._server_id];
+    });
+
+    it(`a model whose write fails half-way: what it wrote is taken back, the others are written (${format})`, () => {
+      FileSystem._objects_to_send.clear();
+      class R12HalfWritten extends Model {
+        _get_fs_data(out) {
+          FileSystem.set_server_id_if_necessary(out, this);
+          // a part of a command, then an error (a stack overflow, a bug of a model class)
+          if (out.w) out.w.mod.u8(12);
+          else out.mod += `C ${this._server_id} `;
+          throw new Error('half-written');
+        }
+      }
+      const parent = known();
+      const child = new Model({ label: 'new' });
+      parent.add_attr('child', child);
+      parent.add_attr('bad', new R12HalfWritten());
+      const other = known();
+      other.add_attr('ok', new Model({ v: 5 }));
+      const [[out, text], errors] = quiet(() => batch(format));
+      assert.equal(errors.length, 1);
+      assert.ok(errors[0].includes('cannot be sent'));
+      // nothing of the parent; its new models without a temporary id; the other model whole
+      assert.ok(!text.includes(`C ${parent._server_id} `), text);
+      assert.equal(child._server_id, undefined);
+      assert.equal(parent.bad._server_id, undefined);
+      assert.ok(text.includes(`C ${other._server_id} ok:`), text);
+      assert.ok(!/C \d+ $/.test(text) && !/C \d+ C /.test(text), text);
+      for (const m of out.registered) delete FileSystem._tmp_objects[m._server_id];
+    });
+  }
+});

@@ -841,13 +841,36 @@ var HubConnection = /** @class */ (function () {
         return changed;
     };
     HubConnection.prototype.onSendFailed = function (error, opening, session, attempt) {
-        var _a, _b;
+        var e_6, _a;
+        var _b, _c;
         var fs = this.fs;
         var kind = classify(error);
         if (attempt.writer) {
             // sent again in text, as every batch the hub did not take
-            this.noteHubVersion((_b = (_a = error === null || error === void 0 ? void 0 : error.response) === null || _a === void 0 ? void 0 : _a.headers) === null || _b === void 0 ? void 0 : _b.powerby);
-            var text = attempt.writer.toText();
+            this.noteHubVersion((_c = (_b = error === null || error === void 0 ? void 0 : error.response) === null || _b === void 0 ? void 0 : _b.headers) === null || _c === void 0 ? void 0 : _c.powerby);
+            var text = '';
+            try {
+                text = attempt.writer.toText();
+            }
+            catch (readError) {
+                // a batch that can't be read back (a fault of the connector): it threw out of here, and every change after
+                // it waited for ever (bug hunt 2026-12-19, round 12). Dropped; its new models forget their temporary id
+                console.error('[hub] a batch the hub refused cannot be sent again: its changes are dropped', readError);
+                try {
+                    for (var _d = __values(attempt.registered), _e = _d.next(); !_e.done; _e = _d.next()) {
+                        var model = _e.value;
+                        forget(model);
+                    }
+                }
+                catch (e_6_1) { e_6 = { error: e_6_1 }; }
+                finally {
+                    try {
+                        if (_e && !_e.done && (_a = _d["return"])) _a.call(_d);
+                    }
+                    finally { if (e_6) throw e_6.error; }
+                }
+                attempt.registered = [];
+            }
             attempt.batch = text + attempt.batch;
             attempt.written = text.length;
             attempt.writer = undefined;
@@ -944,7 +967,7 @@ var HubConnection = /** @class */ (function () {
      * them (their temporary id would mean nothing to the hub).
      */
     HubConnection.prototype.dropBatch = function (attempt, error, what) {
-        var e_6, _a;
+        var e_7, _a;
         console.error("[hub] ".concat(what, " (").concat(describe(error), ") : ").concat(kb(attempt.batch.length), " of commands dropped, the next ones are sent"));
         failLoads(attempt.batch);
         try {
@@ -953,12 +976,12 @@ var HubConnection = /** @class */ (function () {
                 forget(model);
             }
         }
-        catch (e_6_1) { e_6 = { error: e_6_1 }; }
+        catch (e_7_1) { e_7 = { error: e_7_1 }; }
         finally {
             try {
                 if (_c && !_c.done && (_a = _b["return"])) _a.call(_b);
             }
-            finally { if (e_6) throw e_6.error; }
+            finally { if (e_7) throw e_7.error; }
         }
     };
     /** dropBatch, for the commands of the program in a refused batch : the changes are sent again alone */
@@ -1095,7 +1118,7 @@ var HubConnection = /** @class */ (function () {
      * merged with the state of the hub.
      */
     HubConnection.prototype.holdRecentChanges = function () {
-        var e_7, _a, e_8, _b;
+        var e_8, _a, e_9, _b;
         var _this = this;
         if (FileSystem_1.FileSystem.replay_window <= 0)
             return;
@@ -1134,12 +1157,12 @@ var HubConnection = /** @class */ (function () {
                     hold(model);
             }
         }
-        catch (e_7_1) { e_7 = { error: e_7_1 }; }
+        catch (e_8_1) { e_8 = { error: e_8_1 }; }
         finally {
             try {
                 if (_d && !_d.done && (_a = _c["return"])) _a.call(_c);
             }
-            finally { if (e_7) throw e_7.error; }
+            finally { if (e_8) throw e_8.error; }
         }
         try {
             for (var _e = __values(this.recentChanges), _f = _e.next(); !_f.done; _f = _e.next()) {
@@ -1148,12 +1171,12 @@ var HubConnection = /** @class */ (function () {
                     hold(model);
             }
         }
-        catch (e_8_1) { e_8 = { error: e_8_1 }; }
+        catch (e_9_1) { e_9 = { error: e_9_1 }; }
         finally {
             try {
                 if (_f && !_f.done && (_b = _e["return"])) _b.call(_e);
             }
-            finally { if (e_8) throw e_8.error; }
+            finally { if (e_9) throw e_9.error; }
         }
         if (held > 0) {
             console.log("[hub] ".concat(held, " models changed shortly before the hub restarted wait for its state, to send again what it lost"));
@@ -1218,7 +1241,7 @@ var HubConnection = /** @class */ (function () {
     };
     /** the held models the hub did not send : it lost them, they are sent again */
     HubConnection.prototype.releaseHeld = function () {
-        var e_9, _a;
+        var e_10, _a;
         var replayed = 0;
         try {
             for (var _b = __values(this.held.keys()), _c = _b.next(); !_c.done; _c = _b.next()) {
@@ -1229,12 +1252,12 @@ var HubConnection = /** @class */ (function () {
                 replayed++;
             }
         }
-        catch (e_9_1) { e_9 = { error: e_9_1 }; }
+        catch (e_10_1) { e_10 = { error: e_10_1 }; }
         finally {
             try {
                 if (_c && !_c.done && (_a = _b["return"])) _a.call(_b);
             }
-            finally { if (e_9) throw e_9.error; }
+            finally { if (e_10) throw e_10.error; }
         }
         this.held.clear();
         if (replayed > 0)
@@ -1254,7 +1277,7 @@ var HubConnection = /** @class */ (function () {
     HubConnection.prototype.resync = function (generation) {
         return __awaiter(this, void 0, void 0, function () {
             var startedAt, roots, mode, check, missing, loggedAt, _loop_3, this_3, i, state_2, checked, types, _a, _b, _c, type, type, log, gone;
-            var e_10, _d;
+            var e_11, _d;
             return __generator(this, function (_e) {
                 switch (_e.label) {
                     case 0:
@@ -1321,12 +1344,12 @@ var HubConnection = /** @class */ (function () {
                                 types[type] = true;
                             }
                         }
-                        catch (e_10_1) { e_10 = { error: e_10_1 }; }
+                        catch (e_11_1) { e_11 = { error: e_11_1 }; }
                         finally {
                             try {
                                 if (_b && !_b.done && (_d = _a["return"])) _d.call(_a);
                             }
-                            finally { if (e_10) throw e_10.error; }
+                            finally { if (e_11) throw e_11.error; }
                         }
                         for (type in types)
                             this.pendingLoads += "R 0 ".concat(type, " ");
@@ -1683,7 +1706,7 @@ function kindOf(model) {
 }
 /** the local state of a model, holding its sub models by reference */
 function snapshot(model) {
-    var e_11, _a;
+    var e_12, _a;
     switch (kindOf(model)) {
         case 'value': {
             var value = model.get();
@@ -1705,12 +1728,12 @@ function snapshot(model) {
                     attributes[name_1] = model[name_1];
                 }
             }
-            catch (e_11_1) { e_11 = { error: e_11_1 }; }
+            catch (e_12_1) { e_12 = { error: e_12_1 }; }
             finally {
                 try {
                     if (_c && !_c.done && (_a = _b["return"])) _a.call(_b);
                 }
-                finally { if (e_11) throw e_11.error; }
+                finally { if (e_12) throw e_12.error; }
             }
             return { kind: 'attributes', attributes: attributes };
         }
@@ -1776,7 +1799,7 @@ function rebase(tracked, model) {
     addKnown(tracked, tracked.baseFingerprint);
 }
 function addKnown(tracked, known) {
-    var e_12, _a;
+    var e_13, _a;
     // the newest last
     tracked.known["delete"](known);
     tracked.known.add(known);
@@ -1791,12 +1814,12 @@ function addKnown(tracked, known) {
             return;
         }
     }
-    catch (e_12_1) { e_12 = { error: e_12_1 }; }
+    catch (e_13_1) { e_13 = { error: e_13_1 }; }
     finally {
         try {
             if (_c && !_c.done && (_a = _b["return"])) _a.call(_b);
         }
-        finally { if (e_12) throw e_12.error; }
+        finally { if (e_13) throw e_13.error; }
     }
 }
 /**
@@ -1804,7 +1827,7 @@ function addKnown(tracked, known) {
  * base, with the ones it added, each after the item before it in its list
  */
 function mergeItems(base, mine, theirs) {
-    var e_13, _a, e_14, _b;
+    var e_14, _a, e_15, _b;
     var inBase = new Set(base);
     var inMine = new Set(mine);
     var inTheirs = new Set(theirs);
@@ -1830,12 +1853,12 @@ function mergeItems(base, mine, theirs) {
                 added.set(previous, [item]);
         }
     }
-    catch (e_13_1) { e_13 = { error: e_13_1 }; }
+    catch (e_14_1) { e_14 = { error: e_14_1 }; }
     finally {
         try {
             if (mine_1_1 && !mine_1_1.done && (_a = mine_1["return"])) _a.call(mine_1);
         }
-        finally { if (e_13) throw e_13.error; }
+        finally { if (e_14) throw e_14.error; }
     }
     var result = __spreadArray([], __read((added.get(null) || [])), false);
     try {
@@ -1850,18 +1873,18 @@ function mergeItems(base, mine, theirs) {
             }
         }
     }
-    catch (e_14_1) { e_14 = { error: e_14_1 }; }
+    catch (e_15_1) { e_15 = { error: e_15_1 }; }
     finally {
         try {
             if (kept_1_1 && !kept_1_1.done && (_b = kept_1["return"])) _b.call(kept_1);
         }
-        finally { if (e_14) throw e_14.error; }
+        finally { if (e_15) throw e_15.error; }
     }
     return result;
 }
 /** the attributes of the hub (theirs), with the ones this program added, replaced or removed since base */
 function mergeAttributes(base, mine, theirs) {
-    var e_15, _a;
+    var e_16, _a;
     var result = __assign({}, theirs);
     var names = new Set(__spreadArray(__spreadArray([], __read(Object.keys(base)), false), __read(Object.keys(mine)), false));
     try {
@@ -1876,12 +1899,12 @@ function mergeAttributes(base, mine, theirs) {
                 result[name_2] = mine[name_2];
         }
     }
-    catch (e_15_1) { e_15 = { error: e_15_1 }; }
+    catch (e_16_1) { e_16 = { error: e_16_1 }; }
     finally {
         try {
             if (names_1_1 && !names_1_1.done && (_a = names_1["return"])) _a.call(names_1);
         }
-        finally { if (e_15) throw e_15.error; }
+        finally { if (e_16) throw e_16.error; }
     }
     return result;
 }
@@ -1941,7 +1964,7 @@ function collectRoots() {
     return roots;
 }
 function hasParentOnHub(model) {
-    var e_16, _a;
+    var e_17, _a;
     var par = model._par;
     try {
         for (var _b = __values(Array.isArray(par) ? par : par !== undefined ? [par] : []), _c = _b.next(); !_c.done; _c = _b.next()) {
@@ -1953,12 +1976,12 @@ function hasParentOnHub(model) {
             }
         }
     }
-    catch (e_16_1) { e_16 = { error: e_16_1 }; }
+    catch (e_17_1) { e_17 = { error: e_17_1 }; }
     finally {
         try {
             if (_c && !_c.done && (_a = _b["return"])) _a.call(_b);
         }
-        finally { if (e_16) throw e_16.error; }
+        finally { if (e_17) throw e_17.error; }
     }
     return false;
 }
@@ -2045,7 +2068,7 @@ var ARGUMENTS = {
 };
 /** the loads of a batch the hub refused fail */
 function failLoads(batch) {
-    var e_17, _a;
+    var e_18, _a;
     var _loop_4 = function (nb) {
         var callback = FileSystem_1.FileSystem._callbacks[nb];
         if (typeof callback === 'function')
@@ -2057,12 +2080,12 @@ function failLoads(batch) {
             _loop_4(nb);
         }
     }
-    catch (e_17_1) { e_17 = { error: e_17_1 }; }
+    catch (e_18_1) { e_18 = { error: e_18_1 }; }
     finally {
         try {
             if (_c && !_c.done && (_a = _b["return"])) _a.call(_b);
         }
-        finally { if (e_17) throw e_17.error; }
+        finally { if (e_18) throw e_18.error; }
     }
 }
 /** the callbacks of the loads of a batch : L n path, l n id, r id n */

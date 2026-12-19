@@ -1176,8 +1176,21 @@ var FileSystem = /** @class */ (function () {
                 out.w.create(obj._server_id, ncl);
             else
                 out.cre += "N ".concat(obj._server_id, " ").concat(ncl, " ");
-            // data
-            obj._get_fs_data(out);
+            // data. Past max_write_depth new models nested in one another, written after, from the top (_get_chan_data):
+            // a chain of new models some thousand deep overflowed the stack, and the change was dropped (bug hunt
+            // 2026-12-19, round 12)
+            if (out.deferred !== undefined && (out.depth || 0) >= FileSystem.max_write_depth) {
+                out.deferred.push(obj);
+            }
+            else {
+                out.depth = (out.depth || 0) + 1;
+                try {
+                    obj._get_fs_data(out);
+                }
+                finally {
+                    out.depth--;
+                }
+            }
         }
     };
     /** the length of the changes written in a batch (bytes of the binary or JSON commands, or text) */
@@ -1430,10 +1443,44 @@ var FileSystem = /** @class */ (function () {
      * @return {*}  {IFsData}
      * @memberof FileSystem
      */
+    /** what a batch holds so far (see _out_rollback) */
+    FileSystem._out_mark = function (out) {
+        return { cre: out.cre.length, mod: out.mod.length, registered: out.registered.length, later: out.later.length, w: out.w !== undefined ? out.w.mark() : undefined };
+    };
+    /** takes back what was written in a batch since mark: its new models forget their temporary id */
+    FileSystem._out_rollback = function (out, mark) {
+        var e_7, _a;
+        out.cre = out.cre.slice(0, mark.cre);
+        out.mod = out.mod.slice(0, mark.mod);
+        try {
+            for (var _b = __values(out.registered.splice(mark.registered)), _d = _b.next(); !_d.done; _d = _b.next()) {
+                var model = _d.value;
+                var tmp = model._server_id;
+                if (tmp == null || FileSystem._tmp_objects[tmp] !== model)
+                    continue;
+                delete FileSystem._tmp_objects[tmp];
+                delete FileSystem._ptr_to_update[tmp];
+                delete FileSystem._files_to_upload[tmp];
+                model._server_id = undefined;
+            }
+        }
+        catch (e_7_1) { e_7 = { error: e_7_1 }; }
+        finally {
+            try {
+                if (_d && !_d.done && (_a = _b["return"])) _a.call(_b);
+            }
+            finally { if (e_7) throw e_7.error; }
+        }
+        out.later.length = mark.later;
+        out.deferred.length = 0;
+        out.depth = 0;
+        if (out.w !== undefined && mark.w !== undefined)
+            out.w.rollback(mark.w);
+    };
     FileSystem._get_chan_data = function (budget, writer) {
-        var e_7, _a, e_8, _b;
+        var e_8, _a, e_9, _b;
         var _d;
-        var out = { cre: '', mod: '', budget: budget, later: [], taken: [], registered: [], w: writer };
+        var out = { cre: '', mod: '', budget: budget, later: [], taken: [], registered: [], w: writer, deferred: [], depth: 0 };
         var nb_model = 0;
         try {
             for (var _e = __values(FileSystem._objects_to_send), _f = _e.next(); !_f.done; _f = _e.next()) {
@@ -1446,8 +1493,11 @@ var FileSystem = /** @class */ (function () {
                 if (model._hub_stand_in === true)
                     continue;
                 out.taken.push(model);
+                var mark = FileSystem._out_mark(out);
                 try {
                     model._get_fs_data(out);
+                    while (out.deferred.length > 0)
+                        out.deferred.pop()._get_fs_data(out);
                     if (FileSystem.replay_window > 0) {
                         for (var k in FileSystem._insts) {
                             var hub = FileSystem._insts[k]._hub;
@@ -1457,17 +1507,21 @@ var FileSystem = /** @class */ (function () {
                     }
                 }
                 catch (error) {
-                    // the others are sent : a model that can't be written stopped every change after it
+                    // the others are sent : a model that can't be written stopped every change after it. What it wrote is taken
+                    // back: a command written in part made the whole batch malformed (refused by the hub; 2.7 then threw reading
+                    // it back, the changes after it waited for ever), and its new models forget their temporary id (bug hunt
+                    // 2026-12-19, round 12)
+                    FileSystem._out_rollback(out, mark);
                     console.error("[hub] a ".concat(ModelProcessManager_1.ModelProcessManager.get_object_class(model), " cannot be sent to the hub, its change is dropped"), error);
                 }
             }
         }
-        catch (e_7_1) { e_7 = { error: e_7_1 }; }
+        catch (e_8_1) { e_8 = { error: e_8_1 }; }
         finally {
             try {
                 if (_f && !_f.done && (_a = _e["return"])) _a.call(_e);
             }
-            finally { if (e_7) throw e_7.error; }
+            finally { if (e_8) throw e_8.error; }
         }
         try {
             // after the loop, which would take them again
@@ -1476,12 +1530,12 @@ var FileSystem = /** @class */ (function () {
                 FileSystem._objects_to_send.set(model.model_id, model);
             }
         }
-        catch (e_8_1) { e_8 = { error: e_8_1 }; }
+        catch (e_9_1) { e_9 = { error: e_9_1 }; }
         finally {
             try {
                 if (_j && !_j.done && (_b = _h["return"])) _b.call(_h);
             }
-            finally { if (e_8) throw e_8.error; }
+            finally { if (e_9) throw e_9.error; }
         }
         return out;
     };
@@ -1949,6 +2003,8 @@ var FileSystem = /** @class */ (function () {
      * @memberof FileSystem
      */
     FileSystem.onConnectionStateChange = FileSystem._onConnectionStateChange;
+    /** new models nested in one another written by one call (see set_server_id_if_necessary) */
+    FileSystem.max_write_depth = 200;
     FileSystem._fallback_classes = new Map();
     return FileSystem;
 }());
