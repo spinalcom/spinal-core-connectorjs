@@ -332,3 +332,40 @@ describe('a directory item without name', () => {
     assert.equal(dir.detect((x) => spinalCore._named(x, 'other')), undefined);
   });
 });
+
+describe('a deep graph', () => {
+  it('a change at the end of a chain of 100,000 models reaches the root, binds called, no stack overflow (round 13)', async () => {
+    const root = new Model();
+    let leaf = root;
+    for (let i = 0; i < 100000; i++) {
+      const next = new Model();
+      leaf.add_attr('c', next);
+      leaf = next;
+    }
+    leaf.add_attr('v', 0);
+    await nextRound();
+    let calls = 0;
+    root.bind(() => calls++, false);
+    await nextRound();
+    leaf.v.set(1); // threw RangeError (Maximum call stack size exceeded) from _signal_change
+    assert.equal(ModelProcessManager._modlist.has(root.model_id), true);
+    await nextRound();
+    assert.equal(calls, 1);
+  });
+
+  it('signals the parents in the order of the recursive walk, each once', async () => {
+    // a diamond: a -> b, c ; b, c -> d ; a change of d: d, b, a, c in that order
+    const d = new Model({ v: 0 });
+    const b = new Model({ d });
+    const c = new Model({ d });
+    const a = new Model({ b, c });
+    await nextRound();
+    await nextRound();
+    ModelProcessManager._modlist.clear();
+    d.v.set(1);
+    const order = [...ModelProcessManager._modlist.values()];
+    assert.deepEqual(order.map((m) => (m === d.v ? 'v' : m === d ? 'd' : m === b ? 'b' : m === c ? 'c' : m === a ? 'a' : '?')),
+      ['v', 'd', 'b', 'a', 'c']);
+    await nextRound();
+  });
+});

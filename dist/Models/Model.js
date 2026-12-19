@@ -678,30 +678,34 @@ var Model = /** @class */ (function () {
      * @memberof Model
      */
     Model.prototype._signal_change = function (change_level) {
-        var e_11, _a;
         if (change_level === void 0) { change_level = 2; }
         if (change_level === 2 && this._server_id != null) {
             FileSystem_1.FileSystem.signal_change(this);
         }
-        // register this as a modified model
-        ModelProcessManager_1.ModelProcessManager._modlist.set(this.model_id, this);
-        // do the same thing for the parents
-        if (this._date_last_modification <= ModelProcessManager_1.ModelProcessManager._counter) {
-            this._date_last_modification =
-                ModelProcessManager_1.ModelProcessManager._counter + change_level;
-            try {
-                for (var _b = __values(this._parents), _c = _b.next(); !_c.done; _c = _b.next()) {
-                    var parent_1 = _c.value;
-                    parent_1._signal_change(1);
-                }
+        // this, then its parents, theirs... in the order of a recursive walk, without recursion: a chain of 10,000 models
+        // and more overflowed the stack, the change was dropped half-way (bug hunt 2026-12-19, round 13). A class that
+        // redefines _signal_change has it called, as before
+        var base = Model.prototype._signal_change;
+        var stack = [];
+        var m = this;
+        var level = change_level;
+        for (;;) {
+            // register this as a modified model
+            ModelProcessManager_1.ModelProcessManager._modlist.set(m.model_id, m);
+            // do the same thing for the parents
+            if (m._date_last_modification <= ModelProcessManager_1.ModelProcessManager._counter) {
+                m._date_last_modification = ModelProcessManager_1.ModelProcessManager._counter + level;
+                var parents = m._parents;
+                for (var i = parents.length - 1; i >= 0; i--)
+                    stack.push(parents[i]);
             }
-            catch (e_11_1) { e_11 = { error: e_11_1 }; }
-            finally {
-                try {
-                    if (_c && !_c.done && (_a = _b["return"])) _a.call(_b);
-                }
-                finally { if (e_11) throw e_11.error; }
-            }
+            var next = void 0;
+            while ((next = stack.pop()) !== undefined && next._signal_change !== base)
+                next._signal_change(1);
+            if (next === undefined)
+                break;
+            m = next;
+            level = 1;
         }
         // start if not done a timer
         return ModelProcessManager_1.ModelProcessManager._need_sync_processes();
@@ -713,7 +717,7 @@ var Model = /** @class */ (function () {
      * @memberof Model
      */
     Model.prototype._set_state = function (str, map) {
-        var e_12, _a, e_13, _b;
+        var e_11, _a, e_12, _b;
         var used = {}; // used attributes. Permits to know what to destroy
         if (str.length) {
             try {
@@ -741,12 +745,12 @@ var Model = /** @class */ (function () {
                     }
                 }
             }
-            catch (e_12_1) { e_12 = { error: e_12_1 }; }
+            catch (e_11_1) { e_11 = { error: e_11_1 }; }
             finally {
                 try {
                     if (_d && !_d.done && (_a = _c["return"])) _a.call(_c);
                 }
-                finally { if (e_12) throw e_12.error; }
+                finally { if (e_11) throw e_11.error; }
             }
         }
         try {
@@ -756,12 +760,12 @@ var Model = /** @class */ (function () {
                     this.rem_attr(attrName);
             }
         }
-        catch (e_13_1) { e_13 = { error: e_13_1 }; }
+        catch (e_12_1) { e_12 = { error: e_12_1 }; }
         finally {
             try {
                 if (_g && !_g.done && (_b = _f["return"])) _b.call(_f);
             }
-            finally { if (e_13) throw e_13.error; }
+            finally { if (e_12) throw e_12.error; }
         }
     };
     /**
@@ -773,7 +777,7 @@ var Model = /** @class */ (function () {
      * @memberof Model
      */
     Model.prototype._get_parents_that_check_rec = function (res, visited, func_to_check) {
-        var e_14, _a;
+        var e_13, _a;
         if (visited[this.model_id] == null) {
             visited[this.model_id] = true;
             if (func_to_check(this)) {
@@ -782,16 +786,16 @@ var Model = /** @class */ (function () {
             else {
                 try {
                     for (var _b = __values(this._parents), _c = _b.next(); !_c.done; _c = _b.next()) {
-                        var parent_2 = _c.value;
-                        parent_2._get_parents_that_check_rec(res, visited, func_to_check);
+                        var parent_1 = _c.value;
+                        parent_1._get_parents_that_check_rec(res, visited, func_to_check);
                     }
                 }
-                catch (e_14_1) { e_14 = { error: e_14_1 }; }
+                catch (e_13_1) { e_13 = { error: e_13_1 }; }
                 finally {
                     try {
                         if (_c && !_c.done && (_a = _b["return"])) _a.call(_b);
                     }
-                    finally { if (e_14) throw e_14.error; }
+                    finally { if (e_13) throw e_13.error; }
                 }
             }
         }
@@ -823,7 +827,7 @@ var Model = /** @class */ (function () {
      * @memberof Model
      */
     Model.prototype._get_flat_model_map = function (map, date) {
-        var e_15, _a;
+        var e_14, _a;
         map[this.model_id] = this;
         try {
             for (var _b = __values(this._attribute_names), _c = _b.next(); !_c.done; _c = _b.next()) {
@@ -836,12 +840,12 @@ var Model = /** @class */ (function () {
                 }
             }
         }
-        catch (e_15_1) { e_15 = { error: e_15_1 }; }
+        catch (e_14_1) { e_14 = { error: e_14_1 }; }
         finally {
             try {
                 if (_c && !_c.done && (_a = _b["return"])) _a.call(_b);
             }
-            finally { if (e_15) throw e_15.error; }
+            finally { if (e_14) throw e_14.error; }
         }
         return map;
     };
