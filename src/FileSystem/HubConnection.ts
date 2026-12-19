@@ -118,6 +118,9 @@ export class HubConnection {
   // bumped by every new session, it stops the resync of an older one
   private generation = 0;
   private reopening = false;
+  // an opening with loads was given up once for no byte (stuck_request_timeout): the next ones wait for their answer
+  // (a hub that takes long to answer the loads was asked them again every 15 s, one more session each time)
+  private openingIdled = false;
   private resyncing = false;
   private closed = false;
   private readonly inFlight = new Set<AbortController>();
@@ -304,8 +307,12 @@ export class HubConnection {
     let responseText: string;
     try {
       responseText = await this.request('post', '', body, attempt.timeout, request && request.number,
-        opening && FileSystem.stuck_request_timeout > 0 && opensOnly(written, queued) ? FileSystem.stuck_request_timeout : 0);
+        opening && FileSystem.stuck_request_timeout > 0 && opensOnly(written, queued) &&
+          !(this.openingIdled && hasLoads(queued))
+          ? FileSystem.stuck_request_timeout
+          : 0);
     } catch (error) {
+      if (opening && (error as any)?.idle) this.openingIdled = true;
       if (carriesChanges) this.changesInFlight--;
       this.pendingLoads = loads + this.pendingLoads;
       if (opening) fs._session_num = NO_SESSION;
@@ -807,6 +814,7 @@ export class HubConnection {
   }
 
   private sessionOpened(changedMeanwhile?: number): void {
+    this.openingIdled = false;
     this.loginDelay = 0;
     this.sessionsOpened++;
     const waiters = this.sessionWaiters;
@@ -950,7 +958,9 @@ export class HubConnection {
         fs._axiosInst.post<string>(url, body, {
           ...config,
           signal,
-          ...(progress ? { onUploadProgress: progress, onDownloadProgress: progress } : {}),
+          // no upload listener from another origin: it makes the request need a CORS preflight (XHR), which the hubs
+          // before 4.2.14 refuse (the page could not connect at all) and which costs a round trip on the others
+          ...(progress ? { ...(inUrl ? {} : { onUploadProgress: progress }), onDownloadProgress: progress } : {}),
           headers: {
             'Content-Type': 'text/plain',
             authorization: fs._accessToken,
@@ -976,6 +986,7 @@ export class HubConnection {
       if (!idle) throw error;
       const timeout: any = new Error(`no byte for ${seconds(idleAbort)}`);
       timeout.code = 'ECONNABORTED';
+      timeout.idle = true;
       throw timeout;
     } finally {
       if (idleTimer) clearInterval(idleTimer);
@@ -1175,6 +1186,11 @@ function classify(error: any): 'unreachable' | 'rejected' | 'malformed' | 'too_l
  */
 function opensOnly(written: string, queued: string): boolean {
   return written.length === 0 && /^(?:U \S+ \S+ )?(?:S \d+ )?(?:L \d+ \S+ |l \d+ \d+ )*$/.test(queued);
+}
+
+/** the opening carries loads: run again, the hub loads them again (bug hunt 2026-12-19, round 14) */
+function hasLoads(queued: string): boolean {
+  return /(?:^| )[Ll] \d+ /.test(queued);
 }
 
 /** the hub still runs the first copy of a numbered batch sent again (503 request_running) */

@@ -164,6 +164,9 @@ var HubConnection = /** @class */ (function () {
         // bumped by every new session, it stops the resync of an older one
         this.generation = 0;
         this.reopening = false;
+        // an opening with loads was given up once for no byte (stuck_request_timeout): the next ones wait for their answer
+        // (a hub that takes long to answer the loads was asked them again every 15 s, one more session each time)
+        this.openingIdled = false;
         this.resyncing = false;
         this.closed = false;
         this.inFlight = new Set();
@@ -334,12 +337,17 @@ var HubConnection = /** @class */ (function () {
                         _a.label = 1;
                     case 1:
                         _a.trys.push([1, 3, , 4]);
-                        return [4 /*yield*/, this.request('post', '', body, attempt.timeout, request && request.number, opening && FileSystem_1.FileSystem.stuck_request_timeout > 0 && opensOnly(written, queued) ? FileSystem_1.FileSystem.stuck_request_timeout : 0)];
+                        return [4 /*yield*/, this.request('post', '', body, attempt.timeout, request && request.number, opening && FileSystem_1.FileSystem.stuck_request_timeout > 0 && opensOnly(written, queued) &&
+                                !(this.openingIdled && hasLoads(queued))
+                                ? FileSystem_1.FileSystem.stuck_request_timeout
+                                : 0)];
                     case 2:
                         responseText = _a.sent();
                         return [3 /*break*/, 4];
                     case 3:
                         error_1 = _a.sent();
+                        if (opening && (error_1 === null || error_1 === void 0 ? void 0 : error_1.idle))
+                            this.openingIdled = true;
                         if (carriesChanges)
                             this.changesInFlight--;
                         this.pendingLoads = loads + this.pendingLoads;
@@ -990,6 +998,7 @@ var HubConnection = /** @class */ (function () {
         return new Promise(function (resolve) { return _this.sessionWaiters.push(resolve); });
     };
     HubConnection.prototype.sessionOpened = function (changedMeanwhile) {
+        this.openingIdled = false;
         this.loginDelay = 0;
         this.sessionsOpened++;
         var waiters = this.sessionWaiters;
@@ -1125,7 +1134,7 @@ var HubConnection = /** @class */ (function () {
                             responseType: 'text'
                         };
                         post = function (signal, progress) {
-                            return fs._axiosInst.post(url_1, body, __assign(__assign(__assign(__assign({}, config_1), { signal: signal }), (progress ? { onUploadProgress: progress, onDownloadProgress: progress } : {})), { headers: __assign(__assign({ 'Content-Type': 'text/plain', authorization: fs._accessToken }, (inUrl_1 ? {} : { 'X-Spinal-Connector': FileSystem_1.FileSystem.CONNECTOR })), (requestNumber !== undefined && !inUrl_1 ? { 'X-Spinal-Request': String(requestNumber) } : {})) }));
+                            return fs._axiosInst.post(url_1, body, __assign(__assign(__assign(__assign({}, config_1), { signal: signal }), (progress ? __assign(__assign({}, (inUrl_1 ? {} : { onUploadProgress: progress })), { onDownloadProgress: progress }) : {})), { headers: __assign(__assign({ 'Content-Type': 'text/plain', authorization: fs._accessToken }, (inUrl_1 ? {} : { 'X-Spinal-Connector': FileSystem_1.FileSystem.CONNECTOR })), (requestNumber !== undefined && !inUrl_1 ? { 'X-Spinal-Request': String(requestNumber) } : {})) }));
                         };
                         if (!(method === 'post')) return [3 /*break*/, 6];
                         if (!(requestNumber !== undefined && FileSystem_1.FileSystem.stuck_request_timeout > 0 && controller)) return [3 /*break*/, 3];
@@ -1160,6 +1169,7 @@ var HubConnection = /** @class */ (function () {
                             throw error_5;
                         timeout_1 = new Error("no byte for ".concat(seconds(idleAbort)));
                         timeout_1.code = 'ECONNABORTED';
+                        timeout_1.idle = true;
                         throw timeout_1;
                     case 10:
                         if (idleTimer)
@@ -1392,6 +1402,10 @@ function classify(error) {
  */
 function opensOnly(written, queued) {
     return written.length === 0 && /^(?:U \S+ \S+ )?(?:S \d+ )?(?:L \d+ \S+ |l \d+ \d+ )*$/.test(queued);
+}
+/** the opening carries loads: run again, the hub loads them again (bug hunt 2026-12-19, round 14) */
+function hasLoads(queued) {
+    return /(?:^| )[Ll] \d+ /.test(queued);
 }
 /** the hub still runs the first copy of a numbered batch sent again (503 request_running) */
 function isRequestRunning(error) {
