@@ -491,9 +491,11 @@ export class Model {
     for (const key of this._attribute_names) {
       tmp[key] = this[key].deep_copy();
     }
-    const res: any = new ModelProcessManager._def[
-      ModelProcessManager.get_object_class(this)
-    ]();
+    // the registered class of its type ; a model of a type not registered (or whose class can't be built without
+    // arguments) is copied with its own class (bug hunt 2026-12-19, round 12)
+    const named = ModelProcessManager._def[ModelProcessManager.get_object_class(this)];
+    const ctor: any = named !== undefined && this instanceof named ? named : this.constructor;
+    const res: any = new ctor();
     res.set_attr(tmp);
     return res;
   }
