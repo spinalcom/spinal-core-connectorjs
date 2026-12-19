@@ -313,3 +313,22 @@ describe('writing a batch', () => {
     });
   }
 });
+
+describe('a directory item without name', () => {
+  it('is skipped when a file is looked up by name (it made every store and load of its directory throw)', () => {
+    const { Directory, File } = require('..');
+    const { spinalCore } = require('../dist/Spinalcore');
+    const dir = new Directory();
+    // a File whose name and pointer the hub lost: only its _info is left
+    const broken = new File('lost', new Model());
+    for (const attr of ['name', '_created_at', '_ptr']) broken.rem_attr(attr);
+    assert.equal(broken.name, undefined);
+    dir.push(broken);
+    dir.add_file('kept', new Model({ v: 1 }));
+    assert.equal(dir.has('kept'), true);
+    assert.equal(dir.has('other'), false);
+    assert.equal(dir.find('kept').name.get(), 'kept');
+    assert.equal(dir.detect((x) => spinalCore._named(x, 'kept')).name.get(), 'kept');
+    assert.equal(dir.detect((x) => spinalCore._named(x, 'other')), undefined);
+  });
+});

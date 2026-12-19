@@ -1,5 +1,6 @@
 import { FileSystem } from './FileSystem/FileSystem';
 import type { Directory } from './FileSystem/Models/Directory';
+import type { File } from './FileSystem/Models/File';
 import type { RightsItem } from './FileSystem/Models/RightsItem';
 import type { IAuthResponse } from './interfaces/IAuthResponse';
 import type { ICreateSessionResponse } from './interfaces/ICreateSessionResponse';
@@ -66,6 +67,11 @@ export declare class spinalCore {
      * @return {*}  {Promise<void>}
      * @memberof spinalCore
      */
+    /**
+     * whether the directory item x is the file named name: an item without name (a File whose attributes the hub
+     * lost, see the bug hunt 2026-12-19 round 12) is skipped, it made every store and load of its directory throw
+     */
+    static _named(x: File, name: string): boolean;
     static store(fs: FileSystem, model: Model, path: string, fileOption?: IFileInfoOption): Promise<void>;
     /**
      * stores a model in the file system

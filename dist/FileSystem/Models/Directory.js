@@ -68,7 +68,7 @@ var Directory = /** @class */ (function (_super) {
     Directory.prototype.find = function (name) {
         for (var i = 0; i < this.length; i++) {
             var file = this[i];
-            if (file.hasOwnProperty('name') && file.name.equals(name))
+            if (file != null && file.hasOwnProperty('name') && file.name != null && file.name.equals(name))
                 return file;
         }
         return undefined;
@@ -89,7 +89,8 @@ var Directory = /** @class */ (function (_super) {
         if (typeof name === 'string') {
             for (var i = 0; i < this.length; i++) {
                 var file = this[i];
-                if (file.name.equals(name))
+                // an item without name is skipped (bug hunt 2026-12-19, round 12)
+                if (file != null && file.name != null && file.name.equals(name))
                     return true;
             }
             return false;

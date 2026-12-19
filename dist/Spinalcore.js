@@ -179,6 +179,23 @@ var spinalCore = /** @class */ (function () {
             });
         });
     };
+    /**
+     * stores a model in the file system
+     * @static
+     * @param {FileSystem} fs
+     * @param {Model} model
+     * @param {string} path
+     * @param {IFileInfoOption} [fileOption]
+     * @return {*}  {Promise<void>}
+     * @memberof spinalCore
+     */
+    /**
+     * whether the directory item x is the file named name: an item without name (a File whose attributes the hub
+     * lost, see the bug hunt 2026-12-19 round 12) is skipped, it made every store and load of its directory throw
+     */
+    spinalCore._named = function (x, name) {
+        return x != null && x.name !== undefined && x.name !== null && typeof x.name.get === 'function' && x.name.get() === name;
+    };
     spinalCore.store = function (fs, model, path, optionOrCb, callback_error, fileOption) {
         if (fileOption === void 0) { fileOption = {
             model_type: 'Model'
@@ -200,7 +217,7 @@ var spinalCore = /** @class */ (function () {
                         return [4 /*yield*/, fs.load_or_make_dir(home_dir + path)];
                     case 2:
                         dir = _a.sent();
-                        file = dir.detect(function (x) { return x.name.get() === file_name; });
+                        file = dir.detect(function (x) { return spinalCore._named(x, file_name); });
                         if (file != null)
                             dir.remove(file);
                         if (typeof optionOrCb === 'function') {
@@ -254,7 +271,7 @@ var spinalCore = /** @class */ (function () {
                         return [4 /*yield*/, fs.load_or_make_dir("".concat(home_dir).concat(path))];
                     case 1:
                         current_dir = _a.sent();
-                        file = current_dir.detect(function (x) { return x.name.get() === file_name; });
+                        file = current_dir.detect(function (x) { return spinalCore._named(x, file_name); });
                         if (file)
                             return [2 /*return*/, file.load()];
                         throw new Error('File not Found');
@@ -279,7 +296,7 @@ var spinalCore = /** @class */ (function () {
                 return callback_error();
             }
             else {
-                var file = current_dir.detect(function (x) { return x.name.get() === file_name; });
+                var file = current_dir.detect(function (x) { return spinalCore._named(x, file_name); });
                 if (file != null) {
                     return file.load(function (data, err) {
                         if (err) {
