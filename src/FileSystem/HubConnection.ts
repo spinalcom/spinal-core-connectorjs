@@ -566,7 +566,11 @@ export class HubConnection {
         if (session === fs._session_num) this.onHubAnswered();
       })
       .catch((error) => {
-        if (classify(error) === 'rejected' && session === fs._session_num) this.onSessionRejected(session, error);
+        if (session !== fs._session_num || this.closed) return;
+        if (classify(error) === 'rejected') this.onSessionRejected(session, error);
+        // no answer: the next question waits, longer at each one (round-14 review: a question per local change while
+        // the long polls went on and the POSTs failed, ~300 in 4 s with a change every 5 ms)
+        else this.backOff();
       })
       .finally(() => {
         this.probing = false;
