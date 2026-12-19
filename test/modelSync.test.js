@@ -130,3 +130,41 @@ describe('pointers to a model new in the batch', () => {
     FileSystem._objects_to_send.clear();
   });
 });
+
+describe('a registered class that throws when built without arguments', () => {
+  const fs = Object.create(FileSystem.prototype);
+  const apply = (...lines) =>
+    fs.send_data_eval(`var FSo=FileSystem._objects,dUriC=decodeURIComponent;\n${lines.join('\n')}\n`);
+  let lastId = 0x7f3c00000000;
+  const newId = () => (lastId += 16);
+
+  it('its models are loaded as plain models of the type; the rest of the answer is applied', () => {
+    class R12NeedsArgs extends Model {
+      constructor(graph) {
+        super();
+        this.add_attr('size_of', graph.size);
+      }
+    }
+    ModelProcessManager.register_models(R12NeedsArgs, 'R12NeedsArgs');
+    const errors = [];
+    const error = console.error;
+    console.error = (...a) => errors.push(a.join(' '));
+    const [bad, str, after] = [newId(), newId(), newId()];
+    try {
+      apply(`_w(${bad},"R12NeedsArgs");`, `_w(${str},"Str");`, `FSo[${str}].set(dUriC('kept'));`,
+        `FSo[${bad}].set_attr({"label":FSo[${str}],});`, `_w(${after},"Model");`);
+    } finally {
+      console.error = error;
+    }
+    const m = FileSystem._models.get(bad);
+    assert.ok(m instanceof Model);
+    assert.equal(ModelProcessManager.get_object_class(m), 'R12NeedsArgs');
+    assert.equal(m.label.get(), 'kept');
+    assert.ok(FileSystem._models.get(after) instanceof Model);
+    assert.equal(errors.filter((e) => e.includes('error while applying')).length, 0);
+    // the same instance when an answer sends it again
+    apply(`_w(${bad},"R12NeedsArgs");`, `FSo[${str}].set(dUriC('again'));`);
+    assert.equal(FileSystem._models.get(bad), m);
+    assert.equal(m.label.get(), 'again');
+  });
+});
