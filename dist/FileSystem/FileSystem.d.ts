@@ -95,6 +95,17 @@ export declare class FileSystem {
      */
     static send_timeout: number;
     /**
+     * ms without a byte either way after which a request sending data to a hub that numbers the requests
+     * (request-ids) is sent again with its number on a new connection, the first one kept: a connection that died
+     * without a reset (NAT, Wi-Fi switch) held every later change for send_timeout. The hub answers the copy with the
+     * answer of the first run, or runs it if the first never came, or says the first still runs. 0: never
+     * @static
+     * @type {number}
+     * @default 15000
+     * @memberof FileSystem
+     */
+    static stuck_request_timeout: number;
+    /**
      * longest wait, in ms, between two attempts to reach the hub
      * @static
      * @type {number}

@@ -177,4 +177,12 @@ export declare class HubConnection {
     private noteFailure;
     private setState;
     private request;
+    /**
+     * A numbered POST (request-ids) that moves no byte for FileSystem.stuck_request_timeout is sent again with its
+     * number on a new connection, the first one kept (bug hunt 2026-12-19, H01-5): on a connection that died without a
+     * reset (NAT, Wi-Fi switch, a gateway restarted) it waited send_timeout (10 min) and every later change behind it.
+     * The hub answers the copy with the answer of the first run (it ran), runs it (it never came), or says the first
+     * still runs (503 request_running: waited again). The first answer that comes is taken, the other request aborted.
+     */
+    private postWithCopies;
 }
