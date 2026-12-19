@@ -189,6 +189,10 @@ var HubConnection = /** @class */ (function () {
         // received (ack=), and the hub sends again what an answer lost on the way carried (bug hunt 2026-12-19, H01-4)
         this.hubNumbersPolls = false;
         this.pollAck = null;
+        // the hub numbers the requests (PowerBy feature request-ids): the number of the last request of the session
+        this.hubNumbersRequests = false;
+        this.requestSession = undefined;
+        this.requestNumber = 0;
         var url = (0, getUrlPath_1.getUrlPath)(fs._protocol, fs._url, fs._port);
         this.hubUrl = url.slice(0, url.length - FileSystem_1.FileSystem.url_com.length);
         if (isOpenSession(fs._session_num)) {
@@ -260,7 +264,7 @@ var HubConnection = /** @class */ (function () {
      */
     HubConnection.prototype.sendQueuedData = function (changes) {
         return __awaiter(this, void 0, void 0, function () {
-            var fs, written, protectFrom, session, opening, resent, alone, queued, batch, loads, body, attempt, carriesChanges, responseText, error_1;
+            var fs, written, protectFrom, session, opening, resent, numberedAgain, alone, request, queued, batch, loads, body, attempt, carriesChanges, responseText, error_1;
             return __generator(this, function (_a) {
                 switch (_a.label) {
                     case 0:
@@ -283,13 +287,27 @@ var HubConnection = /** @class */ (function () {
                         opening = session === NO_SESSION;
                         resent = this.unanswered;
                         this.unanswered = null;
-                        alone = resent !== null && resent.tooLarge;
+                        numberedAgain = !opening && resent !== null && resent.request !== undefined && resent.request.session === session;
+                        alone = resent !== null && (resent.tooLarge || numberedAgain);
+                        request = numberedAgain
+                            ? resent.request
+                            : !opening && this.hubNumbersRequests
+                                ? { session: session, number: this.nextRequestNumber(session) }
+                                : undefined;
+                        if (numberedAgain)
+                            protectFrom = resent.protectFrom;
                         queued = alone ? resent.batch : fs._data_to_send;
                         fs._data_to_send = fs._data_to_send.slice(queued.length);
                         batch = written + queued;
                         loads = opening || alone ? '' : this.pendingLoads;
                         if (!opening && !alone)
                             this.pendingLoads = '';
+                        if (numberedAgain && resent.loads) {
+                            // given back to pendingLoads when the first copy failed
+                            loads = resent.loads;
+                            if (this.pendingLoads.startsWith(loads))
+                                this.pendingLoads = this.pendingLoads.slice(loads.length);
+                        }
                         body = opening ? "".concat(batch, "E ") : "s ".concat(session, " ").concat(batch).concat(loads, "E ");
                         if (opening)
                             fs._session_num = OPENING_SESSION;
@@ -300,7 +318,10 @@ var HubConnection = /** @class */ (function () {
                             written: resent ? resent.written : written.length,
                             registered: (resent ? resent.registered : []).concat(changes ? changes.registered : []),
                             timeout: resent ? resent.timeout : FileSystem_1.FileSystem.send_timeout > 0 ? Math.max(FileSystem_1.FileSystem.send_timeout, this.sendTimeout) : 0,
-                            tooLarge: alone
+                            tooLarge: resent !== null && resent.tooLarge,
+                            request: request,
+                            loads: loads,
+                            protectFrom: protectFrom
                         };
                         carriesChanges = attempt.written > 0;
                         if (carriesChanges)
@@ -308,7 +329,7 @@ var HubConnection = /** @class */ (function () {
                         _a.label = 1;
                     case 1:
                         _a.trys.push([1, 3, , 4]);
-                        return [4 /*yield*/, this.request('post', '', body, attempt.timeout)];
+                        return [4 /*yield*/, this.request('post', '', body, attempt.timeout, request && request.number)];
                     case 2:
                         responseText = _a.sent();
                         return [3 /*break*/, 4];
@@ -449,6 +470,14 @@ var HubConnection = /** @class */ (function () {
             });
         });
     };
+    /** the number of the next request of the session (request-ids), from 1 for each session */
+    HubConnection.prototype.nextRequestNumber = function (session) {
+        if (this.requestSession !== session) {
+            this.requestSession = session;
+            this.requestNumber = 0;
+        }
+        return ++this.requestNumber;
+    };
     /** called by FileSystem.signal_change for every local change */
     HubConnection.prototype.onLocalChange = function (model) {
         var e_1, _a;
@@ -572,6 +601,12 @@ var HubConnection = /** @class */ (function () {
             return;
         }
         this.keepUnanswered(attempt);
+        if (isRequestRunning(error)) {
+            // the hub still runs the first copy of this numbered batch: asked again once it is done
+            this.retryDelay = 0;
+            this.backOff(retryAfter(error));
+            return;
+        }
         if (kind === 'rejected') {
             this.onSessionRejected(session, error);
             return;
@@ -994,22 +1029,28 @@ var HubConnection = /** @class */ (function () {
         var status = this.getStatus();
         safely(function () { return FileSystem_1.FileSystem.onConnectionStateChange(status, _this.fs); }, 'FileSystem.onConnectionStateChange');
     };
-    HubConnection.prototype.request = function (method, query, body, timeout) {
-        var _a;
+    HubConnection.prototype.request = function (method, query, body, timeout, requestNumber) {
+        var _a, _b;
         return __awaiter(this, void 0, void 0, function () {
-            var fs, controller, inUrl, url, config, response, _b, number;
-            return __generator(this, function (_c) {
-                switch (_c.label) {
+            var fs, controller, inUrl, params, url, config, response, _c, powerBy, number;
+            return __generator(this, function (_d) {
+                switch (_d.label) {
                     case 0:
                         fs = this.fs;
                         controller = typeof AbortController !== 'undefined' ? new AbortController() : undefined;
                         if (controller)
                             this.inFlight.add(controller);
-                        _c.label = 1;
+                        _d.label = 1;
                     case 1:
-                        _c.trys.push([1, , 6, 7]);
+                        _d.trys.push([1, , 6, 7]);
                         inUrl = method === 'post' && FileSystem_1.FileSystem._connector_in_url();
-                        url = (0, getUrlPath_1.getUrlPath)(fs._protocol, fs._url, fs._port, inUrl ? "".concat(query).concat(query ? '&' : '?', "connector=").concat(encodeURIComponent(FileSystem_1.FileSystem.CONNECTOR)) : query);
+                        params = [];
+                        if (inUrl)
+                            params.push("connector=".concat(encodeURIComponent(FileSystem_1.FileSystem.CONNECTOR)));
+                        // the number of the request (request-ids), in the URL from another origin (no preflight)
+                        if (inUrl && requestNumber !== undefined)
+                            params.push("request=".concat(requestNumber));
+                        url = (0, getUrlPath_1.getUrlPath)(fs._protocol, fs._url, fs._port, params.length ? "".concat(query).concat(query ? '&' : '?').concat(params.join('&')) : query);
                         config = {
                             timeout: timeout,
                             signal: controller === null || controller === void 0 ? void 0 : controller.signal,
@@ -1017,18 +1058,21 @@ var HubConnection = /** @class */ (function () {
                             responseType: 'text'
                         };
                         if (!(method === 'post')) return [3 /*break*/, 3];
-                        return [4 /*yield*/, fs._axiosInst.post(url, body, __assign(__assign({}, config), { headers: __assign({ 'Content-Type': 'text/plain', authorization: fs._accessToken }, (inUrl ? {} : { 'X-Spinal-Connector': FileSystem_1.FileSystem.CONNECTOR })) }))];
+                        return [4 /*yield*/, fs._axiosInst.post(url, body, __assign(__assign({}, config), { headers: __assign(__assign({ 'Content-Type': 'text/plain', authorization: fs._accessToken }, (inUrl ? {} : { 'X-Spinal-Connector': FileSystem_1.FileSystem.CONNECTOR })), (requestNumber !== undefined && !inUrl ? { 'X-Spinal-Request': String(requestNumber) } : {})) }))];
                     case 2:
-                        _b = _c.sent();
+                        _c = _d.sent();
                         return [3 /*break*/, 5];
                     case 3: return [4 /*yield*/, fs._axiosInst.get(url, config)];
                     case 4:
-                        _b = _c.sent();
-                        _c.label = 5;
+                        _c = _d.sent();
+                        _d.label = 5;
                     case 5:
-                        response = _b;
+                        response = _c;
+                        powerBy = (_a = response.headers) === null || _a === void 0 ? void 0 : _a.powerby;
+                        if (typeof powerBy === 'string')
+                            this.hubNumbersRequests = /[(,\s]request-ids[,)\s]/.test(powerBy);
                         if (method === 'get') {
-                            number = (_a = response.headers) === null || _a === void 0 ? void 0 : _a['x-spinal-poll'];
+                            number = (_b = response.headers) === null || _b === void 0 ? void 0 : _b['x-spinal-poll'];
                             this.lastPollNumber = number == null ? undefined : String(number);
                         }
                         return [2 /*return*/, typeof response.data === 'string' ? response.data : ''];
@@ -1168,6 +1212,13 @@ function classify(error) {
     return 'http';
 }
 /** the wait in ms a busy hub or proxy asks for (503 Retry-After in seconds), 0 when none (at most 5 minutes) */
+/** the hub still runs the first copy of a numbered batch sent again (503 request_running) */
+function isRequestRunning(error) {
+    var _a, _b;
+    var headers = (_a = error === null || error === void 0 ? void 0 : error.response) === null || _a === void 0 ? void 0 : _a.headers;
+    var value = headers && (typeof headers.get === 'function' ? headers.get('x-spinal-error') : headers['x-spinal-error']);
+    return ((_b = error === null || error === void 0 ? void 0 : error.response) === null || _b === void 0 ? void 0 : _b.status) === 503 && value === 'request_running';
+}
 function retryAfter(error) {
     var _a;
     var headers = (_a = error === null || error === void 0 ? void 0 : error.response) === null || _a === void 0 ? void 0 : _a.headers;

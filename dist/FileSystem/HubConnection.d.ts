@@ -58,6 +58,9 @@ export declare class HubConnection {
     private hubNumbersPolls;
     private pollAck;
     private lastPollNumber;
+    private hubNumbersRequests;
+    private requestSession;
+    private requestNumber;
     /**
      * @param {FileSystem} fs
      * @param {(string | number)} [userid] with password, opens the new sessions
@@ -101,6 +104,8 @@ export declare class HubConnection {
     pollChannel(): Promise<string>;
     /** asks the hub with an empty request: true when it knows the session, false when it refuses it, undefined when it does not say */
     private sessionKnown;
+    /** the number of the next request of the session (request-ids), from 1 for each session */
+    private nextRequestNumber;
     /** called by FileSystem.signal_change for every local change */
     onLocalChange(model: Model): void;
     private applyResponse;
