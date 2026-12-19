@@ -292,6 +292,39 @@ export function uploadPath(path: Path, fs: FileSystem = FileSystem.get_inst()): 
   return upload;
 }
 
+/**
+ * remaining 0, on the hub too : written even when this side has 0 already (the 0 of the hub, pushed here, may lie
+ * under a progress value written from here that reached the hub after it)
+ */
+function setUploaded(path: Path): void {
+  if (!path.remaining) return;
+  if (!path.remaining.set(0)) (path.remaining as any)._signal_change();
+}
+
+/** the size of the file the hub has for the Path (a GET of its first byte), undefined : none, or no answer */
+async function hubFileSize(fs: FileSystem, id: number): Promise<number | undefined> {
+  const watchdog = new Watchdog();
+  try {
+    const session = await openSession(fs);
+    if (fs._hub.isClosed()) return undefined;
+    const { query, headers } = fs._session_transport(session, `u=${id}`, 'file');
+    headers.Range = 'bytes=0-0';
+    const open = FileSystem.CONNECTOR_TYPE === 'Node' ? openNode : openBrowser;
+    const response = await open(fs, getUrlPath(fs._protocol, fs._url, fs._port, query), headers, watchdog.controller.signal);
+    const range = /\/(\d+)$/.exec(response.header('content-range') || '');
+    const length = response.header('content-length');
+    response.cancel();
+    if ((response.status === 206 || response.status === 416) && range) return Number(range[1]);
+    // a hub without ranges : the whole file comes, its length says its size
+    if (response.status === 200 && length !== undefined) return Number(length);
+    return undefined;
+  } catch (error) {
+    return undefined;
+  } finally {
+    watchdog.done();
+  }
+}
+
 async function runUpload(path: Path, fs: FileSystem): Promise<void> {
   const file = path.file;
   if (file == null) return;
@@ -306,12 +339,15 @@ async function runUpload(path: Path, fs: FileSystem): Promise<void> {
     const { query, headers } = fs._session_transport(session, `p=${id}`, 'put');
     const watchdog = new Watchdog();
     let lastProgress = 0;
+    let sentWhole = false;
     try {
       const url = getUrlPath(fs._protocol, fs._url, fs._port, query);
       const onSent = (sent: number): void => {
         // the hub answers after the whole body, however long it takes : the watchdog stops a stalled upload
-        if (sent >= total) watchdog.waitAnswer(FileSystem.send_timeout);
-        else watchdog.kick();
+        if (sent >= total) {
+          sentWhole = true;
+          watchdog.waitAnswer(FileSystem.send_timeout);
+        } else watchdog.kick();
         const now = Date.now();
         if (FileSystem.upload_progress_interval <= 0 || now - lastProgress < FileSystem.upload_progress_interval) {
           return;
@@ -335,7 +371,7 @@ async function runUpload(path: Path, fs: FileSystem): Promise<void> {
       watchdog.done();
       fs._hub.noteHubVersion(response.headers?.powerby);
       if (path.file === file) delete path.file;
-      if (path.remaining) path.remaining.set(0);
+      setUploaded(path);
       return;
     } catch (error) {
       watchdog.done();
@@ -347,6 +383,14 @@ async function runUpload(path: Path, fs: FileSystem): Promise<void> {
       }
       // the hub restarted : the session of the upload is gone, the connection opens a new one
       if (kind === 'rejected') fs._hub.rejectedByHub(session, error);
+      // the whole file went and its answer did not come : the hub may have it all (it set remaining to 0 then).
+      // Before, remaining went back to the size on the hub, and stayed there if the next attempts gave up (bug hunt
+      // 2026-12-19, round 9). A file of this size there is this one (the hub keeps no part of a file)
+      if (sentWhole && total > 0 && (await hubFileSize(fs, id)) === total) {
+        if (path.file === file) delete path.file;
+        setUploaded(path);
+        return;
+      }
       if (++failures > FileSystem.transfer_retries) {
         return giveUp(path, `could not send the file of Path ${id} after ${failures} attempts (${why})`, statusOf(error));
       }
