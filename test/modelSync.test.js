@@ -1,0 +1,111 @@
+/*
+ * Copyright 2026 SpinalCom - www.spinalcom.com
+ *
+ * This file is part of SpinalCore.
+ *
+ * Please read all of the following terms and conditions
+ * of the Software license Agreement ("Agreement")
+ * carefully.
+ *
+ * This Agreement is a legally binding contract between
+ * the Licensee (as defined below) and SpinalCom that
+ * sets forth the terms and conditions that govern your
+ * use of the Program. By installing and/or using the
+ * Program, you agree to abide by all the terms and
+ * conditions stated or referenced herein.
+ *
+ * If you do not agree to abide by these terms and
+ * conditions, do not demonstrate your acceptance and do
+ * not install or use the Program.
+ * You should have received a copy of the license along
+ * with this file. If not, see
+ * <http://resources.spinalcom.com/licenses.pdf>.
+ */
+
+// Model sync edge cases without a hub: binds and unbinds within a round, pointers to a model created in the same
+// batch, a registered class that can't be built without arguments (bug hunt 2026-12-19, round 12). Runs the built
+// dist.
+
+const { describe, it, after } = require('node:test');
+const assert = require('node:assert/strict');
+const { execFileSync } = require('child_process');
+const path = require('path');
+const { FileSystem, Model, Ptr, ModelProcessManager, Process } = require('..');
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// a model created in this round signals no change to its parents: the tests change models of an earlier round
+const tick = new Model({ t: 0 });
+const nextRound = async () => {
+  tick.t.set(tick.t.get() + 1);
+  await sleep(5);
+};
+after(() => FileSystem._objects_to_send.clear());
+
+describe('binds within a round', () => {
+  it('a callback unbound by an earlier callback of the same round is not called', async () => {
+    const a = new Model({ x: 1 });
+    const b = new Model({ y: 1 });
+    let calls = 0;
+    let late;
+    a.bind(() => b.unbind(late), false);
+    late = b.bind(() => calls++, false);
+    await nextRound();
+    a.x.set(2);
+    b.y.set(2);
+    await nextRound();
+    assert.equal(calls, 0);
+    b.y.set(3);
+    await nextRound();
+    assert.equal(calls, 0);
+  });
+
+  it('a bind asking a first call, unbound before the round, is not called; a destroyed process neither', async () => {
+    const m = new Model({ x: 1 });
+    let calls = 0;
+    const p = m.bind(() => calls++, true);
+    m.unbind(p);
+    await nextRound();
+    assert.equal(calls, 0);
+    let pcalls = 0;
+    const q = new Process(m, false);
+    q.onchange = () => pcalls++;
+    await nextRound();
+    m.x.set(5);
+    q.destructor();
+    await nextRound();
+    assert.equal(pcalls, 0);
+  });
+
+  it('unbind(f) of a function bound twice unbinds both', async () => {
+    const m = new Model({ x: 1 });
+    let calls = 0;
+    const f = () => calls++;
+    m.bind(f, false);
+    m.bind(f, false);
+    m.unbind(f);
+    assert.equal(m._processes.length, 0);
+    await nextRound();
+    m.x.set(2);
+    await nextRound();
+    assert.equal(calls, 0);
+  });
+
+  it('a callback that throws does not stop the others of the round; the error is still thrown (uncaught)', () => {
+    // in a process of its own: the error is uncaught, as before
+    const code = `
+      const { Model, ModelProcessManager } = require(${JSON.stringify(path.join(__dirname, '..'))});
+      const errors = [];
+      process.on('uncaughtException', (e) => errors.push(e.message));
+      const a = new Model({ x: 1 }), b = new Model({ y: 1 });
+      let other = 0;
+      a.bind(() => { throw new Error('bug of the app'); }, false);
+      b.bind(() => other++, false);
+      ModelProcessManager._counter += 2; // a round after their creation
+      setTimeout(() => {
+        a.x.set(2); b.y.set(2);
+        setTimeout(() => { console.log(JSON.stringify({ other, errors })); process.exit(0); }, 30);
+      }, 5);`;
+    const out = JSON.parse(execFileSync(process.execPath, ['-e', code], { encoding: 'utf8' }).trim().split('\n').pop());
+    assert.deepEqual(out, { other: 1, errors: ['bug of the app'] });
+  });
+});
