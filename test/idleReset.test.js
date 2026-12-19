@@ -169,15 +169,15 @@ describe('a middlebox resets the connections idle for 1.5 s (every long poll)', 
     root = new Model({ value: 0 });
     await new Promise((resolve, reject) => spinalCore.store(conn, root, '/__users__/admin/idle-reset', resolve, reject));
     await sleep(1000);
-  });
+  }, { timeout: 60000 }); // a hook has no time limit of its own: idleReset once held a whole suite (round 15, 1 run in 6)
 
   after(async () => {
     process.exit = realExit;
     if (conn) conn.close();
-    if (proxy) await proxy.close();
+    if (proxy) await Promise.race([proxy.close(), sleep(5000)]);
     if (hub) hub.kill('SIGKILL');
     if (dir) fs.rmSync(dir, { recursive: true, force: true });
-  });
+  }, { timeout: 30000 });
 
   it('its changes still reach the hub (H04-1)', async () => {
     const id = root.value._server_id;
