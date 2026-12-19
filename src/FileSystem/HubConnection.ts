@@ -180,6 +180,9 @@ export class HubConnection {
   // the program asks waits here, to be sent after them
   private deferring = false;
   private deferred = '';
+  // an empty request asks whether the hub answers again (probeIfWaiting)
+  private probing = false;
+  private probeTimer: ReturnType<typeof setTimeout> | null = null;
   // requests carrying changes that left and are not answered yet
   private changesInFlight = 0;
   // the hub numbers its long poll answers with changes (X-Spinal-Poll): the next long poll gives back the last number
@@ -315,6 +318,7 @@ export class HubConnection {
     if (this.closed) return;
     this.closed = true;
     if (this.retryTimer) clearTimeout(this.retryTimer);
+    if (this.probeTimer) clearTimeout(this.probeTimer);
     this.inFlight.forEach((controller) => controller.abort());
     this.held.clear();
     this.tracked.clear();
@@ -504,6 +508,7 @@ export class HubConnection {
         } else httpErrorsSince = 0;
         this.onUnreachable(error);
         await waitTimeout(this.backOff());
+        this.probeIfWaiting();
       }
     }
   }
@@ -515,6 +520,42 @@ export class HubConnection {
       this.requestNumber = 0;
     }
     return ++this.requestNumber;
+  }
+
+  /**
+   * While the hub does not answer, the changes wait (deferring) for its next answer, the long poll's most of the time.
+   * The hub holds a long poll up to 30 s: behind a NAT, firewall or load balancer that resets a connection idle for
+   * less than that, every long poll was reset, the hub never answered one, and the changes of the program never left
+   * (bug hunt 2026-12-19, H04-1); after a mere blip they waited for the next change pushed. When changes wait, an empty
+   * request asks the hub whether it answers: then they leave at once.
+   */
+  private probeIfWaiting(): void {
+    if (this.probing || this.closed || !this.deferring) return;
+    const fs = this.fs;
+    const session = fs._session_num;
+    if (!isOpenSession(session)) return;
+    if (FileSystem._objects_to_send.size === 0 && this.deferred.length === 0) return;
+    if (Date.now() < this.retryAt) {
+      // after the wait of the last failure
+      if (!this.probeTimer) {
+        this.probeTimer = setTimeout(() => {
+          this.probeTimer = null;
+          this.probeIfWaiting();
+        }, this.retryAt - Date.now());
+      }
+      return;
+    }
+    this.probing = true;
+    this.request('post', '', `s ${session} E `, Math.min(FileSystem.poll_timeout, 15000))
+      .then(() => {
+        if (session === fs._session_num) this.onHubAnswered();
+      })
+      .catch((error) => {
+        if (classify(error) === 'rejected' && session === fs._session_num) this.onSessionRejected(session, error);
+      })
+      .finally(() => {
+        this.probing = false;
+      });
   }
 
   /** asks the hub with an empty request: true when it knows the session, false when it refuses it, undefined when it does not say */
@@ -530,6 +571,7 @@ export class HubConnection {
 
   /** called by FileSystem.signal_change for every local change */
   onLocalChange(model: Model): void {
+    if (this.deferring) this.probeIfWaiting();
     if (FileSystem.replay_window > 0) {
       // moved to the end : the map stays sorted by date
       this.recentChanges.delete(model);
