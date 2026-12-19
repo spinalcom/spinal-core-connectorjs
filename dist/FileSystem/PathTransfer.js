@@ -418,7 +418,7 @@ function runUpload(path, fs) {
                     path.upload_error = undefined;
                     failures = 0;
                     _loop_1 = function () {
-                        var session, _c, query, headers, watchdog, lastProgress, sentWhole, url, onSent_1, putHeaders, response, _d, error_2, kind, why, _e;
+                        var session, _c, query, headers, watchdog, lastProgress, sentWhole, url, onSent_1, putHeaders, response, _d, error_2, kind, why, status_1, noHubAnswer, _e;
                         return __generator(this, function (_f) {
                             switch (_f.label) {
                                 case 0: return [4 /*yield*/, openSession(fs)];
@@ -489,16 +489,15 @@ function runUpload(path, fs) {
                                     // the hub restarted : the session of the upload is gone, the connection opens a new one
                                     if (kind === 'rejected')
                                         fs._hub.rejectedByHub(session, error_2);
-                                    _e = sentWhole && total > 0;
+                                    status_1 = statusOf(error_2);
+                                    noHubAnswer = status_1 === undefined || status_1 === 502 || status_1 === 504;
+                                    _e = sentWhole && noHubAnswer && total > 0;
                                     if (!_e) return [3 /*break*/, 9];
                                     return [4 /*yield*/, hubFileSize(fs, id)];
                                 case 8:
                                     _e = (_f.sent()) === total;
                                     _f.label = 9;
                                 case 9:
-                                    // the whole file went and its answer did not come : the hub may have it all (it set remaining to 0 then).
-                                    // Before, remaining went back to the size on the hub, and stayed there if the next attempts gave up (bug hunt
-                                    // 2026-12-19, round 9). A file of this size there is this one (the hub keeps no part of a file)
                                     if (_e) {
                                         if (path.file === file)
                                             delete path.file;
