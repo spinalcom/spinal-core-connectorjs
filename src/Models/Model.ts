@@ -167,7 +167,9 @@ export class Model {
       const mi = f._models.indexOf(this);
       if (mi >= 0) f._models.splice(mi, 1);
     } else {
-      for (const process of this._processes) {
+      // a copy : unbind takes them out of this._processes (the one after each was skipped, a function bound twice
+      // stayed bound ; bug hunt 2026-12-19, round 12)
+      for (const process of this._processes.slice()) {
         if (process instanceof BindProcess && process.f === f)
           this.unbind(process);
       }

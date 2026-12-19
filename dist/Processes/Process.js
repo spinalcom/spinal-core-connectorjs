@@ -84,6 +84,8 @@ var Process = /** @class */ (function () {
             }
             finally { if (e_2) throw e_2.error; }
         }
+        // a destroyed process is no longer called (see ModelProcessManager._sync_processes)
+        this._models = [];
     };
     /**
      * called if at least one of the corresponding models has changed

@@ -175,7 +175,9 @@ var Model = /** @class */ (function () {
         }
         else {
             try {
-                for (var _b = __values(this._processes), _c = _b.next(); !_c.done; _c = _b.next()) {
+                // a copy : unbind takes them out of this._processes (the one after each was skipped, a function bound twice
+                // stayed bound ; bug hunt 2026-12-19, round 12)
+                for (var _b = __values(this._processes.slice()), _c = _b.next(); !_c.done; _c = _b.next()) {
                     var process_1 = _c.value;
                     if (process_1 instanceof BindProcess_1.BindProcess && process_1.f === f)
                         this.unbind(process_1);
