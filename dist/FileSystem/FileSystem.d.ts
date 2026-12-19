@@ -830,6 +830,9 @@ export declare class FileSystem {
      * @memberof FileSystem
      */
     static _tmp_id_to_real(tmp_id: number, res: number): Promise<void>;
+    private static _fallback_classes;
+    /** a plain model of the type name, for a registered class that can't be built without arguments */
+    private static _fallback_model;
     private static _create_model_by_name;
     /**
      * @deprecated
