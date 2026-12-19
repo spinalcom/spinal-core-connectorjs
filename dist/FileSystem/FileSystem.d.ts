@@ -743,3 +743,21 @@ export declare class FileSystem {
      */
     static _my_xml_http_request(): any;
 }
+/**
+ * the statements of the JavaScript of an answer of the hub (bug hunt 2026-12-19, round 14): one starts a line with
+ * FSo[, _w(, _c., var or FileSystem.; the lines of a set_attr and the tmp. lines of a list go with the one before.
+ * plain(i): the text from statement i, after the declaration of FSo and dUriC; statementAt: the statement of a line
+ * of that text
+ */
+export declare class AnswerStatements {
+    private readonly text;
+    private static readonly START;
+    private readonly starts;
+    private readonly lines;
+    private readonly head;
+    constructor(text: string);
+    count(): number;
+    plain(start: number): string;
+    /** the statement at line (from 1) of plain(start); -1 for the declaration */
+    statementAt(line: number, start: number): number;
+}
