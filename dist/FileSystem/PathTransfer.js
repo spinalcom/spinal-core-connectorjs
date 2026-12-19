@@ -350,6 +350,58 @@ function uploadPath(path, fs) {
     return upload;
 }
 exports.uploadPath = uploadPath;
+/**
+ * remaining 0, on the hub too : written even when this side has 0 already (the 0 of the hub, pushed here, may lie
+ * under a progress value written from here that reached the hub after it)
+ */
+function setUploaded(path) {
+    if (!path.remaining)
+        return;
+    if (!path.remaining.set(0))
+        path.remaining._signal_change();
+}
+/** the size of the file the hub has for the Path (a GET of its first byte), undefined : none, or no answer */
+function hubFileSize(fs, id) {
+    return __awaiter(this, void 0, void 0, function () {
+        var watchdog, session, _a, query, headers, open_1, response, range, length_1, error_1;
+        return __generator(this, function (_b) {
+            switch (_b.label) {
+                case 0:
+                    watchdog = new Watchdog();
+                    _b.label = 1;
+                case 1:
+                    _b.trys.push([1, 4, 5, 6]);
+                    return [4 /*yield*/, openSession(fs)];
+                case 2:
+                    session = _b.sent();
+                    if (fs._hub.isClosed())
+                        return [2 /*return*/, undefined];
+                    _a = fs._session_transport(session, "u=".concat(id), 'file'), query = _a.query, headers = _a.headers;
+                    headers.Range = 'bytes=0-0';
+                    open_1 = FileSystem_1.FileSystem.CONNECTOR_TYPE === 'Node' ? openNode : openBrowser;
+                    return [4 /*yield*/, open_1(fs, (0, getUrlPath_1.getUrlPath)(fs._protocol, fs._url, fs._port, query), headers, watchdog.controller.signal)];
+                case 3:
+                    response = _b.sent();
+                    range = /\/(\d+)$/.exec(response.header('content-range') || '');
+                    length_1 = response.header('content-length');
+                    response.cancel();
+                    if ((response.status === 206 || response.status === 416) && range)
+                        return [2 /*return*/, Number(range[1])];
+                    // a hub without ranges : the whole file comes, its length says its size
+                    if (response.status === 200 && length_1 !== undefined)
+                        return [2 /*return*/, Number(length_1)];
+                    return [2 /*return*/, undefined];
+                case 4:
+                    error_1 = _b.sent();
+                    return [2 /*return*/, undefined];
+                case 5:
+                    watchdog.done();
+                    return [7 /*endfinally*/];
+                case 6: return [2 /*return*/];
+            }
+        });
+    });
+}
 function runUpload(path, fs) {
     var _a;
     return __awaiter(this, void 0, void 0, function () {
@@ -366,25 +418,28 @@ function runUpload(path, fs) {
                     path.upload_error = undefined;
                     failures = 0;
                     _loop_1 = function () {
-                        var session, _c, query, headers, watchdog, lastProgress, url, onSent_1, putHeaders, response, _d, error_1, kind, why;
-                        return __generator(this, function (_e) {
-                            switch (_e.label) {
+                        var session, _c, query, headers, watchdog, lastProgress, sentWhole, url, onSent_1, putHeaders, response, _d, error_2, kind, why, _e;
+                        return __generator(this, function (_f) {
+                            switch (_f.label) {
                                 case 0: return [4 /*yield*/, openSession(fs)];
                                 case 1:
-                                    session = _e.sent();
+                                    session = _f.sent();
                                     if (fs._hub.isClosed())
                                         return [2 /*return*/, { value: void 0 }];
                                     _c = fs._session_transport(session, "p=".concat(id), 'put'), query = _c.query, headers = _c.headers;
                                     watchdog = new Watchdog();
                                     lastProgress = 0;
-                                    _e.label = 2;
+                                    sentWhole = false;
+                                    _f.label = 2;
                                 case 2:
-                                    _e.trys.push([2, 7, , 10]);
+                                    _f.trys.push([2, 7, , 12]);
                                     url = (0, getUrlPath_1.getUrlPath)(fs._protocol, fs._url, fs._port, query);
                                     onSent_1 = function (sent) {
                                         // the hub answers after the whole body, however long it takes : the watchdog stops a stalled upload
-                                        if (sent >= total)
+                                        if (sent >= total) {
+                                            sentWhole = true;
                                             watchdog.waitAnswer(FileSystem_1.FileSystem.send_timeout);
+                                        }
                                         else
                                             watchdog.kick();
                                         var now = Date.now();
@@ -401,7 +456,7 @@ function runUpload(path, fs) {
                                     if (!(FileSystem_1.FileSystem.CONNECTOR_TYPE === 'Node' && file instanceof Uint8Array)) return [3 /*break*/, 4];
                                     return [4 /*yield*/, nodePut(fs, url, putHeaders, file, watchdog.controller.signal, onSent_1)];
                                 case 3:
-                                    _d = _e.sent();
+                                    _d = _f.sent();
                                     return [3 /*break*/, 6];
                                 case 4: return [4 /*yield*/, fs._axiosInst.put(url, file, {
                                         headers: putHeaders,
@@ -411,43 +466,58 @@ function runUpload(path, fs) {
                                         onUploadProgress: function (event) { return onSent_1(event.loaded); }
                                     })];
                                 case 5:
-                                    _d = _e.sent();
-                                    _e.label = 6;
+                                    _d = _f.sent();
+                                    _f.label = 6;
                                 case 6:
                                     response = _d;
                                     watchdog.done();
                                     fs._hub.noteHubVersion((_a = response.headers) === null || _a === void 0 ? void 0 : _a.powerby);
                                     if (path.file === file)
                                         delete path.file;
-                                    if (path.remaining)
-                                        path.remaining.set(0);
+                                    setUploaded(path);
                                     return [2 /*return*/, { value: void 0 }];
                                 case 7:
-                                    error_1 = _e.sent();
+                                    error_2 = _f.sent();
                                     watchdog.done();
                                     if (fs._hub.isClosed())
                                         return [2 /*return*/, { value: void 0 }];
-                                    kind = kindOf(error_1);
-                                    why = watchdog.stalled ? 'stalled' : describe(error_1);
+                                    kind = kindOf(error_2);
+                                    why = watchdog.stalled ? 'stalled' : describe(error_2);
                                     if (kind === 'missing' || kind === 'refused') {
-                                        return [2 /*return*/, { value: giveUp(path, "the hub refused the file of Path ".concat(id, " (").concat(why, ")"), statusOf(error_1)) }];
+                                        return [2 /*return*/, { value: giveUp(path, "the hub refused the file of Path ".concat(id, " (").concat(why, ")"), statusOf(error_2)) }];
                                     }
                                     // the hub restarted : the session of the upload is gone, the connection opens a new one
                                     if (kind === 'rejected')
-                                        fs._hub.rejectedByHub(session, error_1);
+                                        fs._hub.rejectedByHub(session, error_2);
+                                    _e = sentWhole && total > 0;
+                                    if (!_e) return [3 /*break*/, 9];
+                                    return [4 /*yield*/, hubFileSize(fs, id)];
+                                case 8:
+                                    _e = (_f.sent()) === total;
+                                    _f.label = 9;
+                                case 9:
+                                    // the whole file went and its answer did not come : the hub may have it all (it set remaining to 0 then).
+                                    // Before, remaining went back to the size on the hub, and stayed there if the next attempts gave up (bug hunt
+                                    // 2026-12-19, round 9). A file of this size there is this one (the hub keeps no part of a file)
+                                    if (_e) {
+                                        if (path.file === file)
+                                            delete path.file;
+                                        setUploaded(path);
+                                        return [2 /*return*/, { value: void 0 }];
+                                    }
                                     if (++failures > FileSystem_1.FileSystem.transfer_retries) {
-                                        return [2 /*return*/, { value: giveUp(path, "could not send the file of Path ".concat(id, " after ").concat(failures, " attempts (").concat(why, ")"), statusOf(error_1)) }];
+                                        return [2 /*return*/, { value: giveUp(path, "could not send the file of Path ".concat(id, " after ").concat(failures, " attempts (").concat(why, ")"), statusOf(error_2)) }];
                                     }
                                     console.warn("[hub] sending the file of Path ".concat(id, " failed (").concat(why, "), sending it again"));
                                     if (path.remaining)
                                         path.remaining.set(total);
-                                    if (!(kind !== 'rejected')) return [3 /*break*/, 9];
+                                    if (!(kind !== 'rejected')) return [3 /*break*/, 11];
                                     return [4 /*yield*/, (0, waitTimeout_1.waitTimeout)(backoff(failures))];
-                                case 8:
-                                    _e.sent();
-                                    _e.label = 9;
-                                case 9: return [3 /*break*/, 10];
-                                case 10: return [2 /*return*/];
+                                case 10:
+                                    _f.sent();
+                                    _f.label = 11;
+                                case 11: return [3 /*break*/, 12];
+                                case 12: return [2 /*return*/];
                             }
                         });
                     };
@@ -623,7 +693,7 @@ function fetchPath(path, options, fs) {
                         received = 0;
                     };
                     _loop_2 = function () {
-                        var session, _e, query, headers, resume, watchdog, response, size, range, length_1, error_2, kind, why, remaining;
+                        var session, _e, query, headers, resume, watchdog, response, size, range, length_2, error_3, kind, why, remaining;
                         return __generator(this, function (_f) {
                             switch (_f.label) {
                                 case 0:
@@ -676,8 +746,8 @@ function fetchPath(path, options, fs) {
                                     }
                                     else {
                                         restart();
-                                        length_1 = response.header('content-length');
-                                        total = length_1 !== undefined && /^\d+$/.test(length_1) ? Number(length_1) : undefined;
+                                        length_2 = response.header('content-length');
+                                        total = length_2 !== undefined && /^\d+$/.test(length_2) ? Number(length_2) : undefined;
                                         etag = response.header('etag') || undefined;
                                         contentType = response.header('content-type') || contentType;
                                     }
@@ -702,14 +772,14 @@ function fetchPath(path, options, fs) {
                                     }
                                     throw Object.assign(new Error("incomplete (".concat(received, " of ").concat(total, " bytes)")), { code: 'INCOMPLETE' });
                                 case 5:
-                                    error_2 = _f.sent();
+                                    error_3 = _f.sent();
                                     watchdog.done();
                                     if ((_c = options.signal) === null || _c === void 0 ? void 0 : _c.aborted)
                                         throw new PathTransferError('download stopped');
                                     if (fs._hub.isClosed())
                                         throw new PathTransferError('the connection to the hub is closed');
-                                    kind = kindOf(error_2);
-                                    why = watchdog.stalled ? 'stalled' : describe(error_2);
+                                    kind = kindOf(error_3);
+                                    why = watchdog.stalled ? 'stalled' : describe(error_3);
                                     if (kind === 'missing') {
                                         remaining = typeof path !== 'number' && path.remaining ? path.remaining.get() : 0;
                                         throw new PathTransferError(remaining > 0
@@ -717,11 +787,11 @@ function fetchPath(path, options, fs) {
                                             : "the hub has no file for Path ".concat(id), 404);
                                     }
                                     if (kind === 'refused')
-                                        throw new PathTransferError("the hub refused the download of Path ".concat(id, " (").concat(why, ")"), statusOf(error_2));
+                                        throw new PathTransferError("the hub refused the download of Path ".concat(id, " (").concat(why, ")"), statusOf(error_3));
                                     if (kind === 'rejected')
-                                        fs._hub.rejectedByHub(session, error_2);
+                                        fs._hub.rejectedByHub(session, error_3);
                                     if (++failures > retries) {
-                                        throw new PathTransferError("could not download Path ".concat(id, " after ").concat(failures, " attempts (").concat(why, ")"), statusOf(error_2));
+                                        throw new PathTransferError("could not download Path ".concat(id, " after ").concat(failures, " attempts (").concat(why, ")"), statusOf(error_3));
                                     }
                                     if (!(kind !== 'rejected')) return [3 /*break*/, 7];
                                     return [4 /*yield*/, (0, waitTimeout_1.waitTimeout)(backoff(failures))];

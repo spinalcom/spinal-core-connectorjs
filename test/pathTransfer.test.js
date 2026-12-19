@@ -423,6 +423,26 @@ describe('files of the Path models', { skip, timeout: 240000 }, () => {
     assert.ok(raw.body.equals(data));
   });
 
+  it('keeps remaining at 0 when the hub got the whole file but its answer was lost', async () => {
+    // the answer of the first PUT lost (the hub has the file, remaining 0), the next attempt cut, then no more tries
+    const data = bytes(2000000);
+    const retries = FileSystem.transfer_retries;
+    FileSystem.transfer_retries = 1;
+    const rules = [proxy.arm({ re: /^PUT /, kind: 'cut_answer', after: 0 }), proxy.arm({ re: /^PUT /, kind: 'cut_request', after: 1000 })];
+    try {
+      const p = new Path(data);
+      await store(p, 'answer-lost.bin');
+      assert.ok(await until(() => p.file === undefined || p.upload_error !== undefined, 30000), 'the upload neither ended nor gave up');
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      const raw = await hub.request('GET', `/sceen/_?u=${p._server_id}`, undefined, { 'X-Spinal-Session': String(conn._session_num) });
+      assert.ok(raw.body.equals(data), 'the hub has not the file');
+      assert.equal(await hub.value(p.remaining._server_id), 0, `the hub has the whole file, its remaining says otherwise (upload_error: ${p.upload_error})`);
+    } finally {
+      FileSystem.transfer_retries = retries;
+      rules.forEach((r) => { r.fired = true; });
+    }
+  });
+
   it('counts down remaining while the file goes, the hub sees it', async () => {
     // more than the buffers of the sockets on the way hold, else the whole file leaves at once
     const data = bytes(24000000);
