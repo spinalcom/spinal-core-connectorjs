@@ -497,7 +497,11 @@ var Model = /** @class */ (function () {
             }
             finally { if (e_6) throw e_6.error; }
         }
-        var res = new ModelProcessManager_1.ModelProcessManager._def[ModelProcessManager_1.ModelProcessManager.get_object_class(this)]();
+        // the registered class of its type ; a model of a type not registered (or whose class can't be built without
+        // arguments) is copied with its own class (bug hunt 2026-12-19, round 12)
+        var named = ModelProcessManager_1.ModelProcessManager._def[ModelProcessManager_1.ModelProcessManager.get_object_class(this)];
+        var ctor = named !== undefined && this instanceof named ? named : this.constructor;
+        var res = new ctor();
         res.set_attr(tmp);
         return res;
     };

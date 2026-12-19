@@ -203,3 +203,29 @@ describe('typed arrays sent by the hub', () => {
     assert.equal(fresh.get().length, 6);
   });
 });
+
+describe('a model of a type this program does not know', () => {
+  const fs = Object.create(FileSystem.prototype);
+  const apply = (...lines) =>
+    fs.send_data_eval(`var FSo=FileSystem._objects,dUriC=decodeURIComponent;\n${lines.join('\n')}\n`);
+  let lastId = 0x7f3e00000000;
+  const newId = () => (lastId += 16);
+
+  it('keeps its type name, and its instance when the type is registered later and the hub sends it again', () => {
+    const [id, str] = [newId(), newId()];
+    apply(`_w(${id},"R12Later");`, `_w(${str},"Str");`, `FSo[${str}].set(dUriC('v'));`,
+      `FSo[${id}].set_attr({"label":FSo[${str}],});`);
+    const m = FileSystem._models.get(id);
+    assert.equal(ModelProcessManager.get_object_class(m), 'R12Later');
+    const copy = m.deep_copy();
+    assert.equal(ModelProcessManager.get_object_class(copy), 'R12Later');
+    assert.equal(copy.label.get(), 'v');
+    class R12Later extends Model {}
+    ModelProcessManager.register_models(R12Later, 'R12Later');
+    // a new session after a restart of the hub: the hub sends every model again
+    apply(`_w(${id},"R12Later");`, `_w(${str},"Str");`, `FSo[${str}].set(dUriC('w'));`,
+      `FSo[${id}].set_attr({"label":FSo[${str}],});`);
+    assert.equal(FileSystem._models.get(id), m);
+    assert.equal(m.label.get(), 'w');
+  });
+});
