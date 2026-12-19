@@ -1751,6 +1751,11 @@ export class FileSystem {
       ModelProcessManager.spinal[name] = new Function(
         `return class ${name} extends ModelProcessManager._def[\"Model\"] {}`
       )();
+      // its type: _constructorName was the one of Model (inherited), so get_object_class gave "Model": a type
+      // registered later did not match the instance, the next answer sending the model again (after a restart of
+      // the hub) built a new one in its place (the program's references and binds on the old one) ; deep_copy,
+      // File.model_type wrote "Model" (bug hunt 2026-12-19, round 12)
+      (ModelProcessManager.spinal[name] as any)._constructorName = name;
       return new ModelProcessManager.spinal[name]();
     }
     return new ModelProcessManager.spinal[name]();
