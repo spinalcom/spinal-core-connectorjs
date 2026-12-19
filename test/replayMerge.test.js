@@ -128,7 +128,7 @@ describe('changes made shortly before a restart of the hub', { skip, timeout: 30
     assert.equal(root.value.get(), 201);
   });
 
-  it('sends again a value the hub lost', async () => {
+  it('sends again a value the hub lost', async (t) => {
     const sid = root.value._server_id;
     let lost = false;
     for (let attempt = 0; attempt < 3 && !lost; attempt++) {
@@ -146,7 +146,9 @@ describe('changes made shortly before a restart of the hub', { skip, timeout: 30
       assert.equal((await other.read([sid])).get(sid), String(value));
       assert.equal(root.value.get(), value);
     }
-    assert.ok(lost, 'the hub lost the change in one of the attempts');
+    // the premise is a hub that loses an acknowledged change on a kill -9 (written at its next dump); a hub that writes
+    // it at once (bug hunt 2026-12-19, H02-1) loses nothing: the value was checked after each restart, nothing to send
+    if (!lost) t.skip('the hub kept the change in every attempt: nothing was lost to send again');
   });
 
   it('keeps the items another program added to a list, with its own', async () => {
