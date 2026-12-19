@@ -54,6 +54,8 @@ export class Process {
       const idx = model._processes.indexOf(this);
       if (idx >= 0) model._processes.splice(idx, 1);
     }
+    // a destroyed process is no longer called (see ModelProcessManager._sync_processes)
+    this._models = [];
   }
 
   /**

@@ -208,14 +208,14 @@ var ModelProcessManager = /** @class */ (function () {
      * @public
      */
     ModelProcessManager._sync_processes = function () {
-        var e_2, _a, e_3, _b, e_4, _c, e_5, _d;
+        var e_2, _a, e_3, _b, e_4, _c, e_5, _d, e_6, _e;
         var processes = new Map();
         try {
-            for (var _e = __values(ModelProcessManager._modlist), _f = _e.next(); !_f.done; _f = _e.next()) {
-                var _g = __read(_f.value, 2), model = _g[1];
+            for (var _f = __values(ModelProcessManager._modlist), _g = _f.next(); !_g.done; _g = _f.next()) {
+                var _h = __read(_g.value, 2), model = _h[1];
                 try {
-                    for (var _h = (e_3 = void 0, __values(model._processes)), _j = _h.next(); !_j.done; _j = _h.next()) {
-                        var process_1 = _j.value;
+                    for (var _j = (e_3 = void 0, __values(model._processes)), _k = _j.next(); !_k.done; _k = _j.next()) {
+                        var process_1 = _k.value;
                         processes.set(process_1.process_id, {
                             value: process_1,
                             force: false
@@ -225,7 +225,7 @@ var ModelProcessManager = /** @class */ (function () {
                 catch (e_3_1) { e_3 = { error: e_3_1 }; }
                 finally {
                     try {
-                        if (_j && !_j.done && (_b = _h["return"])) _b.call(_h);
+                        if (_k && !_k.done && (_b = _j["return"])) _b.call(_j);
                     }
                     finally { if (e_3) throw e_3.error; }
                 }
@@ -234,13 +234,13 @@ var ModelProcessManager = /** @class */ (function () {
         catch (e_2_1) { e_2 = { error: e_2_1 }; }
         finally {
             try {
-                if (_f && !_f.done && (_a = _e["return"])) _a.call(_e);
+                if (_g && !_g.done && (_a = _f["return"])) _a.call(_f);
             }
             finally { if (e_2) throw e_2.error; }
         }
         try {
-            for (var _k = __values(ModelProcessManager._n_processes), _l = _k.next(); !_l.done; _l = _k.next()) {
-                var _m = __read(_l.value, 2), id = _m[0], process_2 = _m[1];
+            for (var _l = __values(ModelProcessManager._n_processes), _m = _l.next(); !_m.done; _m = _l.next()) {
+                var _o = __read(_m.value, 2), id = _o[0], process_2 = _o[1];
                 processes.set(id, {
                     value: process_2,
                     force: true
@@ -250,7 +250,7 @@ var ModelProcessManager = /** @class */ (function () {
         catch (e_4_1) { e_4 = { error: e_4_1 }; }
         finally {
             try {
-                if (_l && !_l.done && (_c = _k["return"])) _c.call(_k);
+                if (_m && !_m.done && (_c = _l["return"])) _c.call(_l);
             }
             finally { if (e_4) throw e_4.error; }
         }
@@ -258,11 +258,26 @@ var ModelProcessManager = /** @class */ (function () {
         ModelProcessManager._modlist.clear();
         ModelProcessManager._n_processes.clear();
         ModelProcessManager._counter += 2;
+        var failed;
         try {
             for (var processes_1 = __values(processes), processes_1_1 = processes_1.next(); !processes_1_1.done; processes_1_1 = processes_1.next()) {
-                var _o = __read(processes_1_1.value, 2), process_3 = _o[1];
+                var _p = __read(processes_1_1.value, 2), process_3 = _p[1];
+                // unbound (or destroyed) before its turn, by a callback of this round or before it : not called any more
+                // (bug hunt 2026-12-19, round 12)
+                var models = process_3.value._models;
+                if (models !== undefined && models.length === 0)
+                    continue;
                 ModelProcessManager._force_m = process_3.force;
-                process_3.value.onchange();
+                try {
+                    process_3.value.onchange();
+                }
+                catch (error) {
+                    // the callbacks after it still run (they missed this change for good) ; the error is thrown afterwards,
+                    // uncaught as before (bug hunt 2026-12-19, round 12)
+                    if (failed === undefined)
+                        failed = [];
+                    failed.push(error);
+                }
             }
         }
         catch (e_5_1) { e_5 = { error: e_5_1 }; }
@@ -273,6 +288,26 @@ var ModelProcessManager = /** @class */ (function () {
             finally { if (e_5) throw e_5.error; }
         }
         ModelProcessManager._force_m = false;
+        if (failed !== undefined) {
+            var _loop_1 = function (error) {
+                setTimeout(function () {
+                    throw error;
+                }, 0);
+            };
+            try {
+                for (var failed_1 = __values(failed), failed_1_1 = failed_1.next(); !failed_1_1.done; failed_1_1 = failed_1.next()) {
+                    var error = failed_1_1.value;
+                    _loop_1(error);
+                }
+            }
+            catch (e_6_1) { e_6 = { error: e_6_1 }; }
+            finally {
+                try {
+                    if (failed_1_1 && !failed_1_1.done && (_e = failed_1["return"])) _e.call(failed_1);
+                }
+                finally { if (e_6) throw e_6.error; }
+            }
+        }
     };
     // nb "change rounds" since the beginning ( * 2 to differenciate direct and indirect changes )
     ModelProcessManager._counter = 0;
