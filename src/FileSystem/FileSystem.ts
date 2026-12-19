@@ -379,6 +379,26 @@ export class FileSystem {
    */
   public static _models: ModelTable = new ModelTable();
   /**
+   * Stand-ins of models an answer of the hub referred to (an attribute, a list item) that are not in memory: the
+   * hub thought the session had them (an answer with their creation lost on the way, bug hunt 2026-12-19, H03-1).
+   * The reference used to become an empty new Model, which the next write of the list or of the object sent to the
+   * hub as a new model in place of the real one (another program's item replaced by an empty one). A stand-in keeps
+   * the id of the real model: the list or object written refers to it; the stand-in itself is never written. Dropped
+   * once the hub sends the model (its creation).
+   */
+  static _stand_ins = new Map<number, Model>();
+  static _stand_in(server_id: number): Model {
+    let model = FileSystem._stand_ins.get(server_id);
+    if (model === undefined) {
+      model = new ModelProcessManager._def['Model']() as Model;
+      model._server_id = server_id;
+      (model as any)._hub_stand_in = true;
+      FileSystem._stand_ins.set(server_id, model);
+      console.warn(`[hub] an answer of the hub refers to model ${server_id}, not in memory: a stand-in keeps its place, never written`);
+    }
+    return model;
+  }
+  /**
    * _server_id -> object : FileSystem._models seen as an object, for the
    * programs and the answers of the hub. Object.keys and for...in on it can't
    * go past 2^23 models, use FileSystem.forEachModel
@@ -1204,6 +1224,7 @@ export class FileSystem {
       }
       const _obj = FileSystem._create_model_by_name(className);
       if (sid != null && _obj != null) {
+        FileSystem._stand_ins.delete(sid);
         _obj._server_id = sid;
         FileSystem._models.set(sid, _obj);
         fresh.push(_obj);
@@ -1218,11 +1239,19 @@ export class FileSystem {
     };
     FileSystem._sig_server = false;
     try {
-      if (typeof responseText === 'string') eval(responseText);
-      else {
+      if (typeof responseText === 'string') {
+        // FSo[id] of a model not in memory: a stand-in (see _stand_in)
+        FileSystem._models.missing = FileSystem._stand_in;
+        try {
+          eval(responseText);
+        } finally {
+          FileSystem._models.missing = undefined;
+        }
+      } else {
         const target: AnswerTarget = {
           create: _w,
-          model: (id) => FileSystem._models.get(id),
+          // what an attribute or a list item refers to: a stand-in when not in memory (see _stand_in)
+          model: (id) => FileSystem._models.get(id) ?? FileSystem._stand_in(id),
           callback: (cb, id, error) => {
             _c.push([cb, id, error]);
           },
@@ -1759,6 +1788,8 @@ export class FileSystem {
       if (nb_model >= FileSystem.send_model_limit || FileSystem._written_size(out) >= budget) break;
       nb_model++;
       FileSystem._objects_to_send.delete(id);
+      // a stand-in of a model the hub has (see _stand_in): writing its empty state would empty the real model
+      if ((model as any)._hub_stand_in === true) continue;
       out.taken.push(model);
       try {
         model._get_fs_data(out);

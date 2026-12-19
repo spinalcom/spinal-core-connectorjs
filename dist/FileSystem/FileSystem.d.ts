@@ -321,6 +321,16 @@ export declare class FileSystem {
      */
     static _models: ModelTable;
     /**
+     * Stand-ins of models an answer of the hub referred to (an attribute, a list item) that are not in memory: the
+     * hub thought the session had them (an answer with their creation lost on the way, bug hunt 2026-12-19, H03-1).
+     * The reference used to become an empty new Model, which the next write of the list or of the object sent to the
+     * hub as a new model in place of the real one (another program's item replaced by an empty one). A stand-in keeps
+     * the id of the real model: the list or object written refers to it; the stand-in itself is never written. Dropped
+     * once the hub sends the model (its creation).
+     */
+    static _stand_ins: Map<number, Model>;
+    static _stand_in(server_id: number): Model;
+    /**
      * _server_id -> object : FileSystem._models seen as an object, for the
      * programs and the answers of the hub. Object.keys and for...in on it can't
      * go past 2^23 models, use FileSystem.forEachModel
