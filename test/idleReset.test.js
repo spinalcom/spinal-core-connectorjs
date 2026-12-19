@@ -62,6 +62,9 @@ class IdleResetProxy {
     this.idle = idle;
     this.sockets = new Set();
     this.resets = 0;
+    // failPosts: every POST connection is reset at its first byte (the long polls go on); posts counts them
+    this.failPosts = false;
+    this.posts = 0;
   }
   async start() {
     this.port = await freePort();
@@ -89,7 +92,17 @@ class IdleResetProxy {
       upstream.on('error', end);
       client.on('close', end);
       upstream.on('close', end);
-      client.on('data', (d) => (touch(), upstream.write(d)));
+      let first = true;
+      client.on('data', (d) => {
+        if (first && this.failPosts && d.toString('latin1', 0, 4) === 'POST') {
+          this.posts++;
+          if (client.resetAndDestroy) client.resetAndDestroy();
+          return end();
+        }
+        first = false;
+        touch();
+        upstream.write(d);
+      });
       upstream.on('data', (d) => (touch(), client.write(d)));
       touch();
     });
@@ -176,6 +189,24 @@ describe('a middlebox resets the connections idle for 1.5 s (every long poll)', 
     let got;
     for (const start = Date.now(); Date.now() - start < 10000 && got !== '6'; await sleep(250)) got = await onHub(id);
     assert.equal(got, '6', 'the hub has the last value of the program');
+  });
+
+  it('waits longer and longer between its questions while the hub does not answer them (round-14 review)', async () => {
+    // the long polls go on, every POST is reset: each local change asked the hub again at once, without a pause
+    const id = root.value._server_id;
+    proxy.failPosts = true;
+    const start = Date.now();
+    for (let value = 100; Date.now() - start < 4000; value++) {
+      root.value.set(value);
+      await sleep(5);
+    }
+    const asked = proxy.posts;
+    proxy.failPosts = false;
+    const last = root.value.get();
+    let got;
+    for (const t0 = Date.now(); Date.now() - t0 < 15000 && got !== String(last); await sleep(250)) got = await onHub(id);
+    assert.equal(got, String(last), 'the hub has the last value once the POSTs pass again');
+    assert.ok(asked <= 20, `${asked} POSTs in 4 s while they failed (a change every 5 ms)`);
   });
 
   it('never gave up', () => {

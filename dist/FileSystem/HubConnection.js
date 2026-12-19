@@ -638,8 +638,14 @@ var HubConnection = /** @class */ (function () {
             if (session === fs._session_num)
                 _this.onHubAnswered();
         })["catch"](function (error) {
-            if (classify(error) === 'rejected' && session === fs._session_num)
+            if (session !== fs._session_num || _this.closed)
+                return;
+            if (classify(error) === 'rejected')
                 _this.onSessionRejected(session, error);
+            // no answer: the next question waits, longer at each one (round-14 review: a question per local change while
+            // the long polls went on and the POSTs failed, ~300 in 4 s with a change every 5 ms)
+            else
+                _this.backOff();
         })["finally"](function () {
             _this.probing = false;
         });
