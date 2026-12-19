@@ -1665,7 +1665,11 @@ var HubConnection = /** @class */ (function () {
                             first.abort();
                             reject(error);
                         });
+                        return;
                     }
+                    // refused, reset, a proxy's 502: the next copy after stuck_request_timeout again, not at the next tick
+                    // (a copy of the whole batch every second while the hub is unreachable)
+                    firstMovedAt = Date.now();
                 })["finally"](function () { return _this.inFlight["delete"](controller); });
             };
             var timer = setInterval(function () {
