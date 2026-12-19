@@ -43,4 +43,9 @@ export interface IFsData {
   taken?: Model[];
   /** the models given a temporary id in this batch */
   registered?: Model[];
+  /** new models whose data is written after, from the top: a deep graph overflowed the stack (see
+   * FileSystem.set_server_id_if_necessary) */
+  deferred?: Model[];
+  /** new models nested in one another being written */
+  depth?: number;
 }
