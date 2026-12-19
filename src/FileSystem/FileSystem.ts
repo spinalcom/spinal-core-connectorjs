@@ -1409,12 +1409,38 @@ export class FileSystem {
     }
   }
 
+  private static _fallback_classes: Map<string, any> = new Map();
+
+  /** a plain model of the type name, for a registered class that can't be built without arguments */
+  private static _fallback_model(name: string, error: unknown): any {
+    let ctor = FileSystem._fallback_classes.get(name);
+    if (ctor === undefined) {
+      console.error(
+        `[hub] the class registered for the type "${name}" throws when built without arguments : its models are loaded as plain models of that type`,
+        error
+      );
+      ctor = class extends (ModelProcessManager._def['Model'] as any) {};
+      // its type, for the writes and FileSystem._is_instance_of
+      ctor._constructorName = name;
+      Object.defineProperty(ctor, 'name', { value: name });
+      FileSystem._fallback_classes.set(name, ctor);
+    }
+    return new ctor();
+  }
+
   private static _create_model_by_name(name: string): any {
     if (typeof name !== 'string') {
       return name; // for old spinalcore version
     }
     if (typeof ModelProcessManager._def[name] !== 'undefined') {
-      return new ModelProcessManager._def[name]();
+      try {
+        return new ModelProcessManager._def[name]();
+      } catch (error) {
+        // a class registered for the type that throws when built without arguments: the exception stopped the
+        // whole answer (every model after it, the callbacks of its loads, which never came) ; the model is kept as
+        // a plain model of that type instead (bug hunt 2026-12-19, round 12)
+        return FileSystem._fallback_model(name, error);
+      }
     }
     if (typeof ModelProcessManager.spinal[name] === 'undefined') {
       if (FileSystem.debug === true) {

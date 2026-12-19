@@ -22,6 +22,21 @@
  * with this file. If not, see
  * <http://resources.spinalcom.com/licenses.pdf>.
  */
+var __extends = (this && this.__extends) || (function () {
+    var extendStatics = function (d, b) {
+        extendStatics = Object.setPrototypeOf ||
+            ({ __proto__: [] } instanceof Array && function (d, b) { d.__proto__ = b; }) ||
+            function (d, b) { for (var p in b) if (Object.prototype.hasOwnProperty.call(b, p)) d[p] = b[p]; };
+        return extendStatics(d, b);
+    };
+    return function (d, b) {
+        if (typeof b !== "function" && b !== null)
+            throw new TypeError("Class extends value " + String(b) + " is not a constructor or null");
+        extendStatics(d, b);
+        function __() { this.constructor = d; }
+        d.prototype = b === null ? Object.create(b) : (__.prototype = b.prototype, new __());
+    };
+})();
 var __assign = (this && this.__assign) || function () {
     __assign = Object.assign || function(t) {
         for (var s, i = 1, n = arguments.length; i < n; i++) {
@@ -1074,12 +1089,39 @@ var FileSystem = /** @class */ (function () {
             });
         });
     };
+    /** a plain model of the type name, for a registered class that can't be built without arguments */
+    FileSystem._fallback_model = function (name, error) {
+        var ctor = FileSystem._fallback_classes.get(name);
+        if (ctor === undefined) {
+            console.error("[hub] the class registered for the type \"".concat(name, "\" throws when built without arguments : its models are loaded as plain models of that type"), error);
+            ctor = /** @class */ (function (_super) {
+                __extends(class_1, _super);
+                function class_1() {
+                    return _super !== null && _super.apply(this, arguments) || this;
+                }
+                return class_1;
+            }(ModelProcessManager_1.ModelProcessManager._def['Model']));
+            // its type, for the writes and FileSystem._is_instance_of
+            ctor._constructorName = name;
+            Object.defineProperty(ctor, 'name', { value: name });
+            FileSystem._fallback_classes.set(name, ctor);
+        }
+        return new ctor();
+    };
     FileSystem._create_model_by_name = function (name) {
         if (typeof name !== 'string') {
             return name; // for old spinalcore version
         }
         if (typeof ModelProcessManager_1.ModelProcessManager._def[name] !== 'undefined') {
-            return new ModelProcessManager_1.ModelProcessManager._def[name]();
+            try {
+                return new ModelProcessManager_1.ModelProcessManager._def[name]();
+            }
+            catch (error) {
+                // a class registered for the type that throws when built without arguments: the exception stopped the
+                // whole answer (every model after it, the callbacks of its loads, which never came) ; the model is kept as
+                // a plain model of that type instead (bug hunt 2026-12-19, round 12)
+                return FileSystem._fallback_model(name, error);
+            }
         }
         if (typeof ModelProcessManager_1.ModelProcessManager.spinal[name] === 'undefined') {
             if (FileSystem.debug === true) {
@@ -1572,6 +1614,7 @@ var FileSystem = /** @class */ (function () {
      * @memberof FileSystem
      */
     FileSystem.onConnectionStateChange = FileSystem._onConnectionStateChange;
+    FileSystem._fallback_classes = new Map();
     return FileSystem;
 }());
 exports.FileSystem = FileSystem;
