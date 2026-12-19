@@ -11,6 +11,11 @@ export declare class ModelTable {
     private _groups;
     private _last_high;
     private _last_group;
+    /**
+     * set while an answer of the hub in JavaScript is evaluated: what FSo[id] gives for a model not in memory (a
+     * stand-in, see FileSystem._stand_in), instead of undefined
+     */
+    missing: ((server_id: number) => Model) | undefined;
     get(server_id: number): Model | undefined;
     set(server_id: number, model: Model): void;
     has(server_id: number): boolean;

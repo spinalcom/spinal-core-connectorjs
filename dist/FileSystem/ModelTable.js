@@ -49,6 +49,11 @@ var ModelTable = /** @class */ (function () {
         this._groups = new Map();
         this._last_high = NaN;
         this._last_group = undefined;
+        /**
+         * set while an answer of the hub in JavaScript is evaluated: what FSo[id] gives for a model not in memory (a
+         * stand-in, see FileSystem._stand_in), instead of undefined
+         */
+        this.missing = undefined;
     }
     ModelTable.prototype.get = function (server_id) {
         var sid = +server_id; // an id given as a string is the same model, as in an object
@@ -133,7 +138,10 @@ var ModelTable = /** @class */ (function () {
         var handler = {
             get: function (target, key) {
                 var sid = serverIdOf(key);
-                return sid === sid ? table.get(sid) : Reflect.get(target, key);
+                if (sid !== sid)
+                    return Reflect.get(target, key);
+                var model = table.get(sid);
+                return model !== undefined || table.missing === undefined ? model : table.missing(sid);
             },
             set: function (target, key, value) {
                 var sid = serverIdOf(key);
