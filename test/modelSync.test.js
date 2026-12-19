@@ -369,3 +369,88 @@ describe('a deep graph', () => {
     await nextRound();
   });
 });
+
+describe('a JavaScript answer (hubs before 4.4.0) with a statement that throws (bug hunt 2026-12-19, round 14)', () => {
+  const fs = Object.create(FileSystem.prototype);
+  const apply = (...lines) =>
+    fs.send_data_eval(`var FSo=FileSystem._objects,dUriC=decodeURIComponent;\n${lines.join('\n')}\n`);
+  let lastId = 0x7f3e00000000;
+  const newId = () => (lastId += 16);
+
+  it('applies the statements after it (values, set_attr over lines, temporary ids, callbacks), then reports it', () => {
+    const [val, str, holder, text] = [newId(), newId(), newId(), newId()];
+    apply(`_w(${val},"Val");`, `FSo[${val}].set(1);`, `_w(${str},"Str");`, `FSo[${str}].set(dUriC('before'));`);
+    const local = new Model();
+    const out = { cre: '', mod: '', registered: [] };
+    FileSystem._register(out, local);
+    const tmp = local._server_id;
+    const errors = [];
+    const error = console.error;
+    console.error = (...a) => errors.push(a.join(' '));
+    let called;
+    const nb = FileSystem._nb_callbacks++;
+    FileSystem._callbacks[nb] = (m) => (called = m);
+    try {
+      apply(
+        `var tmp = FSo[${val}];`, `tmp.set_or_push(0,FSo[${str}]);`, `tmp.trim(1);`,
+        `FSo[${str}].set(dUriC('after'));`,
+        `_w(${holder},"Model");`, `_w(${text},"Str");`, `FSo[${text}].set(dUriC('held'));`,
+        `FSo[${holder}].set_attr({`, `"label":FSo[${text}],`, `});`,
+        `FileSystem._tmp_id_to_real(${tmp},${newId()});`,
+        `_c.push([${nb},${str},false]);`
+      );
+    } finally {
+      console.error = error;
+      delete FileSystem._callbacks[nb];
+    }
+    assert.equal(FileSystem._models.get(str).get(), 'after');
+    assert.equal(FileSystem._models.get(holder).label.get(), 'held');
+    assert.ok(!(local._server_id & 3), 'the temporary id got its id from the hub');
+    assert.equal(called, FileSystem._models.get(str), 'the callback was called');
+    assert.equal(errors.filter((e) => e.includes('error while applying')).length, 1, errors.join('\n'));
+    FileSystem._objects_to_send.clear();
+  });
+
+  it('splits the statements at FSo[ / _w( / _c. / var / FileSystem. lines, the others with the one before', () => {
+    const { AnswerStatements } = require('../dist/FileSystem/FileSystem');
+    const st = new AnswerStatements('var FSo=1;\nFSo[1].set_attr({\n"x":FSo[2],\n});\nvar tmp = FSo[3];\ntmp.trim(0);\n');
+    assert.equal(st.count(), 3);
+    assert.equal(st.plain(1), 'var FSo=1;\nFSo[1].set_attr({\n"x":FSo[2],\n});\nvar tmp = FSo[3];\ntmp.trim(0);\n');
+    assert.equal(st.plain(2), 'var FSo=1;\nvar tmp = FSo[3];\ntmp.trim(0);\n');
+    assert.deepEqual([1, 2, 3, 4, 5, 6].map((l) => st.statementAt(l, 0)), [0, 1, 1, 1, 2, 2]);
+    assert.deepEqual([1, 2, 3, 4].map((l) => st.statementAt(l, 1)), [-1, 1, 1, 1]);
+    assert.deepEqual([2, 3].map((l) => st.statementAt(l, 2)), [2, 2]);
+  });
+
+  it('a statement that throws 40 calls down in the program (under the 10 frames of a stack): the next ones applied', () => {
+    const [bad, str] = [newId(), newId()];
+    apply(`_w(${bad},"Str");`, `_w(${str},"Str");`);
+    const deep = (n) => (n === 0 ? (() => { throw new Error('deep'); })() : deep(n - 1));
+    FileSystem._models.get(bad).set = () => deep(40);
+    const error = console.error;
+    console.error = () => undefined;
+    try {
+      apply(`FSo[${bad}].set(dUriC('x'));`, `FSo[${str}].set(dUriC('after-deep'));`);
+    } finally {
+      console.error = error;
+    }
+    assert.equal(FileSystem._models.get(str).get(), 'after-deep');
+    FileSystem._objects_to_send.clear();
+  });
+
+  it('many statements that throw: every other one applied, the first error reported', () => {
+    const ids = Array.from({ length: 60 }, () => newId());
+    apply(...ids.map((id) => `_w(${id},"Str");`));
+    const errors = [];
+    const error = console.error;
+    console.error = (...a) => errors.push(a.join(' '));
+    try {
+      apply(...ids.map((id, i) => (i % 2 ? `FSo[${id}].set(dUriC('v${i}'));` : `FSo[${id}].no_such_method();`)));
+    } finally {
+      console.error = error;
+    }
+    ids.forEach((id, i) => i % 2 && assert.equal(FileSystem._models.get(id).get(), `v${i}`));
+    assert.ok(errors.some((e) => e.includes('29 more statements')), errors.join('\n'));
+    FileSystem._objects_to_send.clear();
+  });
+});

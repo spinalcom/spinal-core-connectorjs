@@ -1264,11 +1264,38 @@ export class FileSystem {
       if (typeof responseText === 'string') {
         // FSo[id] of a model not in memory: a stand-in (see _stand_in)
         FileSystem._models.missing = FileSystem._stand_in;
+        // a statement of the hub that throws (a model whose set throws, a method a model of another kind lacks) no
+        // longer stops the rest of the answer (later values, temporary ids, callbacks: bug hunt 2026-12-19, round 14):
+        // the line of the statement that threw is read from the stack of the error (V8: Node, Chrome, Edge; Firefox),
+        // the statements after it are run; the first error is thrown after them, as for the binary and JSON answers.
+        // No line in the stack (another engine, not an Error): the rest is not run, as before. Nothing is added to an
+        // answer that runs through (a try per statement cost +45 % time and twice the memory on 400,000 statements)
+        const __errs: unknown[] = [];
+        const limit = (Error as any).stackTraceLimit;
         try {
-          eval(responseText);
+          // the frame of the eval under the frames of the program's code
+          if (typeof limit === 'number' && limit < 200) (Error as any).stackTraceLimit = 200;
+          let statements: AnswerStatements | undefined;
+          let start = 0;
+          for (;;) {
+            try {
+              eval(statements === undefined ? responseText : statements.plain(start));
+              break;
+            } catch (error) {
+              __errs.push(error);
+              const line = evalLine(error);
+              if (statements === undefined) statements = new AnswerStatements(responseText);
+              const at = line === undefined ? -1 : statements.statementAt(line, start);
+              if (at < start || at + 1 >= statements.count() || __errs.length >= 10000) break;
+              start = at + 1;
+            }
+          }
         } finally {
+          if (typeof limit === 'number') (Error as any).stackTraceLimit = limit;
           FileSystem._models.missing = undefined;
         }
+        if (__errs.length > 1) console.error(`[hub] ${__errs.length - 1} more statements of the answer failed`);
+        if (__errs.length > 0) throw __errs[0];
       } else {
         const target: AnswerTarget = {
           create: _w,
@@ -1967,4 +1994,69 @@ function share_command(server_id: number, share_type: number, targetName: string
 function readResyncHashes(): 'off' | 'check' | 'on' {
   const env = typeof process !== 'undefined' && process.env ? process.env.SPINAL_RESYNC_HASHES : undefined;
   return env === 'check' || env === 'on' ? env : 'off';
+}
+
+/**
+ * the statements of the JavaScript of an answer of the hub (bug hunt 2026-12-19, round 14): one starts a line with
+ * FSo[, _w(, _c., var or FileSystem.; the lines of a set_attr and the tmp. lines of a list go with the one before.
+ * plain(i): the text from statement i, after the declaration of FSo and dUriC; statementAt: the statement of a line
+ * of that text
+ */
+export class AnswerStatements {
+  private static readonly START = /(^|\n)(?=FSo\[|_w\(|_c\.|var |FileSystem\.)/g;
+  private readonly starts: number[] = [0];
+  private readonly lines: number[] = [1]; // the line of each start in the text (from 1)
+  private readonly head: string;
+  constructor(private readonly text: string) {
+    const re = AnswerStatements.START;
+    re.lastIndex = 0;
+    let line = 1;
+    let counted = 0;
+    for (let m = re.exec(text); m !== null; m = re.exec(text)) {
+      if (!m[1]) {
+        if (m.index === re.lastIndex) re.lastIndex++;
+        continue;
+      }
+      const at = m.index + 1;
+      for (let i = text.indexOf('\n', counted); i !== -1 && i < at; i = text.indexOf('\n', i + 1)) {
+        line++;
+        counted = i + 1;
+      }
+      this.starts.push(at);
+      this.lines.push(line);
+    }
+    const first = text.slice(0, this.starts.length > 1 ? this.starts[1] - 1 : text.length);
+    this.head = /^var FSo=[^\n]*$/.test(first) ? first : '';
+  }
+  count(): number {
+    return this.starts.length;
+  }
+  plain(start: number): string {
+    return (start > 0 && this.head ? `${this.head}\n` : '') + this.text.slice(this.starts[start]);
+  }
+  /** the statement at line (from 1) of plain(start); -1 for the declaration */
+  statementAt(line: number, start: number): number {
+    const withHead = start > 0 && this.head !== '';
+    if (withHead && line === 1) return -1;
+    const original = line - (withHead ? 2 : 1) + this.lines[start];
+    let lo = start;
+    let hi = this.lines.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (this.lines[mid] <= original) lo = mid;
+      else hi = mid - 1;
+    }
+    return lo;
+  }
+}
+
+/** the line (from 1) of the eval'd answer a thrown error comes from, read from its stack; undefined when unknown */
+function evalLine(error: any): number | undefined {
+  const stack = error && typeof error.stack === 'string' ? (error.stack as string) : '';
+  // V8: "at eval (eval at f (file:1:2), <anonymous>:LINE:COL)"; Firefox: "file line 1 > eval:LINE:COL"; the last
+  // one is the eval of the answer (an eval of the program's code it called comes before)
+  let found: number | undefined;
+  const re = /(?:\(eval at [^\n]*<anonymous>:(\d+):\d+\)| > eval:(\d+):\d+)/g;
+  for (let m = re.exec(stack); m !== null; m = re.exec(stack)) found = Number(m[1] || m[2]);
+  return found;
 }
