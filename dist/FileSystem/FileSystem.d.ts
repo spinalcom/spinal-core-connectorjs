@@ -11,6 +11,12 @@ import { ModelTable } from './ModelTable';
 import { type AnswerFormat, type HubAnswer } from './HubAnswer';
 import { type RequestFormat } from './HubCommands';
 import { AxiosInstance } from 'axios';
+/** what lodash.debounce gives back, written here so that the type files of the connector need no lodash types */
+export interface IDebounced<F extends (...args: any[]) => any> {
+    (...args: Parameters<F>): ReturnType<F> | undefined;
+    cancel(): void;
+    flush(): ReturnType<F> | undefined;
+}
 /**
  * intance of the connection to an server
  * @export
@@ -420,13 +426,13 @@ export declare class FileSystem {
      * @static
      * @memberof FileSystem
      */
-    static _have_model_changed_debounced: import("lodash").DebouncedFunc<typeof FileSystem._model_changed_func>;
+    static _have_model_changed_debounced: IDebounced<typeof FileSystem._model_changed_func>;
     /**
      * debounce from send
      * @static
      * @memberof FileSystem
      */
-    static _send_data_to_hub_debounced: import("lodash").DebouncedFunc<typeof FileSystem._send_data_to_hub_func>;
+    static _send_data_to_hub_debounced: IDebounced<typeof FileSystem._send_data_to_hub_func>;
     /**
      * number of changed models a request sends at most ; the size (max_batch_size) usually comes first
      * @static

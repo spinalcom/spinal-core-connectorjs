@@ -48,6 +48,13 @@ import axios, { AxiosInstance } from 'axios';
 import { SpinalEventEmitter } from '../Utils/SpinalEventEmitter';
 import debounce = require('lodash.debounce');
 
+/** what lodash.debounce gives back, written here so that the type files of the connector need no lodash types */
+export interface IDebounced<F extends (...args: any[]) => any> {
+  (...args: Parameters<F>): ReturnType<F> | undefined;
+  cancel(): void;
+  flush(): ReturnType<F> | undefined;
+}
+
 enum EventConnectorJS {
   SEND_RESPONSE_END = 'spinalhub:send:response:end',
   SUBCRIBE_RESPONSE_END = 'spinalhub:subscribe:response:end',
@@ -482,7 +489,7 @@ export class FileSystem {
    * @static
    * @memberof FileSystem
    */
-  static _have_model_changed_debounced = debounce(
+  static _have_model_changed_debounced: IDebounced<typeof FileSystem._model_changed_func> = debounce(
     FileSystem._model_changed_func,
     250,
     { leading: false }
@@ -492,7 +499,7 @@ export class FileSystem {
    * @static
    * @memberof FileSystem
    */
-  static _send_data_to_hub_debounced = debounce(
+  static _send_data_to_hub_debounced: IDebounced<typeof FileSystem._send_data_to_hub_func> = debounce(
     FileSystem._send_data_to_hub_func,
     20,
     { leading: false }
