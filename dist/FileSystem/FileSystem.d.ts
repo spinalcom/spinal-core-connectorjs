@@ -756,7 +756,8 @@ export declare class FileSystem {
     /**
      * to be redefined to follow the connection to the hub : called on every
      * change of state (connecting, connected, disconnected, reconnecting,
-     * resyncing, closed). The default handler shows the popup in a browser and
+     * resyncing, refused, closed). refused : the hub refuses the credentials
+     * (wrong password...), not a network problem. The default handler shows the popup in a browser and
      * does nothing in Node, the connection logs its events itself.
      * @static
      * @memberof FileSystem
@@ -772,6 +773,9 @@ export declare class FileSystem {
      * - 2 = disconnection timeout
      * - 3 = Server went down Reinit everything
      * - 4 = Server down on connection
+     * - 5 = the server refuses the login (user or password), tried again
+     *       (only from the default onConnectionStateChange, never given to
+     *       onConnectionError)
      * @private
      * @static
      * @param {number} error_code
