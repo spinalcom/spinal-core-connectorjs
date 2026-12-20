@@ -40,7 +40,7 @@ class TypedArray_Int32 extends TypedArray_1.TypedArray {
      * @memberof TypedArray_Int32
      */
     base_type() {
-        return TypedArray_Int32;
+        return Int32Array;
     }
     /**
      * @return {*}  {TypedArray_Int32}

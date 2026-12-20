@@ -45,7 +45,7 @@ class TypedArray_Float64 extends TypedArray_1.TypedArray {
      * @memberof TypedArray_Float64
      */
     base_type() {
-        return TypedArray_Float64;
+        return Float64Array;
     }
     /**
      * @return {*}  {TypedArray_Float64}

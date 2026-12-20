@@ -188,11 +188,33 @@ class ModelProcessManager {
         ModelProcessManager._modlist.clear();
         ModelProcessManager._n_processes.clear();
         ModelProcessManager._counter += 2;
+        let failed;
         for (const [, process] of processes) {
+            // unbound (or destroyed) before its turn, by a callback of this round or before it : not called any more
+            // (bug hunt 2026-12-19, round 12)
+            const models = process.value._models;
+            if (models !== undefined && models.length === 0)
+                continue;
             ModelProcessManager._force_m = process.force;
-            process.value.onchange();
+            try {
+                process.value.onchange();
+            }
+            catch (error) {
+                // the callbacks after it still run (they missed this change for good) ; the error is thrown afterwards,
+                // uncaught as before (bug hunt 2026-12-19, round 12)
+                if (failed === undefined)
+                    failed = [];
+                failed.push(error);
+            }
         }
         ModelProcessManager._force_m = false;
+        if (failed !== undefined) {
+            for (const error of failed) {
+                setTimeout(() => {
+                    throw error;
+                }, 0);
+            }
+        }
     }
 }
 exports.ModelProcessManager = ModelProcessManager;

@@ -8,6 +8,11 @@ import type { Model } from '../Models/Model';
  */
 export declare class ModelTable {
     private _shards;
+    /**
+     * set while an answer of the hub in JavaScript is evaluated: what FSo[id] gives for a model not in memory (a
+     * stand-in, see FileSystem._stand_in), instead of undefined
+     */
+    missing: ((server_id: number) => Model) | undefined;
     constructor();
     get(server_id: number): Model | undefined;
     set(server_id: number, model: Model): void;

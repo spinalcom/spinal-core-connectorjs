@@ -41,8 +41,8 @@ export class TypedArray_Int32 extends TypedArray<Int32Array> {
    * @return {*}  {typeof TypedArray_Int32}
    * @memberof TypedArray_Int32
    */
-  public base_type(): typeof TypedArray_Int32 {
-    return TypedArray_Int32;
+  public base_type(): typeof Int32Array {
+    return Int32Array;
   }
 
   /**

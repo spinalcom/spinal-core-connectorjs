@@ -51,7 +51,7 @@ export function sendXhr(
   const url = parsedOpt.hostname;
   const port = parsedOpt.port;
   if (FileSystem.CONNECTOR_TYPE === 'Node' || FileSystem.is_cordova) {
-    path = `${parsedOpt.protocol}//${url}${port}` ? ':' + port : '' + command;
+    path = `${parsedOpt.protocol}//${url}${port ? ':' + port : ''}${command}`;
   } else if (FileSystem.CONNECTOR_TYPE === 'Browser') {
     path = command;
   }

@@ -113,6 +113,23 @@ class spinalCore {
         });
         return JSON.parse(res);
     }
+    /**
+     * stores a model in the file system
+     * @static
+     * @param {FileSystem} fs
+     * @param {Model} model
+     * @param {string} path
+     * @param {IFileInfoOption} [fileOption]
+     * @return {*}  {Promise<void>}
+     * @memberof spinalCore
+     */
+    /**
+     * whether the directory item x is the file named name: an item without name (a File whose attributes the hub
+     * lost, see the bug hunt 2026-12-19 round 12) is skipped, it made every store and load of its directory throw
+     */
+    static _named(x, name) {
+        return x != null && x.name !== undefined && x.name !== null && typeof x.name.get === 'function' && x.name.get() === name;
+    }
     static async store(fs, model, path, optionOrCb, callback_error, fileOption = {
         model_type: 'Model',
     }) {
@@ -125,7 +142,7 @@ class spinalCore {
         const home_dir = FileSystem_1.FileSystem.get_inst()._home_dir;
         try {
             const dir = await fs.load_or_make_dir(home_dir + path);
-            const file = dir.detect((x) => x.name.get() === file_name);
+            const file = dir.detect((x) => spinalCore._named(x, file_name));
             if (file != null)
                 dir.remove(file);
             if (typeof optionOrCb === 'function') {
@@ -169,7 +186,7 @@ class spinalCore {
         path = lst.join('/'); // Absolute paths are not allowed
         const home_dir = FileSystem_1.FileSystem.get_inst()._home_dir;
         const current_dir = await fs.load_or_make_dir(`${home_dir}${path}`);
-        const file = current_dir.detect((x) => x.name.get() === file_name);
+        const file = current_dir.detect((x) => spinalCore._named(x, file_name));
         if (file)
             return file.load();
         throw new Error('File not Found');
@@ -191,7 +208,7 @@ class spinalCore {
                 return callback_error();
             }
             else {
-                const file = current_dir.detect((x) => x.name.get() === file_name);
+                const file = current_dir.detect((x) => spinalCore._named(x, file_name));
                 if (file != null) {
                     return file.load((data, err) => {
                         if (err) {
