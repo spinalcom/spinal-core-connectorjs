@@ -1,6 +1,6 @@
 {
   "name": "spinal-core-connectorjs",
-  "version": "2.5.29",
+  "version": "2.5.30",
   "description": "Fog middleware that enables data virtualization and interoperability for the Internet of Things",
   "source": "src/index.ts",
   "types": "dist/index.d.ts",
@@ -14,14 +14,11 @@
     "watch": "parcel watch --no-optimize",
     "clean": "rm -rf dist declarations .parcel-cache .env",
     "build": "npm run clean && tsc",
-    "test": "node --test test/models.test.js test/hubConnection.test.js test/batches.test.js",
+    "test": "node --test test/models.test.js test/hubConnection.test.js test/batches.test.js test/userManager.test.js",
     "docs": "rm -rf docs && typedoc --plugin typedoc-plugin-rename-defaults --readme README.md src"
   },
   "author": "SpinalCom",
   "license": "SpinalCom Free Software License Agreement",
-  "engines": {
-    "node": ">=24"
-  },
   "devDependencies": {
     "@types/node": "^24.19.4",
     "typedoc": "^0.28.20",
@@ -33,5 +30,8 @@
     "axios": "^1.22.0",
     "lodash.debounce": "^4.0.8",
     "xhr2": "^0.2.1"
+  },
+  "engines": {
+    "node": ">=24"
   }
 }
