@@ -1461,7 +1461,8 @@ export class FileSystem {
   /**
    * to be redefined to follow the connection to the hub : called on every
    * change of state (connecting, connected, disconnected, reconnecting,
-   * resyncing, closed). The default handler shows the popup in a browser and
+   * resyncing, refused, closed). refused : the hub refuses the credentials
+   * (wrong password...), not a network problem. The default handler shows the popup in a browser and
    * does nothing in Node, the connection logs its events itself.
    * @static
    * @memberof FileSystem
@@ -1475,6 +1476,8 @@ export class FileSystem {
     if (FileSystem.CONNECTOR_TYPE !== 'Browser' && !FileSystem.is_cordova) return;
     if (status.state === 'disconnected' || status.state === 'reconnecting') {
       FileSystem._onConnectionError(1);
+    } else if (status.state === 'refused') {
+      FileSystem._onConnectionError(5);
     } else if (status.state === 'connected' || status.state === 'resyncing') {
       FileSystem._onConnectionError(0);
     }
@@ -1489,6 +1492,9 @@ export class FileSystem {
    * - 2 = disconnection timeout
    * - 3 = Server went down Reinit everything
    * - 4 = Server down on connection
+   * - 5 = the server refuses the login (user or password), tried again
+   *       (only from the default onConnectionStateChange, never given to
+   *       onConnectionError)
    * @private
    * @static
    * @param {number} error_code
@@ -1509,6 +1515,13 @@ export class FileSystem {
         msg = 'Disconnected from the server, trying to reconnect...';
       } else {
         console.error('Disconnected from the server, trying to reconnect...');
+      }
+    } else if (error_code === 5) {
+      // a wrong password is not a lost connection
+      if (FileSystem.CONNECTOR_TYPE === 'Browser' || FileSystem.is_cordova) {
+        msg = 'The server refused the login (user or password), trying again...';
+      } else {
+        console.error('The server refused the login (user or password), trying again...');
       }
     } else if (error_code === 2 || error_code === 3 || error_code === 4) {
       if (FileSystem.CONNECTOR_TYPE === 'Browser' || FileSystem.is_cordova) {

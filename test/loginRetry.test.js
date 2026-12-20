@@ -90,6 +90,91 @@ describe('retries of a session the hub refuses', { timeout: 30000 }, () => {
     assert.ok(Math.max(...g) <= 2400 * 1.2 + 150, `a wait over the max: ${g}`);
   });
 
+  it('says refused (not disconnected) while the hub refuses the credentials, connected once it takes them', async () => {
+    FileSystem.login_retry_delay = 300;
+    FileSystem.login_retry_max_delay = 600;
+    FileSystem.reconnect_max_delay = 100;
+    const states = [];
+    const before = FileSystem.onConnectionStateChange;
+    FileSystem.onConnectionStateChange = (status) => states.push(status.state);
+    try {
+      hub = await fakeHub((n, res) => {
+        if (n < 2) {
+          res.writeHead(401, { 'X-Spinal-Error': 'credentials_refused' });
+          res.end('401 Unauthorized');
+          return;
+        }
+        res.writeHead(200);
+        res.end(`FileSystem._insts[${conn._num_inst}]._session_num = 'abc';`);
+      });
+      conn = spinalCore.connect(`http://168:pw@127.0.0.1:${hub.server.address().port}/`);
+      await sleep(400);
+      assert.equal(conn.getConnectionStatus().state, 'refused');
+      assert.match(conn.getConnectionStatus().lastError.message, /refused the credentials/);
+      await sleep(2500);
+      // up to the session (this fake hub then answers nothing else: what follows is not the matter here)
+      const login = states.slice(0, states.indexOf('connected') + 1);
+      assert.deepEqual(login, ['refused', 'connected'], `states: ${states}`);
+    } finally {
+      FileSystem.onConnectionStateChange = before;
+    }
+  });
+
+  it('a hub that dropped the session and then refuses the password: refused while it does, then back', async () => {
+    FileSystem.login_retry_delay = 300;
+    FileSystem.login_retry_max_delay = 600;
+    FileSystem.reconnect_max_delay = 100;
+    const states = [];
+    const before = FileSystem.onConnectionStateChange;
+    FileSystem.onConnectionStateChange = (status) => states.push(status.state);
+    let logins = 0;
+    let dropped = false;
+    const server = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (chunk) => (body += chunk));
+      req.on('end', () => {
+        if (req.method === 'POST' && /^U \S+ \S+ S /.test(body)) {
+          const n = logins++;
+          // the first session; then (the hub restarted with another password) refused twice; then taken
+          if (n === 1 || n === 2) {
+            res.writeHead(401, { 'X-Spinal-Error': 'credentials_refused' });
+            res.end('401 Unauthorized');
+            return;
+          }
+          res.writeHead(200);
+          res.end(`FileSystem._insts[${conn._num_inst}]._session_num = 's${n}';FileSystem._insts[${conn._num_inst}].make_channel();`);
+          return;
+        }
+        if (req.method === 'GET' && /s=s0/.test(req.url) && !dropped) {
+          dropped = true;
+          res.writeHead(401, { 'X-Spinal-Error': 'session_unknown' });
+          res.end('401 Unauthorized');
+          return;
+        }
+        // nothing to say: an empty answer a little later
+        setTimeout(() => {
+          res.writeHead(200);
+          res.end('');
+        }, 300);
+      });
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    hub = { server, times: [] };
+    try {
+      conn = spinalCore.connect(`http://168:pw@127.0.0.1:${server.address().port}/`);
+      await sleep(4000);
+      assert.ok(logins >= 4, `${logins} logins`);
+      const changes = states.filter((x, i) => x !== states[i - 1]);
+      const from = changes.indexOf('reconnecting');
+      assert.ok(from >= 0, `states: ${changes}`);
+      assert.deepEqual(changes.slice(from, from + 2), ['reconnecting', 'refused'], `states: ${changes}`);
+      assert.equal(changes.slice(from).includes('disconnected'), false, `states: ${changes}`);
+      assert.equal(conn.getConnectionStatus().state, 'connected', `states: ${changes}`);
+    } finally {
+      FileSystem.onConnectionStateChange = before;
+    }
+  });
+
   it('waits what a busy hub asks (503 Retry-After)', async () => {
     FileSystem.reconnect_max_delay = 100;
     hub = await fakeHub((n, res) => {

@@ -740,11 +740,14 @@ export class HubConnection {
         // a wrong password: tried again later, not at once (it does not become right by retrying)
         const delay = this.loginDelayNext();
         this.noteFailure(error, `the hub refused the credentials of user ${this.userid}, next try in ${seconds(delay)}`);
+        this.setState('refused');
         if (this.waitedTooLong()) return this.giveUp(4);
         this.backOff(delay);
         return;
       }
       this.noteFailure(error, 'cannot open a session with the hub');
+      // refused before, now not reached: no longer a matter of credentials
+      if (this.state === 'refused') this.setState('connecting');
       if (this.waitedTooLong()) return this.giveUp(4);
       this.backOff(retryAfter(error));
       return;
@@ -917,10 +920,12 @@ export class HubConnection {
           // a wrong password (changed on the hub meanwhile): tried again later, not at once
           const delay = this.loginDelayNext();
           this.noteFailure(error, `the hub refused the credentials of user ${this.userid}, next try in ${seconds(delay)}`);
+          this.setState('refused');
           await waitTimeout(this.backOff(delay));
           continue;
         }
         this.noteFailure(error, 'cannot open a new session with the hub');
+        if (this.state === 'refused') this.setState('reconnecting');
         await waitTimeout(this.backOff(retryAfter(error)));
         continue;
       }

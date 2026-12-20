@@ -905,12 +905,16 @@ var HubConnection = /** @class */ (function () {
                 // a wrong password: tried again later, not at once (it does not become right by retrying)
                 var delay = this.loginDelayNext();
                 this.noteFailure(error, "the hub refused the credentials of user ".concat(this.userid, ", next try in ").concat(seconds(delay)));
+                this.setState('refused');
                 if (this.waitedTooLong())
                     return this.giveUp(4);
                 this.backOff(delay);
                 return;
             }
             this.noteFailure(error, 'cannot open a session with the hub');
+            // refused before, now not reached: no longer a matter of credentials
+            if (this.state === 'refused')
+                this.setState('connecting');
             if (this.waitedTooLong())
                 return this.giveUp(4);
             this.backOff(retryAfter(error));
@@ -1091,12 +1095,15 @@ var HubConnection = /** @class */ (function () {
                         if (!(classify(error_4) === 'rejected')) return [3 /*break*/, 6];
                         delay = this.loginDelayNext();
                         this.noteFailure(error_4, "the hub refused the credentials of user ".concat(this.userid, ", next try in ").concat(seconds(delay)));
+                        this.setState('refused');
                         return [4 /*yield*/, (0, waitTimeout_1.waitTimeout)(this.backOff(delay))];
                     case 5:
                         _a.sent();
                         return [3 /*break*/, 1];
                     case 6:
                         this.noteFailure(error_4, 'cannot open a new session with the hub');
+                        if (this.state === 'refused')
+                            this.setState('reconnecting');
                         return [4 /*yield*/, (0, waitTimeout_1.waitTimeout)(this.backOff(retryAfter(error_4)))];
                     case 7:
                         _a.sent();
