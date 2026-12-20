@@ -6,10 +6,14 @@
  *                  one is being opened
  * - resyncing    : the new session is open, the models in memory are being
  *                  loaded back so that the hub sends their changes again
+ * - refused      : the hub answers but refuses the credentials (wrong
+ *                  password, unknown user): not a network problem. Tried
+ *                  again with a growing wait (login_retry_delay up to
+ *                  login_retry_max_delay), the password may be changed back
  * - closed       : the connection gave up (see FileSystem.onConnectionError)
  *                  or was closed
  */
-export declare type ConnectionState = 'connecting' | 'connected' | 'disconnected' | 'reconnecting' | 'resyncing' | 'closed';
+export declare type ConnectionState = 'connecting' | 'connected' | 'disconnected' | 'reconnecting' | 'resyncing' | 'refused' | 'closed';
 export interface IConnectionStatus {
     state: ConnectionState;
     /** when the connection entered this state (ms timestamp) */
