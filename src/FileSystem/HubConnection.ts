@@ -42,8 +42,11 @@ const waitsToBeSent = (model: Model): boolean => FileSystem._objects_to_send.has
 // values of FileSystem._session_num before the hub gave a session
 const NO_SESSION = -2;
 const OPENING_SESSION = -1;
-// http errors in a row before the session is considered lost
+// http errors in a row before the hub is asked whether it still knows the session
 const MAX_HTTP_ERRORS = 3;
+// http errors for this long while the hub cannot be asked (a proxy answers its own errors to every request): the
+// session is considered lost (a proxy that would hide the hub's refusal)
+const MAX_HTTP_ERRORS_MS = 5 * 60000;
 // a long outage logs once every LOG_INTERVAL ms
 const LOG_INTERVAL = 30000;
 
@@ -70,6 +73,9 @@ const MAX_KNOWN = 64;
 
 // a batch the hub did not answer, sent again before anything else : it is the start of fs._data_to_send,
 // what waits for the hub
+/** a request carrying changed models : written in text (written), or in binary / JSON (writer) */
+const carriesChanges = (u: Unanswered): boolean => u.written > 0 || (u.writer !== undefined && u.writer.size() > 0);
+
 interface Unanswered {
   // its commands, without the session and the end
   batch: string;
@@ -86,6 +92,12 @@ interface Unanswered {
   tooLarge: boolean;
   // its changes in binary or JSON (before batch), until it is turned back into text to be sent again
   writer?: CommandWriter;
+  // its number for a hub that numbers the requests (feature request-ids): sent again alone with it, the hub answers
+  // the copy with the answer of the first run if it ran it (bug hunt 2026-12-19, H01-2, H03-5)
+  request?: { session: unknown; number: number };
+  // the loads of the resync it carried after the batch, and the tick protected from its answer
+  loads?: string;
+  protectFrom?: number;
 }
 
 /**
@@ -117,6 +129,8 @@ export class HubConnection {
 
   // current wait between two attempts, 0 while the hub answers
   private retryDelay = 0;
+  /** the wait after the last refusal of the credentials (0: none since the last session opened) */
+  private loginDelay = 0;
   // no data is sent before this date
   private retryAt = 0;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -133,6 +147,9 @@ export class HubConnection {
   // bumped by every new session, it stops the resync of an older one
   private generation = 0;
   private reopening = false;
+  // an opening with loads was given up once for no byte (stuck_request_timeout): the next ones wait for their answer
+  // (a hub that takes long to answer the loads was asked them again every 15 s, one more session each time)
+  private openingIdled = false;
   private resyncing = false;
   private closed = false;
   private readonly inFlight = new Set<AbortController>();
@@ -166,6 +183,20 @@ export class HubConnection {
   // the program asks waits here, to be sent after them
   private deferring = false;
   private deferred = '';
+  // an empty request asks whether the hub answers again (probeIfWaiting)
+  private probing = false;
+  private probeTimer: ReturnType<typeof setTimeout> | null = null;
+  // requests carrying changes that left and are not answered yet
+  private changesInFlight = 0;
+  // the hub numbers its long poll answers with changes (X-Spinal-Poll): the next long poll gives back the last number
+  // received (ack=), and the hub sends again what an answer lost on the way carried (bug hunt 2026-12-19, H01-4)
+  private hubNumbersPolls = false;
+  private pollAck: { session: unknown; number: string } | null = null;
+  private nextPollAck: string | undefined;
+  private lastPollNumber: string | undefined;
+  // the number of the last request of the session (requestSession) to a hub that numbers them (request-ids)
+  private requestSession: unknown = undefined;
+  private requestNumber = 0;
 
   /**
    * @param {FileSystem} fs
@@ -205,6 +236,12 @@ export class HubConnection {
   /** true while the hub does not answer : see defer */
   isDeferring(): boolean {
     return this.deferring;
+  }
+
+  /** changes left and not answered yet, or a batch of changes the hub did not answer waits to be sent again */
+  hasUnsavedChanges(): boolean {
+    if (this.closed) return false;
+    return this.changesInFlight > 0 || (this.unanswered !== null && carriesChanges(this.unanswered));
   }
 
   /** the models loaded back after a new session are answered with their state on the hub */
@@ -284,6 +321,7 @@ export class HubConnection {
     if (this.closed) return;
     this.closed = true;
     if (this.retryTimer) clearTimeout(this.retryTimer);
+    if (this.probeTimer) clearTimeout(this.probeTimer);
     this.inFlight.forEach((controller) => controller.abort());
     this.held.clear();
     this.tracked.clear();
@@ -315,7 +353,7 @@ export class HubConnection {
     // while resyncing, the hub answers the loads with the state of the models
     // at the end of the batch : the changes made before it leaves are in it,
     // the ones made after are protected when the answer is applied
-    const protectFrom = this.resyncing ? this.tick : undefined;
+    let protectFrom = this.resyncing ? this.tick : undefined;
     FileSystem._sending_data = true;
     const session = fs._session_num;
     // the first batch starts with the "U user password S n" opening the session
@@ -325,7 +363,17 @@ export class HubConnection {
     // a load sees the changes made before it
     const resent = this.unanswered;
     this.unanswered = null;
-    const alone = resent !== null && resent.tooLarge;
+    // a numbered batch goes again alone, with its loads and its number: a hub that ran it answers with the answer of
+    // the first run and runs nothing (the changes made since by other programs stay, its loads get their models)
+    const numberedAgain =
+      !opening && resent !== null && resent.request !== undefined && resent.request.session === session;
+    const alone = resent !== null && (resent.tooLarge || numberedAgain);
+    const request = numberedAgain
+      ? resent.request
+      : !opening && this.fs._hub_has('request-ids')
+        ? { session, number: this.nextRequestNumber(session) }
+        : undefined;
+    if (numberedAgain) protectFrom = resent.protectFrom;
     const queued = alone ? resent.batch : fs._data_to_send;
     fs._data_to_send = fs._data_to_send.slice(queued.length);
     // a session is opened in text (the version of the hub is not known yet)
@@ -333,8 +381,13 @@ export class HubConnection {
       written = writer.toText();
       writer = undefined;
     }
-    const loads = opening || alone ? '' : this.pendingLoads;
+    let loads = opening || alone ? '' : this.pendingLoads;
     if (!opening && !alone) this.pendingLoads = '';
+    if (numberedAgain && resent.loads) {
+      // given back to pendingLoads when the first copy failed
+      loads = resent.loads;
+      if (this.pendingLoads.startsWith(loads)) this.pendingLoads = this.pendingLoads.slice(loads.length);
+    }
     let body = writer ? writer.body(String(session), queued + loads) : undefined;
     if (writer && body === undefined) {
       // a command of the program that is not well formed : the request goes in text
@@ -357,21 +410,33 @@ export class HubConnection {
       registered: (resent ? resent.registered : []).concat(changes ? changes.registered : []),
       taken: (resent ? resent.taken : []).concat(changes && changes.taken ? changes.taken : []),
       timeout: resent ? resent.timeout : FileSystem.send_timeout > 0 ? Math.max(FileSystem.send_timeout, this.sendTimeout) : 0,
-      tooLarge: alone,
+      tooLarge: resent !== null && resent.tooLarge,
+      request,
+      loads,
+      protectFrom,
     };
     // the pushes of these models wait for this answer (4.4.0)
     this.order.sending(attempt.taken);
 
+    const carries = carriesChanges(attempt);
+    if (carries) this.changesInFlight++;
     let responseText: HubAnswer;
     try {
-      responseText = await this.request('post', '', body, attempt.timeout, contentType);
+      responseText = await this.request('post', '', body, attempt.timeout, contentType, request && request.number,
+        opening && FileSystem.stuck_request_timeout > 0 && opensOnly(written, queued) &&
+          !(this.openingIdled && hasLoads(queued))
+          ? FileSystem.stuck_request_timeout
+          : 0);
     } catch (error) {
+      if (opening && (error as any)?.idle) this.openingIdled = true;
+      if (carries) this.changesInFlight--;
       this.pendingLoads = loads + this.pendingLoads;
       if (opening) fs._session_num = NO_SESSION;
       this.onSendFailed(error, opening, session, attempt);
       return;
     }
 
+    if (carries) this.changesInFlight--;
     this.onHubAnswered();
     this.applyResponse(responseText, protectFrom);
     this.order.requestAnswered(attempt.taken, (model, calls) =>
@@ -399,6 +464,7 @@ export class HubConnection {
    */
   async pollChannel(): Promise<{ data: HubAnswer; afterEval: () => (() => void) | undefined }> {
     let httpErrors = 0;
+    let httpErrorsSince = 0;
     while (true) {
       await this.sessionOpen();
       const session = this.fs._session_num;
@@ -406,26 +472,125 @@ export class HubConnection {
       // every request answered before; a local change made since may be newer than what it brings, kept
       const protectFrom = this.resyncing ? this.ackedTick : undefined;
       try {
-        const data = await this.request('get', session, undefined, FileSystem.poll_timeout);
+        // the first long poll of a session confirms 0 (nothing received yet) to a hub that numbers its answers
+        this.nextPollAck =
+          this.pollAck && this.pollAck.session === session ? this.pollAck.number : this.hubNumbersPolls ? '0' : undefined;
+        this.lastPollNumber = undefined;
+        const data = await this.request('get', session, undefined, FileSystem.poll_timeout, undefined, undefined,
+          this.hubNumbersPolls && FileSystem.poll_idle_timeout > 0 ? FileSystem.poll_idle_timeout : 0);
+        const number = this.lastPollNumber;
+        if (number !== undefined && /^\d+$/.test(number)) {
+          this.hubNumbersPolls = true;
+          this.pollAck = { session, number };
+        }
         this.onHubAnswered();
         return { data, afterEval: () => this.protectLocal(protectFrom) };
       } catch (error) {
         // the session was replaced while waiting, poll with the new one
         if (session !== this.fs._session_num) continue;
         const kind = classify(error);
-        if (kind === 'rejected' || (kind !== 'unreachable' && ++httpErrors >= MAX_HTTP_ERRORS)) {
+        if (kind === 'rejected') {
           httpErrors = 0;
           this.onSessionRejected(session, error);
           continue;
         }
+        if (kind !== 'unreachable') {
+          httpErrorsSince = httpErrorsSince || Date.now();
+          if (++httpErrors >= MAX_HTTP_ERRORS) {
+            httpErrors = 0;
+            // a proxy in front of the hub answers its own 502 / 503 / 504 while the hub is slow, restarts, or for the
+            // time it marks it down: the session is often still there. A new one loaded back every model, for nothing
+            const known = await this.sessionKnown(session);
+            if (session !== this.fs._session_num) continue;
+            if (known === false || (known === undefined && Date.now() - httpErrorsSince > MAX_HTTP_ERRORS_MS)) {
+              httpErrorsSince = 0;
+              this.onSessionRejected(session, error);
+              continue;
+            }
+            if (known) {
+              // the hub answered (sessionKnown): the long poll goes on
+              httpErrorsSince = 0;
+              await waitTimeout(this.backOff());
+              continue;
+            }
+          }
+        } else httpErrorsSince = 0;
         this.onUnreachable(error);
         await waitTimeout(this.backOff());
+        this.probeIfWaiting();
       }
+    }
+  }
+
+  /**
+   * the number of the next request of the session (request-ids). Counted from a random start for each session: two
+   * programs on one session (connectWithSessionId with the session of another program, a page reloaded keeping its
+   * session) both counted from 1, and the hub answered the request n of the second with the kept answer of the request
+   * n of the first, running nothing (bug hunt 2026-12-19, round 5)
+   */
+  private nextRequestNumber(session: unknown): number {
+    if (this.requestSession !== session) {
+      this.requestSession = session;
+      // below 2^52: a JavaScript number counts on, the hub reads up to 18 digits
+      this.requestNumber = Math.floor(Math.random() * 2 ** 44) * 16;
+    }
+    return ++this.requestNumber;
+  }
+
+  /**
+   * While the hub does not answer, the changes wait (deferring) for its next answer, the long poll's most of the time.
+   * The hub holds a long poll up to 30 s: behind a NAT, firewall or load balancer that resets a connection idle for
+   * less than that, every long poll was reset, the hub never answered one, and the changes of the program never left
+   * (bug hunt 2026-12-19, H04-1); after a mere blip they waited for the next change pushed. When changes wait, an empty
+   * request asks the hub whether it answers: then they leave at once.
+   */
+  private probeIfWaiting(): void {
+    if (this.probing || this.closed || !this.deferring) return;
+    const fs = this.fs;
+    const session = fs._session_num;
+    if (!isOpenSession(session)) return;
+    if (FileSystem._objects_to_send.size === 0 && this.deferred.length === 0) return;
+    if (Date.now() < this.retryAt) {
+      // after the wait of the last failure
+      if (!this.probeTimer) {
+        this.probeTimer = setTimeout(() => {
+          this.probeTimer = null;
+          this.probeIfWaiting();
+        }, this.retryAt - Date.now());
+      }
+      return;
+    }
+    this.probing = true;
+    this.request('post', '', `s ${session} E `, Math.min(FileSystem.poll_timeout, 15000))
+      .then(() => {
+        if (session === fs._session_num) this.onHubAnswered();
+      })
+      .catch((error) => {
+        if (session !== fs._session_num || this.closed) return;
+        if (classify(error) === 'rejected') this.onSessionRejected(session, error);
+        // no answer: the next question waits, longer at each one (round-14 review: a question per local change while
+        // the long polls went on and the POSTs failed, ~300 in 4 s with a change every 5 ms)
+        else this.backOff();
+      })
+      .finally(() => {
+        this.probing = false;
+      });
+  }
+
+  /** asks the hub with an empty request: true when it knows the session, false when it refuses it, undefined when it does not say */
+  private async sessionKnown(session: unknown): Promise<boolean | undefined> {
+    try {
+      await this.request('post', '', `s ${session} E `, FileSystem.poll_timeout);
+      this.onHubAnswered();
+      return true;
+    } catch (error) {
+      return classify(error) === 'rejected' ? false : undefined;
     }
   }
 
   /** called by FileSystem.signal_change for every local change */
   onLocalChange(model: Model): void {
+    if (this.deferring) this.probeIfWaiting();
     if (FileSystem.replay_window > 0) {
       // moved to the end : the map stays sorted by date
       this.recentChanges.delete(model);
@@ -545,7 +710,16 @@ export class HubConnection {
     if (attempt.writer) {
       // sent again in text, as every batch the hub did not take
       this.noteHubVersion(error?.response?.headers?.powerby);
-      const text = attempt.writer.toText();
+      let text = '';
+      try {
+        text = attempt.writer.toText();
+      } catch (readError) {
+        // a batch that can't be read back (a fault of the connector): it threw out of here, and every change after
+        // it waited for ever (bug hunt 2026-12-19, round 12). Dropped; its new models forget their temporary id
+        console.error('[hub] a batch the hub refused cannot be sent again: its changes are dropped', readError);
+        for (const model of attempt.registered) forget(model);
+        attempt.registered = [];
+      }
       attempt.batch = text + attempt.batch;
       attempt.written = text.length;
       attempt.writer = undefined;
@@ -562,14 +736,20 @@ export class HubConnection {
     if (opening) {
       fs._data_to_send = attempt.batch + fs._data_to_send;
       // typically the hub is not up yet
-      this.noteFailure(
-        error,
-        kind === 'rejected'
-          ? `the hub refused the credentials of user ${this.userid}`
-          : 'cannot open a session with the hub'
-      );
+      if (kind === 'rejected') {
+        // a wrong password: tried again later, not at once (it does not become right by retrying)
+        const delay = this.loginDelayNext();
+        this.noteFailure(error, `the hub refused the credentials of user ${this.userid}, next try in ${seconds(delay)}`);
+        this.setState('refused');
+        if (this.waitedTooLong()) return this.giveUp(4);
+        this.backOff(delay);
+        return;
+      }
+      this.noteFailure(error, 'cannot open a session with the hub');
+      // refused before, now not reached: no longer a matter of credentials
+      if (this.state === 'refused') this.setState('connecting');
       if (this.waitedTooLong()) return this.giveUp(4);
-      this.backOff();
+      this.backOff(retryAfter(error));
       return;
     }
     if (session !== fs._session_num) {
@@ -595,6 +775,12 @@ export class HubConnection {
       return;
     }
     this.keepUnanswered(attempt);
+    if (isRequestRunning(error)) {
+      // the hub still runs the first copy of this numbered batch: asked again once it is done
+      this.retryDelay = 0;
+      this.backOff(retryAfter(error));
+      return;
+    }
     if (kind === 'rejected') {
       this.onSessionRejected(session, error);
       return;
@@ -715,7 +901,11 @@ export class HubConnection {
           'post',
           '',
           `U ${this.userid} ${this.password} S ${this.fs._num_inst} E `,
-          FileSystem.send_timeout
+          FileSystem.send_timeout,
+          undefined,
+          undefined,
+          // run twice it only opens a second session: given up when its connection died without a reset
+          FileSystem.stuck_request_timeout
         );
         this.onHubAnswered();
         this.fs.send_data_eval(answer);
@@ -726,12 +916,18 @@ export class HubConnection {
         this.fs._session_num = OPENING_SESSION;
         this.noteFailure(new Error('no session in the answer'), 'cannot open a new session');
       } catch (error) {
-        this.noteFailure(
-          error,
-          classify(error) === 'rejected'
-            ? `the hub refused the credentials of user ${this.userid}`
-            : 'cannot open a new session with the hub'
-        );
+        if (classify(error) === 'rejected') {
+          // a wrong password (changed on the hub meanwhile): tried again later, not at once
+          const delay = this.loginDelayNext();
+          this.noteFailure(error, `the hub refused the credentials of user ${this.userid}, next try in ${seconds(delay)}`);
+          this.setState('refused');
+          await waitTimeout(this.backOff(delay));
+          continue;
+        }
+        this.noteFailure(error, 'cannot open a new session with the hub');
+        if (this.state === 'refused') this.setState('reconnecting');
+        await waitTimeout(this.backOff(retryAfter(error)));
+        continue;
       }
       await waitTimeout(this.backOff());
     }
@@ -966,6 +1162,8 @@ export class HubConnection {
   }
 
   private sessionOpened(changedMeanwhile?: number): void {
+    this.loginDelay = 0;
+    this.openingIdled = false;
     this.sessionsOpened++;
     // the hub may have been replaced (its version is read again from its answers)
     this.commandsRefused = false;
@@ -1013,14 +1211,21 @@ export class HubConnection {
     FileSystem.onConnectionError(code);
   }
 
-  /** grows the wait before the next attempt, returns it */
-  private backOff(): number {
+  /** the wait after a refusal of the credentials: login_retry_delay, doubled at each one up to login_retry_max_delay */
+  private loginDelayNext(): number {
+    const first = Math.max(500, FileSystem.login_retry_delay);
+    this.loginDelay = Math.min(Math.max(first, FileSystem.login_retry_max_delay), this.loginDelay ? this.loginDelay * 2 : first);
+    return this.loginDelay;
+  }
+
+  /** grows the wait before the next attempt (at least atLeast ms), returns it */
+  private backOff(atLeast = 0): number {
     this.retryDelay = Math.min(
       Math.max(500, FileSystem.reconnect_max_delay),
       this.retryDelay ? this.retryDelay * 2 : 500
     );
     // spread the attempts of the programs reconnecting to the same hub
-    const delay = this.retryDelay * (0.8 + Math.random() * 0.4);
+    const delay = Math.max(atLeast, this.retryDelay) * (0.8 + Math.random() * 0.4);
     this.retryAt = Date.now() + delay;
     this.scheduleRetry();
     return delay;
@@ -1066,11 +1271,24 @@ export class HubConnection {
     sessionOrQuery: string | number,
     body: string | Uint8Array | undefined,
     timeout: number,
-    contentType = 'text/plain'
+    contentType = 'text/plain',
+    requestNumber?: number,
+    idleAbort = 0
   ): Promise<HubAnswer> {
     const fs = this.fs;
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : undefined;
     if (controller) this.inFlight.add(controller);
+    // idleAbort: given up when no byte moved for that long (a connection that died without a reset), as a timeout
+    let movedAt = Date.now();
+    let idle = false;
+    const moved = idleAbort > 0 && controller ? (): void => void (movedAt = Date.now()) : undefined;
+    const idleTimer = moved
+      ? setInterval(() => {
+          if (Date.now() - movedAt < idleAbort) return;
+          idle = true;
+          controller!.abort();
+        }, Math.min(1000, Math.max(50, idleAbort / 4)))
+      : undefined;
     try {
       // the long poll gives its session in the X-Spinal-Session header, or in the URL (s=) to the hubs before 4.3.0
       // and from a page on another origin (see FileSystem._session_transport)
@@ -1087,6 +1305,10 @@ export class HubConnection {
       // the data of the loads through the long poll (SpinalHub 4.4.0)
       const loadsInChannel = method === 'post' && fs._hub_loads_in_channel();
       if (inUrl && loadsInChannel) params.push('loads=channel');
+      // the number of the request (request-ids), in the URL from another origin (no preflight)
+      if (inUrl && requestNumber !== undefined) params.push(`request=${requestNumber}`);
+      // the last long poll answer received (H01-4): in the URL, a header would need a CORS preflight
+      if (method === 'get' && this.nextPollAck !== undefined) params.push(`ack=${this.nextPollAck}`);
       const url = getUrlPath(
         fs._protocol,
         fs._url,
@@ -1100,24 +1322,138 @@ export class HubConnection {
         // the hub answers with javascript (before 4.4.0), or the format asked : read as bytes, never parsed by axios
         responseType: asks ? ('arraybuffer' as const) : ('text' as const),
       };
+      const post = (signal: AbortSignal | undefined, progress?: () => void) =>
+        fs._axiosInst.post<ArrayBuffer | string>(url, typeof body === 'string' ? body : exactBuffer(body), {
+          ...config,
+          signal,
+          // no upload listener from another origin: it makes the request need a CORS preflight (XHR), which the hubs
+          // before 4.2.14 refuse (the page could not connect at all) and which costs a round trip on the others
+          ...(progress ? { ...(inUrl ? {} : { onUploadProgress: progress }), onDownloadProgress: progress } : {}),
+          headers: {
+            'Content-Type': contentType,
+            authorization: fs._accessToken,
+            ...(inUrl ? {} : { 'X-Spinal-Connector': FileSystem.CONNECTOR }),
+            ...(loadsInChannel && !inUrl ? { 'X-Spinal-Loads': 'channel' } : {}),
+            ...(requestNumber !== undefined && !inUrl ? { 'X-Spinal-Request': String(requestNumber) } : {}),
+            ...askHeaders,
+          },
+        });
       const response =
         method === 'post'
-          ? await fs._axiosInst.post<ArrayBuffer | string>(url, typeof body === 'string' ? body : exactBuffer(body), {
+          ? requestNumber !== undefined && FileSystem.stuck_request_timeout > 0 && controller
+            ? await this.postWithCopies(post, controller)
+            : await post(controller?.signal, moved)
+          : await fs._axiosInst.get<ArrayBuffer | string>(url, {
               ...config,
-              headers: {
-                'Content-Type': contentType,
-                authorization: fs._accessToken,
-                ...(inUrl ? {} : { 'X-Spinal-Connector': FileSystem.CONNECTOR }),
-                ...(loadsInChannel && !inUrl ? { 'X-Spinal-Loads': 'channel' } : {}),
-                ...askHeaders,
-              },
-            })
-          : await fs._axiosInst.get<ArrayBuffer | string>(url, { ...config, headers: { ...poll.headers, ...askHeaders } });
+              headers: { ...poll.headers, ...askHeaders },
+              ...(moved ? { onDownloadProgress: moved } : {}),
+            });
       this.noteHubVersion(response.headers?.powerby);
+      if (method === 'get') {
+        const number = response.headers?.['x-spinal-poll'];
+        this.lastPollNumber = number == null ? undefined : String(number);
+      }
       return readAnswer(response.headers?.['content-type'], response.data as any);
+    } catch (error) {
+      if (!idle) throw error;
+      const timeout: any = new Error(`no byte for ${seconds(idleAbort)}`);
+      timeout.code = 'ECONNABORTED';
+      timeout.idle = true;
+      throw timeout;
     } finally {
+      if (idleTimer) clearInterval(idleTimer);
       if (controller) this.inFlight.delete(controller);
     }
+  }
+
+  /**
+   * A numbered POST (request-ids) that moves no byte for FileSystem.stuck_request_timeout is sent again with its
+   * number on a new connection, the first one kept (bug hunt 2026-12-19, H01-5): on a connection that died without a
+   * reset (NAT, Wi-Fi switch, a gateway restarted) it waited send_timeout (10 min) and every later change behind it.
+   * The hub answers the copy with the answer of the first run (it ran), runs it (it never came), or says the first
+   * still runs (503 request_running: waited again). The first answer that comes is taken, the other request aborted.
+   */
+  private postWithCopies<T>(
+    post: (signal: AbortSignal | undefined, progress?: () => void) => Promise<T>,
+    first: AbortController
+  ): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      const stuckAfter = FileSystem.stuck_request_timeout;
+      let done = false;
+      let firstMovedAt = Date.now();
+      let copy: { controller: AbortController; movedAt: number } | null = null;
+      const finish = (end: () => void): void => {
+        if (done) return;
+        done = true;
+        clearInterval(timer);
+        end();
+      };
+      const sendCopy = (): void => {
+        const controller = new AbortController();
+        const current = { controller, movedAt: Date.now() };
+        copy = current;
+        this.inFlight.add(controller);
+        post(controller.signal, () => (current.movedAt = Date.now()))
+          .then(
+            (response) =>
+              finish(() => {
+                first.abort();
+                resolve(response);
+              }),
+            (error) => {
+              if (copy === current) copy = null;
+              if (done || controller.signal.aborted) return;
+              if (isRequestRunning(error)) {
+                // the hub runs the first copy: it is alive, waited again
+                firstMovedAt = Date.now();
+                return;
+              }
+              const kind = classify(error);
+              // the hub answered for good (the session is gone, the request refused): the first gets the same
+              if (kind === 'rejected' || kind === 'malformed' || kind === 'hub_error') {
+                finish(() => {
+                  first.abort();
+                  reject(error);
+                });
+                return;
+              }
+              // refused, reset, a proxy's 502: the next copy after stuck_request_timeout again, not at the next tick
+              // (a copy of the whole batch every second while the hub is unreachable)
+              firstMovedAt = Date.now();
+            }
+          )
+          .finally(() => this.inFlight.delete(controller));
+      };
+      const timer = setInterval(
+        () => {
+          if (done) return;
+          if (this.closed) return finish(() => reject(new Error('connection closed')));
+          const now = Date.now();
+          if (copy !== null) {
+            // a copy stuck too is dropped, another one goes later
+            if (now - copy.movedAt < stuckAfter) return;
+            copy.controller.abort();
+            copy = null;
+            firstMovedAt = now;
+            return;
+          }
+          if (now - firstMovedAt >= stuckAfter) sendCopy();
+        },
+        Math.max(100, Math.min(1000, stuckAfter / 4))
+      );
+      post(first.signal, () => (firstMovedAt = Date.now())).then(
+        (response) =>
+          finish(() => {
+            if (copy) copy.controller.abort();
+            resolve(response);
+          }),
+        (error) =>
+          finish(() => {
+            if (copy) copy.controller.abort();
+            reject(error);
+          })
+      );
+    });
   }
 }
 
@@ -1376,6 +1712,36 @@ function classify(error: any): 'unreachable' | 'rejected' | 'malformed' | 'too_l
   // the answer of the hub : a proxy that can't reach it answers its own 500
   if (status === 500 && /^An error occurred: 'internal error'/.test(data)) return 'hub_error';
   return 'http';
+}
+
+/**
+ * the request opening a session carries nothing but the opening and loads (no change, no other command of the program):
+ * run twice it only opens a second session (the first one expires), so it may be given up and sent again when its
+ * connection died without a reset (the opening has no number: it waited send_timeout, 10 min, bug hunt 2026-12-19
+ * round 5 lead 1)
+ */
+function opensOnly(written: string, queued: string): boolean {
+  return written.length === 0 && /^(?:U \S+ \S+ )?(?:S \d+ )?(?:L \d+ \S+ |l \d+ \d+ )*$/.test(queued);
+}
+
+/** the opening carries loads: run again, the hub loads them again (bug hunt 2026-12-19, round 14) */
+function hasLoads(queued: string): boolean {
+  return /(?:^| )[Ll] \d+ /.test(queued);
+}
+
+/** the hub still runs the first copy of a numbered batch sent again (503 request_running) */
+function isRequestRunning(error: any): boolean {
+  const headers = error?.response?.headers;
+  const value = headers && (typeof headers.get === 'function' ? headers.get('x-spinal-error') : headers['x-spinal-error']);
+  return error?.response?.status === 503 && value === 'request_running';
+}
+
+/** the wait in ms a busy hub or proxy asks for (503 Retry-After in seconds), 0 when none (at most 5 minutes) */
+function retryAfter(error: any): number {
+  const headers = error?.response?.headers;
+  const value = headers && (typeof headers.get === 'function' ? headers.get('retry-after') : headers['retry-after']);
+  const s = Number(value);
+  return Number.isFinite(s) && s > 0 ? Math.min(s, 300) * 1000 : 0;
 }
 
 function describe(error: any): string {

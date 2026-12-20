@@ -31,7 +31,7 @@ function sendXhr(options, command, httpMethod, header, body) {
     const url = parsedOpt.hostname;
     const port = parsedOpt.port;
     if (FileSystem_1.FileSystem.CONNECTOR_TYPE === 'Node' || FileSystem_1.FileSystem.is_cordova) {
-        path = `${parsedOpt.protocol}//${url}${port}` ? ':' + port : '' + command;
+        path = `${parsedOpt.protocol}//${url}${port ? ':' + port : ''}${command}`;
     }
     else if (FileSystem_1.FileSystem.CONNECTOR_TYPE === 'Browser') {
         path = command;

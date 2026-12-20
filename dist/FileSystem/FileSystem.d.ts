@@ -125,6 +125,27 @@ export declare class FileSystem {
      */
     static send_timeout: number;
     /**
+     * ms without a byte either way after which a request sending data to a hub that numbers the requests
+     * (request-ids) is sent again with its number on a new connection, the first one kept: a connection that died
+     * without a reset (NAT, Wi-Fi switch) held every later change for send_timeout. The hub answers the copy with the
+     * answer of the first run, or runs it if the first never came, or says the first still runs. 0: never
+     * @static
+     * @type {number}
+     * @default 15000
+     * @memberof FileSystem
+     */
+    static stuck_request_timeout: number;
+    /**
+     * ms after which a long poll that moved no byte is given up and sent again, with a hub that numbers its long poll
+     * answers (it answers within 30 s, and sends again what the client did not confirm): on a connection that died without
+     * a reset it waited poll_timeout (2 min), no push came meanwhile (bug hunt 2026-12-19, round 7). 0: never
+     * @static
+     * @type {number}
+     * @default 45000
+     * @memberof FileSystem
+     */
+    static poll_idle_timeout: number;
+    /**
      * failed attempts in a row before the upload or the download of the file of a Path gives up (an attempt that
      * moved data starts a new count for a download)
      * @static
@@ -159,6 +180,23 @@ export declare class FileSystem {
      * @memberof FileSystem
      */
     static reconnect_max_delay: number;
+    /**
+     * wait, in ms, before trying again after the hub refused the credentials (a wrong password does not become right
+     * by retrying at once: the hub may be fixed meanwhile). Doubles at each refusal up to login_retry_max_delay
+     * @static
+     * @type {number}
+     * @default 30000
+     * @memberof FileSystem
+     */
+    static login_retry_delay: number;
+    /**
+     * longest wait, in ms, between two attempts after the hub refused the credentials
+     * @static
+     * @type {number}
+     * @default 900000 (15 minutes)
+     * @memberof FileSystem
+     */
+    static login_retry_max_delay: number;
     /**
      * number of models loaded back per request once a new session is open
      * @static
@@ -199,6 +237,18 @@ export declare class FileSystem {
      * @memberof FileSystem
      */
     static replay_window: number;
+    /**
+     * in a browser, the tab asks before it closes (or reloads, or leaves the page) while a change is not saved
+     * on the hub yet : a changed model not sent, a batch of changes not answered, a file being uploaded. The
+     * browser shows its own message. false : never ask
+     * @static
+     * @type {boolean}
+     * @default true
+     * @memberof FileSystem
+     */
+    static confirm_close: boolean;
+    static _uploads_in_flight: number;
+    private static _close_watched;
     /**
      * @static
      * @type {boolean}
@@ -272,7 +322,7 @@ export declare class FileSystem {
      * @memberof FileSystem
      */
     static _ptr_to_update: {
-        [key: number]: Model;
+        [key: number]: Model | Model[];
     };
     /**
      * objects waiting for a real _server_id
@@ -291,6 +341,16 @@ export declare class FileSystem {
      * @memberof FileSystem
      */
     static _models: ModelTable;
+    /**
+     * Stand-ins of models an answer of the hub referred to (an attribute, a list item) that are not in memory: the
+     * hub thought the session had them (an answer with their creation lost on the way, bug hunt 2026-12-19, H03-1).
+     * The reference used to become an empty new Model, which the next write of the list or of the object sent to the
+     * hub as a new model in place of the real one (another program's item replaced by an empty one). A stand-in keeps
+     * the id of the real model: the list or object written refers to it; the stand-in itself is never written. Dropped
+     * once the hub sends the model (its creation).
+     */
+    static _stand_ins: Map<number, Model>;
+    static _stand_in(server_id: number): Model;
     /**
      * _server_id -> object : FileSystem._models seen as an object, for the
      * programs and the answers of the hub. Object.keys and for...in on it can't
@@ -520,6 +580,29 @@ export declare class FileSystem {
      */
     close(): void;
     /**
+     * true while a change is not saved on the hub yet : a changed model not sent, a batch of changes the hub
+     * has not answered (it waits to be sent again while the hub does not answer), a file being uploaded.
+     * False when no connection is open : nothing can be sent anymore
+     * @static
+     * @return {*}  {boolean}
+     * @memberof FileSystem
+     */
+    static hasPendingChanges(): boolean;
+    /** in a browser, once : the tab asks before closing while changes are not saved (confirm_close) */
+    private static _watch_close;
+    /**
+     * the beforeunload handler : asks the browser to confirm while changes are not saved, and sends what
+     * waits for the debounce right away, so that it may be saved while the browser asks
+     * @static
+     * @param {{ preventDefault?: () => void; returnValue?: any }} event
+     * @return {*}  {boolean} true when the browser is asked to confirm
+     * @memberof FileSystem
+     */
+    static _on_before_unload(event: {
+        preventDefault?: () => void;
+        returnValue?: any;
+    }): boolean;
+    /**
      * load object in $path and call $callback with the corresponding model ref
      * @param {string} path
      * @return {*}  {Promise<Directory>}
@@ -673,7 +756,8 @@ export declare class FileSystem {
     /**
      * to be redefined to follow the connection to the hub : called on every
      * change of state (connecting, connected, disconnected, reconnecting,
-     * resyncing, closed). The default handler shows the popup in a browser and
+     * resyncing, refused, closed). refused : the hub refuses the credentials
+     * (wrong password...), not a network problem. The default handler shows the popup in a browser and
      * does nothing in Node, the connection logs its events itself.
      * @static
      * @memberof FileSystem
@@ -689,6 +773,9 @@ export declare class FileSystem {
      * - 2 = disconnection timeout
      * - 3 = Server went down Reinit everything
      * - 4 = Server down on connection
+     * - 5 = the server refuses the login (user or password), tried again
+     *       (only from the default onConnectionStateChange, never given to
+     *       onConnectionError)
      * @private
      * @static
      * @param {number} error_code
@@ -717,6 +804,8 @@ export declare class FileSystem {
      * @memberof FileSystem
      */
     static set_server_id_if_necessary(out: IFsData, obj: Model): void;
+    /** new models nested in one another written by one call (see set_server_id_if_necessary) */
+    static max_write_depth: number;
     /** the length of the changes written in a batch (bytes of the binary or JSON commands, or text) */
     static _written_size(out: IFsData): number;
     /**
@@ -755,6 +844,9 @@ export declare class FileSystem {
      * @memberof FileSystem
      */
     static _tmp_id_to_real(tmp_id: number, res: number): Promise<void>;
+    private static _fallback_classes;
+    /** a plain model of the type name, for a registered class that can't be built without arguments */
+    private static _fallback_model;
     private static _create_model_by_name;
     /**
      * @deprecated
@@ -805,6 +897,10 @@ export declare class FileSystem {
      * @return {*}  {IFsData}
      * @memberof FileSystem
      */
+    /** what a batch holds so far (see _out_rollback) */
+    private static _out_mark;
+    /** takes back what was written in a batch since mark: its new models forget their temporary id */
+    private static _out_rollback;
     private static _get_chan_data;
     /**
      * @private
@@ -820,4 +916,22 @@ export declare class FileSystem {
      * @memberof FileSystem
      */
     static _my_xml_http_request(): any;
+}
+/**
+ * the statements of the JavaScript of an answer of the hub (bug hunt 2026-12-19, round 14): one starts a line with
+ * FSo[, _w(, _c., var or FileSystem.; the lines of a set_attr and the tmp. lines of a list go with the one before.
+ * plain(i): the text from statement i, after the declaration of FSo and dUriC; statementAt: the statement of a line
+ * of that text
+ */
+export declare class AnswerStatements {
+    private readonly text;
+    private static readonly START;
+    private readonly starts;
+    private readonly lines;
+    private readonly head;
+    constructor(text: string);
+    count(): number;
+    plain(start: number): string;
+    /** the statement at line (from 1) of plain(start); -1 for the declaration */
+    statementAt(line: number, start: number): number;
 }

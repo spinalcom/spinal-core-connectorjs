@@ -35,9 +35,9 @@ const os = require('os');
 const path = require('path');
 const { spinalCore, FileSystem } = require('..');
 if (process.env.SPINAL_REQUEST_FORMAT) FileSystem.request_format = process.env.SPINAL_REQUEST_FORMAT;
-const { Hub, skip, sleep, until, freePort } = require('./realHub');
+const { Hub, skip, skipBefore, sleep, until, freePort } = require('./realHub');
 
-describe('resync hashes on', { skip, timeout: 240000 }, () => {
+describe('resync hashes on', { skip: skipBefore('4.4.0'), timeout: 240000 }, () => {
   let dir, hub, conn, root, ids;
   let paused = false;
   const realExit = process.exit;

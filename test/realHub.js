@@ -61,13 +61,19 @@ class Hub {
   async start(env = {}) {
     fs.mkdirSync(path.join(this.dir, 'memory'), { recursive: true });
     fs.mkdirSync(path.join(this.dir, 'html'), { recursive: true });
+    // its output kept: why it did not start is in the error (bug hunt 2026-12-19, round 8)
+    const log = fs.openSync(path.join(this.dir, 'hub.log'), 'a');
     this.proc = spawn(hubBinary, ['-b', 'html', '--db-file', 'memory/dump.db', '--db-dir', 'memory/data.db',
       '-p', String(this.port), '-q', String(this.binaryPort), '-t', '2', '-x', this.password,
       '-w', `${this.password}-root`, '-r', `${this.password}-user`, '-d', '*/2 * * * * *'],
-      { cwd: this.dir, stdio: 'ignore', env: { ...process.env, ...env } });
+      { cwd: this.dir, stdio: ['ignore', log, log], env: { ...process.env, ...env } });
+    fs.closeSync(log);
     const startedAt = Date.now();
     while (!(await canConnect(this.port))) {
-      if (this.proc.exitCode !== null) throw new Error('the hub exited at start');
+      if (this.proc.exitCode !== null) {
+        const text = fs.readFileSync(path.join(this.dir, 'hub.log'), 'utf8').slice(-600).trim().replace(/\s*\n\s*/g, ' | ');
+        throw new Error(`the hub exited at start (${this.proc.exitCode}): ${text}`);
+      }
       if (Date.now() - startedAt > 20000) throw new Error('the hub did not start');
       await sleep(50);
     }
@@ -102,4 +108,20 @@ class Hub {
 
 const skip = hubBinary && fs.existsSync(hubBinary) ? false : 'set SPINALHUB_BIN to a spinalhub binary to run these tests';
 
-module.exports = { Hub, hubBinary, skip, sleep, until, freePort };
+/** the version of the hub, from the name of its binary (spinalhub_full_4.2.18), null when the name has none */
+const hubVersion = (() => {
+  const found = /(\d+)\.(\d+)\.(\d+)/.exec(path.basename(hubBinary || ''));
+  return found ? found.slice(1).map(Number) : null;
+})();
+/** skip for the tests of a feature of the hubs from version `from` on (a 4.2 hub has no resync hashes nor merge ops:
+ * those tests failed instead of being skipped, bug hunt 2026-12-19 round 12 lead 5) */
+const skipBefore = (from) => {
+  if (skip || hubVersion === null) return skip;
+  const want = from.split('.').map(Number);
+  for (let i = 0; i < 3; i++) {
+    if (hubVersion[i] !== want[i]) return hubVersion[i] < want[i] ? `needs a hub ${from} or later (${hubVersion.join('.')})` : false;
+  }
+  return false;
+};
+
+module.exports = { Hub, hubBinary, skip, skipBefore, sleep, until, freePort };

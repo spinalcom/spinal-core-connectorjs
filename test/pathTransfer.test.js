@@ -97,7 +97,10 @@ class Hub {
     );
     const started = Date.now();
     while (!(await canConnect(this.port))) {
-      if (this.proc.exitCode !== null) throw new Error(`the hub exited at start (${this.proc.exitCode})`);
+      if (this.proc.exitCode !== null) {
+        const log = fs.readFileSync(path.join(this.dir, 'hub.log'), 'utf8').slice(-600).trim().replace(/\s*\n\s*/g, ' | ');
+        throw new Error(`the hub exited at start (${this.proc.exitCode}): ${log}`);
+      }
       if (Date.now() - started > 20000) throw new Error('the hub did not start');
       await sleep(50);
     }
@@ -199,6 +202,21 @@ class Proxy {
           rule.fired = true;
           active = rule;
           counted = 0;
+          if (rule.kind === 'answer_500') {
+            // the whole request read here, never given to the hub, answered 500 (a hub whose write failed: it keeps
+            // the file it had)
+            const length = Number(header('content-length') || 0);
+            let got = Buffer.byteLength(text, 'latin1') - (text.indexOf('\r\n\r\n', start.index) + 4);
+            hub.destroy();
+            const done = () => client.end('HTTP/1.1 500 Internal Server Error\r\nContent-Length: 3\r\nConnection: close\r\n\r\n500');
+            if (got >= length) return done();
+            client.removeAllListeners('data');
+            client.on('data', (more) => {
+              got += more.length;
+              if (got >= length) done();
+            });
+            return;
+          }
           if (rule.kind === 'reject') {
             client.end('HTTP/1.1 401 Unauthorized\r\nContent-Length: 16\r\nConnection: close\r\n\r\n401 Unauthorized');
             hub.destroy();
@@ -418,6 +436,43 @@ describe('files of the Path models', { skip, timeout: 240000 }, () => {
     assert.equal(proxy.requests.slice(before).filter((r) => r.method === 'PUT').length, 2);
     const raw = await hub.request('GET', `/sceen/_?u=${p._server_id}`, undefined, { 'X-Spinal-Session': String(conn._session_num) }); // a session: 4.5.0 needs one
     assert.ok(raw.body.equals(data));
+  });
+
+  it('keeps remaining at 0 when the hub got the whole file but its answer was lost', async () => {
+    // the answer of the first PUT lost (the hub has the file, remaining 0), the next attempt cut, then no more tries
+    const data = bytes(2000000);
+    const retries = FileSystem.transfer_retries;
+    FileSystem.transfer_retries = 1;
+    const rules = [proxy.arm({ re: /^PUT /, kind: 'cut_answer', after: 0 }), proxy.arm({ re: /^PUT /, kind: 'cut_request', after: 1000 })];
+    try {
+      const p = new Path(data);
+      await store(p, 'answer-lost.bin');
+      assert.ok(await until(() => p.file === undefined || p.upload_error !== undefined, 30000), 'the upload neither ended nor gave up');
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      const raw = await hub.request('GET', `/sceen/_?u=${p._server_id}`, undefined, { 'X-Spinal-Session': String(conn._session_num) });
+      assert.ok(raw.body.equals(data), 'the hub has not the file');
+      assert.equal(await hub.value(p.remaining._server_id), 0, `the hub has the whole file, its remaining says otherwise (upload_error: ${p.upload_error})`);
+    } finally {
+      FileSystem.transfer_retries = retries;
+      rules.forEach((r) => { r.fired = true; });
+    }
+  });
+
+  it('sends the file again when the hub answered an error, though its older file has the same size (round 14)', async () => {
+    const first = bytes(100000);
+    const p = await stored(first, 'same-size.bin');
+    const second = bytes(100000);
+    const rule = proxy.arm({ re: /^PUT /, kind: 'answer_500' });
+    try {
+      p.file = second;
+      if (p.remaining) p.remaining.set(second.length);
+      await p.upload();
+      assert.ok(rule.fired, 'the 500 was answered');
+      const raw = await hub.request('GET', `/sceen/_?u=${p._server_id}`, undefined, { 'X-Spinal-Session': String(conn._session_num) });
+      assert.ok(raw.body.equals(second), 'the hub still has the older file: the upload was taken as done');
+    } finally {
+      rule.fired = true;
+    }
   });
 
   it('counts down remaining while the file goes, the hub sees it', async () => {

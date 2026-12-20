@@ -252,14 +252,56 @@ function uploadPath(path, fs = FileSystem_1.FileSystem.get_inst()) {
     const running = uploading.get(path);
     if (running)
         return running;
+    // counted while it goes : the browser tab asks before closing (FileSystem.hasPendingChanges)
+    FileSystem_1.FileSystem._uploads_in_flight++;
     const upload = runUpload(path, fs).then(() => {
         uploading.delete(path);
+        FileSystem_1.FileSystem._uploads_in_flight--;
     }, (error) => {
         uploading.delete(path);
+        FileSystem_1.FileSystem._uploads_in_flight--;
         throw error;
     });
     uploading.set(path, upload);
     return upload;
+}
+/**
+ * remaining 0, on the hub too : written even when this side has 0 already (the 0 of the hub, pushed here, may lie
+ * under a progress value written from here that reached the hub after it)
+ */
+function setUploaded(path) {
+    if (!path.remaining)
+        return;
+    if (!path.remaining.set(0))
+        path.remaining._signal_change();
+}
+/** the size of the file the hub has for the Path (a GET of its first byte), undefined : none, or no answer */
+async function hubFileSize(fs, id) {
+    const watchdog = new Watchdog();
+    try {
+        const session = await openSession(fs);
+        if (fs._hub.isClosed())
+            return undefined;
+        const { query, headers } = fs._session_transport(session, `u=${id}`, 'file');
+        headers.Range = 'bytes=0-0';
+        const open = FileSystem_1.FileSystem.CONNECTOR_TYPE === 'Node' ? openNode : openBrowser;
+        const response = await open(fs, (0, getUrlPath_1.getUrlPath)(fs._protocol, fs._url, fs._port, query), headers, watchdog.controller.signal);
+        const range = /\/(\d+)$/.exec(response.header('content-range') || '');
+        const length = response.header('content-length');
+        response.cancel();
+        if ((response.status === 206 || response.status === 416) && range)
+            return Number(range[1]);
+        // a hub without ranges : the whole file comes, its length says its size
+        if (response.status === 200 && length !== undefined)
+            return Number(length);
+        return undefined;
+    }
+    catch (error) {
+        return undefined;
+    }
+    finally {
+        watchdog.done();
+    }
 }
 async function runUpload(path, fs) {
     var _a;
@@ -278,12 +320,15 @@ async function runUpload(path, fs) {
         const { query, headers } = fs._session_transport(session, `p=${id}`, 'put');
         const watchdog = new Watchdog();
         let lastProgress = 0;
+        let sentWhole = false;
         try {
             const url = (0, getUrlPath_1.getUrlPath)(fs._protocol, fs._url, fs._port, query);
             const onSent = (sent) => {
                 // the hub answers after the whole body, however long it takes : the watchdog stops a stalled upload
-                if (sent >= total)
+                if (sent >= total) {
+                    sentWhole = true;
                     watchdog.waitAnswer(FileSystem_1.FileSystem.send_timeout);
+                }
                 else
                     watchdog.kick();
                 const now = Date.now();
@@ -310,8 +355,7 @@ async function runUpload(path, fs) {
             fs._hub.noteHubVersion((_a = response.headers) === null || _a === void 0 ? void 0 : _a.powerby);
             if (path.file === file)
                 delete path.file;
-            if (path.remaining)
-                path.remaining.set(0);
+            setUploaded(path);
             return;
         }
         catch (error) {
@@ -326,6 +370,19 @@ async function runUpload(path, fs) {
             // the hub restarted : the session of the upload is gone, the connection opens a new one
             if (kind === 'rejected')
                 fs._hub.rejectedByHub(session, error);
+            // the whole file went and its answer did not come : the hub may have it all (it set remaining to 0 then).
+            // Before, remaining went back to the size on the hub, and stayed there if the next attempts gave up (bug hunt
+            // 2026-12-19, round 9). A file of this size there is this one (the hub keeps no part of a file)
+            // Only when the hub's own answer is missing (no answer, a proxy's 502 / 504): a hub that answered an error (a
+            // write that failed: 500) kept its file, which may be an older one of the same size (round 14)
+            const status = statusOf(error);
+            const noHubAnswer = status === undefined || status === 502 || status === 504;
+            if (sentWhole && noHubAnswer && total > 0 && (await hubFileSize(fs, id)) === total) {
+                if (path.file === file)
+                    delete path.file;
+                setUploaded(path);
+                return;
+            }
             if (++failures > FileSystem_1.FileSystem.transfer_retries) {
                 return giveUp(path, `could not send the file of Path ${id} after ${failures} attempts (${why})`, statusOf(error));
             }

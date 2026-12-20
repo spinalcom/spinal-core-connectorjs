@@ -37,9 +37,9 @@ const { spinalCore, FileSystem } = require('..');
 // the format of the requests (binary by default): SPINAL_REQUEST_FORMAT=json|text
 if (process.env.SPINAL_REQUEST_FORMAT) FileSystem.request_format = process.env.SPINAL_REQUEST_FORMAT;
 
-const { Hub, skip, sleep, until, freePort } = require('./realHub');
+const { Hub, skip, skipBefore, sleep, until, freePort } = require('./realHub');
 
-describe('resync hashes, check mode', { skip, timeout: 240000 }, () => {
+describe('resync hashes, check mode', { skip: skipBefore('4.4.0'), timeout: 240000 }, () => {
   let dir, hub, conn, root, ids;
   let paused = false;
   const realExit = process.exit;

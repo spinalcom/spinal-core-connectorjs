@@ -237,6 +237,28 @@ describe('binary answers', () => {
     assert.deepEqual(models.get(16).calls, [['set', 2]]);
   });
 
+  it('applies the operations after one the program fails to apply, then throws its error (bug hunt round 13)', () => {
+    // a Val whose set throws (a subclass, a model of another kind), then a list item, a temporary id, a callback
+    const w = writer().op(1).uv(16).uv(0).str('Val').op(1).uv(32).uv(0).str('Val');
+    w.op(2).uv(16).sv(1).sv(0); // throws
+    w.op(7).uv(16).uv(1).str('a').uv(32); // set_attr on a model without it: throws
+    w.op(2).uv(32).sv(2).sv(0);
+    w.op(12).uv(5).uv(48);
+    w.op(11).uv(3).uv(32).u8(0);
+    const { log, models, target } = recorder();
+    const create = target.create;
+    target.create = (id, type) => {
+      create(id, type);
+      if (id === 16) {
+        models.get(16).set = () => { throw new Error('set refused'); };
+        delete models.get(16).set_attr;
+      }
+    };
+    assert.throws(() => applyBinary(w.done(), target), /set refused/);
+    assert.deepEqual(models.get(32).calls, [['set', 2]]);
+    assert.deepEqual(log.slice(2), [['tmp', 5, 48], ['callback', 3, 32, false]]);
+  });
+
   it('reads the format from the Content-Type', () => {
     const bin = Uint8Array.from([1, 14, 0]);
     assert.deepEqual(readAnswer('application/x-spinal-answer', bin.buffer), { format: 'binary', data: bin });
@@ -249,6 +271,21 @@ describe('binary answers', () => {
 });
 
 describe('JSON answers', () => {
+  it('applies the entries after one the program fails to apply, then throws its error (bug hunt round 13)', () => {
+    const { log, models, target } = recorder();
+    const create = target.create;
+    target.create = (id, type) => {
+      create(id, type);
+      if (id === 16) models.get(16).set = () => { throw new Error('set refused'); };
+    };
+    assert.throws(
+      () => applyJson({ v: 1, t: [[5, 48]], m: [[16, 'Val', 'V', 1, 0], [32, 'Val', 'V', 2, 0]], c: [[3, 32, 0]], p: 0 }, target),
+      /set refused/
+    );
+    assert.deepEqual(models.get(32).calls, [['set', 2]]);
+    assert.deepEqual(log.filter((e) => e[0] === 'callback' || e[0] === 'poll'), [['callback', 3, 32, false], ['poll', 0]]);
+  });
+
   it('applies the session, the temporary ids, the creations, the values, the callbacks, the poll in that order', () => {
     const { log, models, target } = recorder();
     applyJson(

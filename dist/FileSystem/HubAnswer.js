@@ -227,12 +227,30 @@ function applyBinary(data, target) {
             missing++;
         return m;
     };
+    // an operation the program fails to apply (a model whose set throws, an id of a model of another kind): the next
+    // ones are applied all the same, the first error thrown after them. Each operation is read whole before (the
+    // reading goes on in step); one error stopped the rest of the answer: values, temporary ids (the new models kept
+    // them, their later changes were lost), callbacks (bug hunt 2026-12-19, round 13)
+    let firstError;
+    let errors = 0;
+    const apply = (fn) => {
+        try {
+            fn();
+        }
+        catch (error) {
+            if (error instanceof AnswerError)
+                throw error;
+            if (errors++ === 0)
+                firstError = error;
+        }
+    };
     while (pos < end) {
         const op = u8();
         switch (op) {
             case 1: {
                 const id = uv();
-                target.create(id, name());
+                const type = name();
+                apply(() => target.create(id, type));
                 break;
             }
             case 2: {
@@ -240,53 +258,71 @@ function applyBinary(data, target) {
                 const man = sv();
                 const manText = bigText;
                 const exp = sv();
-                const m = model(id);
-                if (m)
-                    m.set(decimalValue(man, exp, manText));
+                apply(() => {
+                    const m = model(id);
+                    if (m)
+                        m.set(decimalValue(man, exp, manText));
+                });
                 break;
             }
             case 3: {
-                const m = model(uv());
-                if (m)
-                    m.set(NaN);
+                const id = uv();
+                apply(() => {
+                    const m = model(id);
+                    if (m)
+                        m.set(NaN);
+                });
                 break;
             }
-            case 4: {
+            case 4:
+            case 10: {
                 const id = uv();
                 const text = str();
-                const m = model(id);
-                if (m)
-                    m.set(text);
+                apply(() => {
+                    const m = model(id);
+                    if (m)
+                        m.set(text);
+                });
                 break;
             }
             case 5: {
                 const id = uv();
                 const v = u8() ? 1 : 0;
-                const m = model(id);
-                if (m)
-                    m.set(v);
+                apply(() => {
+                    const m = model(id);
+                    if (m)
+                        m.set(v);
+                });
                 break;
             }
             case 6: {
                 const id = uv();
                 const to = uv();
-                const m = model(id);
-                if (m)
-                    m.set(to);
+                apply(() => {
+                    const m = model(id);
+                    if (m)
+                        m.set(to);
+                });
                 break;
             }
             case 7:
             case 8: {
                 const id = uv();
                 const n = uv();
-                const attrs = {};
+                const keys = [];
+                const ids = [];
                 for (let i = 0; i < n; i++) {
-                    const key = str();
-                    attrs[key] = target.model(uv());
+                    keys.push(str());
+                    ids.push(uv());
                 }
-                const m = model(id);
-                if (m)
-                    m.set_attr(attrs);
+                apply(() => {
+                    const attrs = {};
+                    for (let i = 0; i < n; i++)
+                        attrs[keys[i]] = target.model(ids[i]);
+                    const m = model(id);
+                    if (m)
+                        m.set_attr(attrs);
+                });
                 break;
             }
             case 9: {
@@ -297,47 +333,48 @@ function applyBinary(data, target) {
                 const items = [];
                 for (let i = 0; i < n; i++)
                     items.push(uv());
-                const m = model(id);
-                if (m) {
-                    for (let i = 0; i < n; i++)
-                        if (items[i])
-                            m.set_or_push(i, target.model(items[i]));
-                    m.trim(n);
-                }
-                break;
-            }
-            case 10: {
-                const id = uv();
-                const text = str();
-                const m = model(id);
-                if (m)
-                    m.set(text);
+                apply(() => {
+                    const m = model(id);
+                    if (m) {
+                        for (let i = 0; i < n; i++)
+                            if (items[i])
+                                m.set_or_push(i, target.model(items[i]));
+                        m.trim(n);
+                    }
+                });
                 break;
             }
             case 11: {
                 const cb = uv();
                 const id = uv();
-                target.callback(cb, id, u8() !== 0);
+                const error = u8() !== 0;
+                apply(() => target.callback(cb, id, error));
                 break;
             }
             case 12: {
                 const tmp = uv();
-                target.tmpId(tmp, uv());
+                const id = uv();
+                apply(() => target.tmpId(tmp, id));
                 break;
             }
             case 13: {
                 const inst = uv();
-                target.session(inst, str());
+                const session = str();
+                apply(() => target.session(inst, session));
                 break;
             }
-            case 14:
-                target.poll(uv());
+            case 14: {
+                const n = uv();
+                apply(() => target.poll(n));
                 break;
+            }
             case 15: {
                 const id = uv();
                 const order = uv();
-                if (target.seq)
-                    target.seq(id, order);
+                apply(() => {
+                    if (target.seq)
+                        target.seq(id, order);
+                });
                 break;
             }
             case 16: {
@@ -345,8 +382,10 @@ function applyBinary(data, target) {
                 const ids = [];
                 for (let n = uv(); n > 0; n--)
                     ids.push(uv());
-                if (target.same)
-                    target.same(cb, ids);
+                apply(() => {
+                    if (target.same)
+                        target.same(cb, ids);
+                });
                 break;
             }
             case 17: {
@@ -354,23 +393,29 @@ function applyBinary(data, target) {
                 const chunks = [];
                 for (let n = uv(); n > 0; n--)
                     chunks.push([uv(), uv(), uv()]);
-                if (target.sameChunks)
-                    target.sameChunks(cb, chunks);
+                apply(() => {
+                    if (target.sameChunks)
+                        target.sameChunks(cb, chunks);
+                });
                 break;
             }
             case 18: {
                 const cb = uv();
                 const more = u8() !== 0;
                 const values = f64s(2 * uv());
-                if (target.seriesValues)
-                    target.seriesValues(cb, more, values);
+                apply(() => {
+                    if (target.seriesValues)
+                        target.seriesValues(cb, more, values);
+                });
                 break;
             }
             case 19: {
                 const cb = uv();
                 const values = f64s(uv());
-                if (target.seriesFigures)
-                    target.seriesFigures(cb, values);
+                apply(() => {
+                    if (target.seriesFigures)
+                        target.seriesFigures(cb, values);
+                });
                 break;
             }
             case 20: {
@@ -381,13 +426,20 @@ function applyBinary(data, target) {
                     values.push(f64s(1)[0]);
                     values.push(str());
                 }
-                if (target.seriesTexts)
-                    target.seriesTexts(cb, more, values);
+                apply(() => {
+                    if (target.seriesTexts)
+                        target.seriesTexts(cb, more, values);
+                });
                 break;
             }
             default:
                 fail(`unknown operation ${op}`);
         }
+    }
+    if (errors > 0) {
+        if (errors > 1)
+            console.error(`[hub] ${errors - 1} more operations of the answer failed`);
+        throw firstError;
     }
     return missing;
 }
@@ -401,10 +453,24 @@ function applyJson(doc, target) {
         throw new AnswerError(doc && doc.malformed ? `malformed JSON answer: ${doc.malformed}` : 'unknown version of a JSON answer');
     }
     let missing = 0;
+    // as applyBinary: an entry the program fails to apply does not stop the next ones, the first error thrown after them
+    let firstError;
+    let errors = 0;
+    const apply = (fn) => {
+        try {
+            fn();
+        }
+        catch (error) {
+            if (error instanceof AnswerError)
+                throw error;
+            if (errors++ === 0)
+                firstError = error;
+        }
+    };
     if (doc.s !== undefined) {
         if (!(doc.s instanceof Array) || !isId(doc.s[0]) || typeof doc.s[1] !== 'string')
             throw new AnswerError('JSON answer: s');
-        target.session(doc.s[0], doc.s[1]);
+        apply(() => target.session(doc.s[0], doc.s[1]));
     }
     const list = (key) => {
         const v = doc[key];
@@ -417,20 +483,24 @@ function applyJson(doc, target) {
     for (const t of list('t')) {
         if (!(t instanceof Array) || !isId(t[0]) || !isId(t[1]))
             throw new AnswerError('JSON answer: t');
-        target.tmpId(t[0], t[1]);
+        apply(() => target.tmpId(t[0], t[1]));
     }
     for (const q of list('q')) {
         if (!(q instanceof Array) || !isId(q[0]) || !isId(q[1]))
             throw new AnswerError('JSON answer: q');
-        if (target.seq)
-            target.seq(q[0], q[1]);
+        apply(() => {
+            if (target.seq)
+                target.seq(q[0], q[1]);
+        });
     }
     for (const h of list('h')) {
         if (!(h instanceof Array) || !isId(h[0]) || !(h[1] instanceof Array) || !h[1].every(isId)) {
             throw new AnswerError('JSON answer: h');
         }
-        if (target.same)
-            target.same(h[0], h[1]);
+        apply(() => {
+            if (target.same)
+                target.same(h[0], h[1]);
+        });
     }
     // NaN and the infinities come as strings
     const numbers = (x) => x instanceof Array && x.every((v) => typeof v === 'number' || v === 'NaN' || v === 'Infinity' || v === '-Infinity')
@@ -440,8 +510,10 @@ function applyJson(doc, target) {
         const values = t instanceof Array ? numbers(t[2]) : null;
         if (!isId(t[0]) || values === null)
             throw new AnswerError('JSON answer: tv');
-        if (target.seriesValues)
-            target.seriesValues(t[0], !!t[1], values);
+        apply(() => {
+            if (target.seriesValues)
+                target.seriesValues(t[0], !!t[1], values);
+        });
     }
     for (const t of list('tt')) {
         const flat = t instanceof Array && t[2] instanceof Array ? t[2] : null;
@@ -451,23 +523,29 @@ function applyJson(doc, target) {
         if (!isId(t[0]) || !ok)
             throw new AnswerError('JSON answer: tt');
         const values = flat.map((v, i) => (i % 2 === 0 ? Number(v) : v));
-        if (target.seriesTexts)
-            target.seriesTexts(t[0], !!t[1], values);
+        apply(() => {
+            if (target.seriesTexts)
+                target.seriesTexts(t[0], !!t[1], values);
+        });
     }
     for (const t of list('tf')) {
         const values = t instanceof Array ? numbers(t[1]) : null;
         if (!isId(t[0]) || values === null)
             throw new AnswerError('JSON answer: tf');
-        if (target.seriesFigures)
-            target.seriesFigures(t[0], values);
+        apply(() => {
+            if (target.seriesFigures)
+                target.seriesFigures(t[0], values);
+        });
     }
     for (const h of list('hk')) {
         const chunk = (c) => c instanceof Array && c.length === 3 && c.every(isId);
         if (!(h instanceof Array) || !isId(h[0]) || !(h[1] instanceof Array) || !h[1].every(chunk)) {
             throw new AnswerError('JSON answer: hk');
         }
-        if (target.sameChunks)
-            target.sameChunks(h[0], h[1]);
+        apply(() => {
+            if (target.sameChunks)
+                target.sameChunks(h[0], h[1]);
+        });
     }
     const models = list('m');
     for (const e of models) {
@@ -475,62 +553,69 @@ function applyJson(doc, target) {
             throw new AnswerError('JSON answer: m');
         }
         if (e[1] !== null)
-            target.create(e[0], e[1]);
+            apply(() => target.create(e[0], e[1]));
     }
     for (const e of models) {
         if (e.length < 3)
             continue;
-        const m = target.values ? target.values(e[0]) : target.model(e[0]);
-        if (m === undefined || m === null) {
-            missing++;
-            continue;
-        }
-        switch (e[2]) {
-            case 'V':
-                // a mantissa past 2^53 comes as a string
-                m.set(typeof e[3] === 'string' ? decimalValue(0, e[4], e[3]) : decimalValue(e[3], e[4]));
-                break;
-            case 'N':
-                m.set(NaN);
-                break;
-            case 'C':
-            case 'Y':
-                m.set(String(e[3]));
-                break;
-            case 'B':
-                m.set(e[3] ? 1 : 0);
-                break;
-            case 'P':
-                m.set(e[3]);
-                break;
-            case 'A': {
-                const attrs = {};
-                const given = e[3] || {};
-                for (const key in given)
-                    if (Object.prototype.hasOwnProperty.call(given, key))
-                        attrs[key] = target.model(given[key]);
-                m.set_attr(attrs);
-                break;
+        apply(() => {
+            const m = target.values ? target.values(e[0]) : target.model(e[0]);
+            if (m === undefined || m === null) {
+                missing++;
+                return;
             }
-            case 'L': {
-                const items = e[3] || [];
-                for (let i = 0; i < items.length; i++)
-                    if (items[i])
-                        m.set_or_push(i, target.model(items[i]));
-                m.trim(items.length);
-                break;
+            switch (e[2]) {
+                case 'V':
+                    // a mantissa past 2^53 comes as a string
+                    m.set(typeof e[3] === 'string' ? decimalValue(0, e[4], e[3]) : decimalValue(e[3], e[4]));
+                    break;
+                case 'N':
+                    m.set(NaN);
+                    break;
+                case 'C':
+                case 'Y':
+                    m.set(String(e[3]));
+                    break;
+                case 'B':
+                    m.set(e[3] ? 1 : 0);
+                    break;
+                case 'P':
+                    m.set(e[3]);
+                    break;
+                case 'A': {
+                    const attrs = {};
+                    const given = e[3] || {};
+                    for (const key in given)
+                        if (Object.prototype.hasOwnProperty.call(given, key))
+                            attrs[key] = target.model(given[key]);
+                    m.set_attr(attrs);
+                    break;
+                }
+                case 'L': {
+                    const items = e[3] || [];
+                    for (let i = 0; i < items.length; i++)
+                        if (items[i])
+                            m.set_or_push(i, target.model(items[i]));
+                    m.trim(items.length);
+                    break;
+                }
+                default:
+                    throw new AnswerError(`JSON answer: kind ${e[2]}`);
             }
-            default:
-                throw new AnswerError(`JSON answer: kind ${e[2]}`);
-        }
+        });
     }
     for (const c of list('c')) {
         if (!(c instanceof Array) || !isId(c[0]) || !isId(c[1]))
             throw new AnswerError('JSON answer: c');
-        target.callback(c[0], c[1], !!c[2]);
+        apply(() => target.callback(c[0], c[1], !!c[2]));
     }
     if (doc.p !== undefined)
-        target.poll(doc.p);
+        apply(() => target.poll(doc.p));
+    if (errors > 0) {
+        if (errors > 1)
+            console.error(`[hub] ${errors - 1} more entries of the answer failed`);
+        throw firstError;
+    }
     return missing;
 }
 //# sourceMappingURL=HubAnswer.js.map

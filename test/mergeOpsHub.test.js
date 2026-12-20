@@ -35,10 +35,10 @@ const os = require('os');
 const path = require('path');
 const { spinalCore, FileSystem, Model, Lst, Val } = require('..');
 if (process.env.SPINAL_REQUEST_FORMAT) FileSystem.request_format = process.env.SPINAL_REQUEST_FORMAT;
-const { Hub, skip, sleep, freePort } = require('./realHub');
+const { Hub, skip, skipBefore, sleep, freePort } = require('./realHub');
 
 const realExit = process.exit;
-describe('merge ops, with a real hub', { skip, timeout: 240000 }, () => {
+describe('merge ops, with a real hub', { skip: skipBefore('4.5.0'), timeout: 240000 }, () => {
   let dir, hub;
   const run = (args) =>
     new Promise((resolve, reject) =>

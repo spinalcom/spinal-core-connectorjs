@@ -135,7 +135,9 @@ class Model {
                 f._models.splice(mi, 1);
         }
         else {
-            for (const process of this._processes) {
+            // a copy : unbind takes them out of this._processes (the one after each was skipped, a function bound twice
+            // stayed bound ; bug hunt 2026-12-19, round 12)
+            for (const process of this._processes.slice()) {
                 if (process instanceof BindProcess_1.BindProcess && process.f === f)
                     this.unbind(process);
             }
@@ -396,7 +398,11 @@ class Model {
         for (const key of this._attribute_names) {
             tmp[key] = this[key].deep_copy();
         }
-        const res = new ModelProcessManager_1.ModelProcessManager._def[ModelProcessManager_1.ModelProcessManager.get_object_class(this)]();
+        // the registered class of its type ; a model of a type not registered (or whose class can't be built without
+        // arguments) is copied with its own class (bug hunt 2026-12-19, round 12)
+        const named = ModelProcessManager_1.ModelProcessManager._def[ModelProcessManager_1.ModelProcessManager.get_object_class(this)];
+        const ctor = named !== undefined && this instanceof named ? named : this.constructor;
+        const res = new ctor();
         res.set_attr(tmp);
         return res;
     }
@@ -523,21 +529,36 @@ class Model {
         if (change_level === 2 && this._server_id != null) {
             FileSystem_1.FileSystem.signal_change(this);
         }
-        // register this as a modified model
-        ModelProcessManager_1.ModelProcessManager._modlist.set(this.model_id, this);
-        // do the same thing for the parents
-        if (this._date_last_modification <= ModelProcessManager_1.ModelProcessManager._counter) {
-            this._date_last_modification =
-                ModelProcessManager_1.ModelProcessManager._counter + change_level;
-            const par = this._par;
-            if (par !== undefined) {
-                if (Array.isArray(par)) {
-                    for (let i = 0; i < par.length; i++)
-                        par[i]._signal_change(1);
+        // this, then its parents, theirs... in the order of a recursive walk, without recursion: a chain of 10,000 models
+        // and more overflowed the stack, the change was dropped half-way (bug hunt 2026-12-19, round 13). A class that
+        // redefines _signal_change has it called, as before
+        const base = Model.prototype._signal_change;
+        const stack = [];
+        let m = this;
+        let level = change_level;
+        for (;;) {
+            // register this as a modified model
+            ModelProcessManager_1.ModelProcessManager._modlist.set(m.model_id, m);
+            // do the same thing for the parents
+            if (m._date_last_modification <= ModelProcessManager_1.ModelProcessManager._counter) {
+                m._date_last_modification = ModelProcessManager_1.ModelProcessManager._counter + level;
+                const par = m._par;
+                if (par !== undefined) {
+                    if (Array.isArray(par)) {
+                        for (let i = par.length - 1; i >= 0; i--)
+                            stack.push(par[i]);
+                    }
+                    else
+                        stack.push(par);
                 }
-                else
-                    par._signal_change(1);
             }
+            let next;
+            while ((next = stack.pop()) !== undefined && next._signal_change !== base)
+                next._signal_change(1);
+            if (next === undefined)
+                break;
+            m = next;
+            level = 1;
         }
         // start if not done a timer
         return ModelProcessManager_1.ModelProcessManager._need_sync_processes();
