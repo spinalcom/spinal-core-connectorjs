@@ -390,6 +390,40 @@ describe('batches of changes', { skip, timeout: 180000 }, () => {
     }
   });
 
+  it('counts a change as pending until the hub answered it, the tab asks before closing meanwhile', async () => {
+    assert.ok(await settled());
+    assert.equal(FileSystem.hasPendingChanges(), false);
+    const event = { prevented: false, preventDefault() { this.prevented = true; } };
+    assert.equal(FileSystem._on_before_unload(event), false);
+    assert.equal(event.prevented, false);
+    proxy.delayMs = 1500;
+    try {
+      // a load in flight is no change
+      const loading = new Promise((resolve) => conn.load_ptr(root._server_id, resolve));
+      await sleep(200);
+      assert.equal(FileSystem.hasPendingChanges(), false);
+      await loading;
+      root.label.set('saved before the tab closed');
+      // waiting for the debounce
+      assert.equal(FileSystem.hasPendingChanges(), true);
+      assert.equal(FileSystem._on_before_unload(event), true);
+      assert.equal(event.prevented, true);
+      assert.equal(event.returnValue, '');
+      // sent at once by the handler, not answered yet
+      await sleep(300);
+      assert.equal(FileSystem._objects_to_send.size, 0);
+      assert.equal(FileSystem.hasPendingChanges(), true);
+      FileSystem.confirm_close = false;
+      assert.equal(FileSystem._on_before_unload({}), false);
+      FileSystem.confirm_close = true;
+      assert.ok(await until(() => !FileSystem.hasPendingChanges(), 10000), 'still pending once answered');
+    } finally {
+      proxy.delayMs = 0;
+      FileSystem.confirm_close = true;
+    }
+    assert.equal(await reader.str(root.label._server_id), 'saved before the tab closed');
+  });
+
   it('never gave up', () => {
     assert.deepEqual(failures, []);
   });

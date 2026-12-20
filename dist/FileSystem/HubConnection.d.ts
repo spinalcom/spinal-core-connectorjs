@@ -33,6 +33,8 @@ export declare class HubConnection {
     private lastResync;
     private readonly hubUrl;
     private retryDelay;
+    /** the wait after the last refusal of the credentials (0: none since the last session opened) */
+    private loginDelay;
     private retryAt;
     private retryTimer;
     private failingSince;
@@ -43,6 +45,7 @@ export declare class HubConnection {
     private sessionWaiters;
     private generation;
     private reopening;
+    private openingIdled;
     private resyncing;
     private closed;
     private readonly inFlight;
@@ -63,6 +66,15 @@ export declare class HubConnection {
     private pendingLoads;
     private deferring;
     private deferred;
+    private probing;
+    private probeTimer;
+    private changesInFlight;
+    private hubNumbersPolls;
+    private pollAck;
+    private nextPollAck;
+    private lastPollNumber;
+    private requestSession;
+    private requestNumber;
     /**
      * @param {FileSystem} fs
      * @param {(string | number)} [userid] with password, opens the new sessions
@@ -74,6 +86,8 @@ export declare class HubConnection {
     writesCommands(): boolean;
     /** true while the hub does not answer : see defer */
     isDeferring(): boolean;
+    /** changes left and not answered yet, or a batch of changes the hub did not answer waits to be sent again */
+    hasUnsavedChanges(): boolean;
     /** the models loaded back after a new session are answered with their state on the hub */
     isResyncing(): boolean;
     /**
@@ -124,6 +138,23 @@ export declare class HubConnection {
         data: HubAnswer;
         afterEval: () => (() => void) | undefined;
     }>;
+    /**
+     * the number of the next request of the session (request-ids). Counted from a random start for each session: two
+     * programs on one session (connectWithSessionId with the session of another program, a page reloaded keeping its
+     * session) both counted from 1, and the hub answered the request n of the second with the kept answer of the request
+     * n of the first, running nothing (bug hunt 2026-12-19, round 5)
+     */
+    private nextRequestNumber;
+    /**
+     * While the hub does not answer, the changes wait (deferring) for its next answer, the long poll's most of the time.
+     * The hub holds a long poll up to 30 s: behind a NAT, firewall or load balancer that resets a connection idle for
+     * less than that, every long poll was reset, the hub never answered one, and the changes of the program never left
+     * (bug hunt 2026-12-19, H04-1); after a mere blip they waited for the next change pushed. When changes wait, an empty
+     * request asks the hub whether it answers: then they leave at once.
+     */
+    private probeIfWaiting;
+    /** asks the hub with an empty request: true when it knows the session, false when it refuses it, undefined when it does not say */
+    private sessionKnown;
     /** called by FileSystem.signal_change for every local change */
     onLocalChange(model: Model): void;
     /** called by FileSystem.before_change before a local change of a model of the hub */
@@ -210,7 +241,9 @@ export declare class HubConnection {
      * a browser.
      */
     private giveUp;
-    /** grows the wait before the next attempt, returns it */
+    /** the wait after a refusal of the credentials: login_retry_delay, doubled at each one up to login_retry_max_delay */
+    private loginDelayNext;
+    /** grows the wait before the next attempt (at least atLeast ms), returns it */
     private backOff;
     private scheduleRetry;
     /** records a failure, logs the first one of an outage then every LOG_INTERVAL */
@@ -220,4 +253,12 @@ export declare class HubConnection {
      * A POST of commands, or the long poll of a session (method get, the session in place of a body)
      */
     private request;
+    /**
+     * A numbered POST (request-ids) that moves no byte for FileSystem.stuck_request_timeout is sent again with its
+     * number on a new connection, the first one kept (bug hunt 2026-12-19, H01-5): on a connection that died without a
+     * reset (NAT, Wi-Fi switch, a gateway restarted) it waited send_timeout (10 min) and every later change behind it.
+     * The hub answers the copy with the answer of the first run (it ran), runs it (it never came), or says the first
+     * still runs (503 request_running: waited again). The first answer that comes is taken, the other request aborted.
+     */
+    private postWithCopies;
 }

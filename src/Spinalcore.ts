@@ -177,6 +177,14 @@ export class spinalCore {
    * @return {*}  {Promise<void>}
    * @memberof spinalCore
    */
+  /**
+   * whether the directory item x is the file named name: an item without name (a File whose attributes the hub
+   * lost, see the bug hunt 2026-12-19 round 12) is skipped, it made every store and load of its directory throw
+   */
+  static _named(x: File, name: string): boolean {
+    return x != null && x.name !== undefined && x.name !== null && typeof x.name.get === 'function' && x.name.get() === name;
+  }
+
   public static async store(
     fs: FileSystem,
     model: Model,
@@ -220,7 +228,7 @@ export class spinalCore {
     const home_dir = FileSystem.get_inst()._home_dir;
     try {
       const dir = await fs.load_or_make_dir(home_dir + path);
-      const file = dir.detect((x: File): boolean => x.name.get() === file_name);
+      const file = dir.detect((x: File): boolean => spinalCore._named(x, file_name));
       if (file != null) dir.remove(file);
       if (typeof optionOrCb === 'function') {
         dir.add_file(file_name, model, fileOption);
@@ -293,7 +301,7 @@ export class spinalCore {
     const home_dir = FileSystem.get_inst()._home_dir;
     const current_dir = await fs.load_or_make_dir(`${home_dir}${path}`);
     const file: File<T> | TiffFile<T> = current_dir.detect(
-      (x: File): boolean => x.name.get() === file_name
+      (x: File): boolean => spinalCore._named(x, file_name)
     );
     if (file) return file.load();
     throw new Error('File not Found');
@@ -351,7 +359,7 @@ export class spinalCore {
           return callback_error();
         } else {
           const file = current_dir.detect(
-            (x: File): boolean => x.name.get() === file_name
+            (x: File): boolean => spinalCore._named(x, file_name)
           );
           if (file != null) {
             return file.load((data: T, err: boolean): void => {

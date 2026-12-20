@@ -170,6 +170,27 @@ export class FileSystem {
    */
   public static send_timeout: number = 600000;
   /**
+   * ms without a byte either way after which a request sending data to a hub that numbers the requests
+   * (request-ids) is sent again with its number on a new connection, the first one kept: a connection that died
+   * without a reset (NAT, Wi-Fi switch) held every later change for send_timeout. The hub answers the copy with the
+   * answer of the first run, or runs it if the first never came, or says the first still runs. 0: never
+   * @static
+   * @type {number}
+   * @default 15000
+   * @memberof FileSystem
+   */
+  public static stuck_request_timeout: number = 15000;
+  /**
+   * ms after which a long poll that moved no byte is given up and sent again, with a hub that numbers its long poll
+   * answers (it answers within 30 s, and sends again what the client did not confirm): on a connection that died without
+   * a reset it waited poll_timeout (2 min), no push came meanwhile (bug hunt 2026-12-19, round 7). 0: never
+   * @static
+   * @type {number}
+   * @default 45000
+   * @memberof FileSystem
+   */
+  public static poll_idle_timeout: number = 45000;
+  /**
    * failed attempts in a row before the upload or the download of the file of a Path gives up (an attempt that
    * moved data starts a new count for a download)
    * @static
@@ -204,6 +225,23 @@ export class FileSystem {
    * @memberof FileSystem
    */
   public static reconnect_max_delay: number = 10000;
+  /**
+   * wait, in ms, before trying again after the hub refused the credentials (a wrong password does not become right
+   * by retrying at once: the hub may be fixed meanwhile). Doubles at each refusal up to login_retry_max_delay
+   * @static
+   * @type {number}
+   * @default 30000
+   * @memberof FileSystem
+   */
+  public static login_retry_delay: number = 30000;
+  /**
+   * longest wait, in ms, between two attempts after the hub refused the credentials
+   * @static
+   * @type {number}
+   * @default 900000 (15 minutes)
+   * @memberof FileSystem
+   */
+  public static login_retry_max_delay: number = 900000;
   /**
    * number of models loaded back per request once a new session is open
    * @static
@@ -244,6 +282,19 @@ export class FileSystem {
    * @memberof FileSystem
    */
   public static replay_window: number = 10000;
+  /**
+   * in a browser, the tab asks before it closes (or reloads, or leaves the page) while a change is not saved
+   * on the hub yet : a changed model not sent, a batch of changes not answered, a file being uploaded. The
+   * browser shows its own message. false : never ask
+   * @static
+   * @type {boolean}
+   * @default true
+   * @memberof FileSystem
+   */
+  public static confirm_close: boolean = true;
+  // files sent to the hub (PUT) and not answered yet
+  static _uploads_in_flight: number = 0;
+  private static _close_watched: boolean = false;
   /**
    * @static
    * @type {boolean}
@@ -312,7 +363,8 @@ export class FileSystem {
    * @type {{ [key: number]: Model }}
    * @memberof FileSystem
    */
-  public static _ptr_to_update: { [key: number]: Model } = {};
+  // the pointers written with the temporary id of their model, per id : one or several (bug hunt 2026-12-19, round 12)
+  public static _ptr_to_update: { [key: number]: Model | Model[] } = {};
   /**
    * objects waiting for a real _server_id
    * @static
@@ -328,6 +380,26 @@ export class FileSystem {
    * @memberof FileSystem
    */
   public static _models: ModelTable = new ModelTable();
+  /**
+   * Stand-ins of models an answer of the hub referred to (an attribute, a list item) that are not in memory: the
+   * hub thought the session had them (an answer with their creation lost on the way, bug hunt 2026-12-19, H03-1).
+   * The reference used to become an empty new Model, which the next write of the list or of the object sent to the
+   * hub as a new model in place of the real one (another program's item replaced by an empty one). A stand-in keeps
+   * the id of the real model: the list or object written refers to it; the stand-in itself is never written. Dropped
+   * once the hub sends the model (its creation).
+   */
+  static _stand_ins = new Map<number, Model>();
+  static _stand_in(server_id: number): Model {
+    let model = FileSystem._stand_ins.get(server_id);
+    if (model === undefined) {
+      model = new ModelProcessManager._def['Model']() as Model;
+      model._server_id = server_id;
+      (model as any)._hub_stand_in = true;
+      FileSystem._stand_ins.set(server_id, model);
+      console.warn(`[hub] an answer of the hub refers to model ${server_id}, not in memory: a stand-in keeps its place, never written`);
+    }
+    return model;
+  }
   /**
    * _server_id -> object : FileSystem._models seen as an object, for the
    * programs and the answers of the hub. Object.keys and for...in on it can't
@@ -622,6 +694,7 @@ export class FileSystem {
     this._num_inst = FileSystem._nb_insts++;
     // register this in FileSystem instances
     FileSystem._insts[this._num_inst] = this;
+    FileSystem._watch_close();
     // first, we need a session id fom the server
 
     if (!sessionId) {
@@ -702,6 +775,55 @@ export class FileSystem {
   public close(): void {
     this._hub.close();
     delete FileSystem._insts[this._num_inst];
+  }
+
+  /**
+   * true while a change is not saved on the hub yet : a changed model not sent, a batch of changes the hub
+   * has not answered (it waits to be sent again while the hub does not answer), a file being uploaded.
+   * False when no connection is open : nothing can be sent anymore
+   * @static
+   * @return {*}  {boolean}
+   * @memberof FileSystem
+   */
+  public static hasPendingChanges(): boolean {
+    let open = false;
+    for (const k in FileSystem._insts) {
+      open = true;
+      const hub = FileSystem._insts[k]._hub;
+      if (hub && hub.hasUnsavedChanges()) return true;
+    }
+    if (!open) return false;
+    return (
+      FileSystem._objects_to_send.size > 0 ||
+      FileSystem._uploads_in_flight > 0 ||
+      Object.keys(FileSystem._files_to_upload).length > 0
+    );
+  }
+
+  /** in a browser, once : the tab asks before closing while changes are not saved (confirm_close) */
+  private static _watch_close(): void {
+    if (FileSystem._close_watched || FileSystem.CONNECTOR_TYPE !== 'Browser') return;
+    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+    FileSystem._close_watched = true;
+    window.addEventListener('beforeunload', FileSystem._on_before_unload);
+  }
+
+  /**
+   * the beforeunload handler : asks the browser to confirm while changes are not saved, and sends what
+   * waits for the debounce right away, so that it may be saved while the browser asks
+   * @static
+   * @param {{ preventDefault?: () => void; returnValue?: any }} event
+   * @return {*}  {boolean} true when the browser is asked to confirm
+   * @memberof FileSystem
+   */
+  static _on_before_unload(event: { preventDefault?: () => void; returnValue?: any }): boolean {
+    if (!FileSystem.confirm_close || !FileSystem.hasPendingChanges()) return false;
+    FileSystem._have_model_changed_debounced.flush();
+    FileSystem._send_data_to_hub_debounced.flush();
+    if (event && typeof event.preventDefault === 'function') event.preventDefault();
+    // older browsers ask only when it is set ; every browser shows its own message
+    if (event) event.returnValue = '';
+    return true;
   }
 
   /**
@@ -1104,6 +1226,7 @@ export class FileSystem {
       }
       const _obj = FileSystem._create_model_by_name(className);
       if (sid != null && _obj != null) {
+        FileSystem._stand_ins.delete(sid);
         _obj._server_id = sid;
         FileSystem._models.set(sid, _obj);
         fresh.push(_obj);
@@ -1118,11 +1241,46 @@ export class FileSystem {
     };
     FileSystem._sig_server = false;
     try {
-      if (typeof responseText === 'string') eval(responseText);
-      else {
+      if (typeof responseText === 'string') {
+        // FSo[id] of a model not in memory: a stand-in (see _stand_in)
+        FileSystem._models.missing = FileSystem._stand_in;
+        // a statement of the hub that throws (a model whose set throws, a method a model of another kind lacks) no
+        // longer stops the rest of the answer (later values, temporary ids, callbacks: bug hunt 2026-12-19, round 14):
+        // the line of the statement that threw is read from the stack of the error (V8: Node, Chrome, Edge; Firefox),
+        // the statements after it are run; the first error is thrown after them, as for the binary and JSON answers.
+        // No line in the stack (another engine, not an Error): the rest is not run, as before. Nothing is added to an
+        // answer that runs through (a try per statement cost +45 % time and twice the memory on 400,000 statements)
+        const __errs: unknown[] = [];
+        const limit = (Error as any).stackTraceLimit;
+        try {
+          // the frame of the eval under the frames of the program's code
+          if (typeof limit === 'number' && limit < 200) (Error as any).stackTraceLimit = 200;
+          let statements: AnswerStatements | undefined;
+          let start = 0;
+          for (;;) {
+            try {
+              eval(statements === undefined ? responseText : statements.plain(start));
+              break;
+            } catch (error) {
+              __errs.push(error);
+              const line = evalLine(error);
+              if (statements === undefined) statements = new AnswerStatements(responseText);
+              const at = line === undefined ? -1 : statements.statementAt(line, start);
+              if (at < start || at + 1 >= statements.count() || __errs.length >= 10000) break;
+              start = at + 1;
+            }
+          }
+        } finally {
+          if (typeof limit === 'number') (Error as any).stackTraceLimit = limit;
+          FileSystem._models.missing = undefined;
+        }
+        if (__errs.length > 1) console.error(`[hub] ${__errs.length - 1} more statements of the answer failed`);
+        if (__errs.length > 0) throw __errs[0];
+      } else {
         const target: AnswerTarget = {
           create: _w,
-          model: (id) => FileSystem._models.get(id),
+          // what an attribute or a list item refers to: a stand-in when not in memory (see _stand_in)
+          model: (id) => FileSystem._models.get(id) ?? FileSystem._stand_in(id),
           callback: (cb, id, error) => {
             _c.push([cb, id, error]);
           },
@@ -1303,7 +1461,8 @@ export class FileSystem {
   /**
    * to be redefined to follow the connection to the hub : called on every
    * change of state (connecting, connected, disconnected, reconnecting,
-   * resyncing, closed). The default handler shows the popup in a browser and
+   * resyncing, refused, closed). refused : the hub refuses the credentials
+   * (wrong password...), not a network problem. The default handler shows the popup in a browser and
    * does nothing in Node, the connection logs its events itself.
    * @static
    * @memberof FileSystem
@@ -1317,6 +1476,8 @@ export class FileSystem {
     if (FileSystem.CONNECTOR_TYPE !== 'Browser' && !FileSystem.is_cordova) return;
     if (status.state === 'disconnected' || status.state === 'reconnecting') {
       FileSystem._onConnectionError(1);
+    } else if (status.state === 'refused') {
+      FileSystem._onConnectionError(5);
     } else if (status.state === 'connected' || status.state === 'resyncing') {
       FileSystem._onConnectionError(0);
     }
@@ -1331,6 +1492,9 @@ export class FileSystem {
    * - 2 = disconnection timeout
    * - 3 = Server went down Reinit everything
    * - 4 = Server down on connection
+   * - 5 = the server refuses the login (user or password), tried again
+   *       (only from the default onConnectionStateChange, never given to
+   *       onConnectionError)
    * @private
    * @static
    * @param {number} error_code
@@ -1351,6 +1515,13 @@ export class FileSystem {
         msg = 'Disconnected from the server, trying to reconnect...';
       } else {
         console.error('Disconnected from the server, trying to reconnect...');
+      }
+    } else if (error_code === 5) {
+      // a wrong password is not a lost connection
+      if (FileSystem.CONNECTOR_TYPE === 'Browser' || FileSystem.is_cordova) {
+        msg = 'The server refused the login (user or password), trying again...';
+      } else {
+        console.error('The server refused the login (user or password), trying again...');
       }
     } else if (error_code === 2 || error_code === 3 || error_code === 4) {
       if (FileSystem.CONNECTOR_TYPE === 'Browser' || FileSystem.is_cordova) {
@@ -1440,10 +1611,24 @@ export class FileSystem {
       }
       if (out.w) out.w.create(obj._server_id, ncl);
       else out.cre += `N ${obj._server_id} ${ncl} `;
-      // data
-      obj._get_fs_data(out);
+      // data. Past max_write_depth new models nested in one another, written after, from the top (_get_chan_data):
+      // a chain of new models some thousand deep overflowed the stack, and the change was dropped (bug hunt
+      // 2026-12-19, round 12)
+      if (out.deferred !== undefined && (out.depth || 0) >= FileSystem.max_write_depth) {
+        out.deferred.push(obj);
+      } else {
+        out.depth = (out.depth || 0) + 1;
+        try {
+          obj._get_fs_data(out);
+        } finally {
+          out.depth--;
+        }
+      }
     }
   }
+
+  /** new models nested in one another written by one call (see set_server_id_if_necessary) */
+  static max_write_depth = 200;
 
   /** the length of the changes written in a batch (bytes of the binary or JSON commands, or text) */
   static _written_size(out: IFsData): number {
@@ -1534,7 +1719,12 @@ export class FileSystem {
     const ptr = FileSystem._ptr_to_update[tmp_id];
     if (ptr != null) {
       delete FileSystem._ptr_to_update[tmp_id];
-      ptr.data.value = res;
+      // every pointer to the model : two of them written in one batch kept the temporary id in the first one
+      // (bug hunt 2026-12-19, round 12)
+      for (const p of Array.isArray(ptr) ? ptr : [ptr]) {
+        // not a pointer set to another model meanwhile
+        if (p.data.model == null || p.data.model === tmp) p.data.value = res;
+      }
     }
     FileSystem.signal_change(tmp);
     if (FileSystem._files_to_upload[tmp_id] != null && tmp.file != null) {
@@ -1545,12 +1735,38 @@ export class FileSystem {
     }
   }
 
+  private static _fallback_classes: Map<string, any> = new Map();
+
+  /** a plain model of the type name, for a registered class that can't be built without arguments */
+  private static _fallback_model(name: string, error: unknown): any {
+    let ctor = FileSystem._fallback_classes.get(name);
+    if (ctor === undefined) {
+      console.error(
+        `[hub] the class registered for the type "${name}" throws when built without arguments : its models are loaded as plain models of that type`,
+        error
+      );
+      ctor = class extends (ModelProcessManager._def['Model'] as any) {};
+      // its type, for the writes and FileSystem._is_instance_of
+      ctor._constructorName = name;
+      Object.defineProperty(ctor, 'name', { value: name });
+      FileSystem._fallback_classes.set(name, ctor);
+    }
+    return new ctor();
+  }
+
   private static _create_model_by_name(name: string): any {
     if (typeof name !== 'string') {
       return name; // for old spinalcore version
     }
     if (typeof ModelProcessManager._def[name] !== 'undefined') {
-      return new ModelProcessManager._def[name]();
+      try {
+        return new ModelProcessManager._def[name]();
+      } catch (error) {
+        // a class registered for the type that throws when built without arguments: the exception stopped the
+        // whole answer (every model after it, the callbacks of its loads, which never came) ; the model is kept as
+        // a plain model of that type instead (bug hunt 2026-12-19, round 12)
+        return FileSystem._fallback_model(name, error);
+      }
     }
     if (typeof ModelProcessManager.spinal[name] === 'undefined') {
       if (FileSystem.debug === true) {
@@ -1559,6 +1775,11 @@ export class FileSystem {
       ModelProcessManager.spinal[name] = new Function(
         `return class ${name} extends ModelProcessManager._def[\"Model\"] {}`
       )();
+      // its type: _constructorName was the one of Model (inherited), so get_object_class gave "Model": a type
+      // registered later did not match the instance, the next answer sending the model again (after a restart of
+      // the hub) built a new one in its place (the program's references and binds on the old one) ; deep_copy,
+      // File.model_type wrote "Model" (bug hunt 2026-12-19, round 12)
+      (ModelProcessManager.spinal[name] as any)._constructorName = name;
       return new ModelProcessManager.spinal[name]();
     }
     return new ModelProcessManager.spinal[name]();
@@ -1642,16 +1863,43 @@ export class FileSystem {
    * @return {*}  {IFsData}
    * @memberof FileSystem
    */
+  /** what a batch holds so far (see _out_rollback) */
+  private static _out_mark(out: IFsData): any {
+    return { cre: out.cre.length, mod: out.mod.length, registered: out.registered.length, later: out.later.length, w: out.w !== undefined ? out.w.mark() : undefined, };
+  }
+
+  /** takes back what was written in a batch since mark: its new models forget their temporary id */
+  private static _out_rollback(out: IFsData, mark: any): void {
+    out.cre = out.cre.slice(0, mark.cre);
+    out.mod = out.mod.slice(0, mark.mod);
+    for (const model of out.registered.splice(mark.registered)) {
+      const tmp = model._server_id;
+      if (tmp == null || FileSystem._tmp_objects[tmp] !== model) continue;
+      delete FileSystem._tmp_objects[tmp];
+      delete FileSystem._ptr_to_update[tmp];
+      delete FileSystem._files_to_upload[tmp];
+      model._server_id = undefined;
+    }
+    out.later.length = mark.later;
+    out.deferred.length = 0;
+    out.depth = 0;
+    if (out.w !== undefined && mark.w !== undefined) out.w.rollback(mark.w);
+  }
+
   private static _get_chan_data(budget: number, writer?: CommandWriter): IFsData {
-    const out: IFsData = { cre: '', mod: '', budget, later: [], taken: [], registered: [], w: writer };
+    const out: IFsData = { cre: '', mod: '', budget, later: [], taken: [], registered: [], w: writer, deferred: [], depth: 0 };
     let nb_model = 0;
     for (const [id, model] of FileSystem._objects_to_send) {
       if (nb_model >= FileSystem.send_model_limit || FileSystem._written_size(out) >= budget) break;
       nb_model++;
       FileSystem._objects_to_send.delete(id);
+      // a stand-in of a model the hub has (see _stand_in): writing its empty state would empty the real model
+      if ((model as any)._hub_stand_in === true) continue;
       out.taken.push(model);
+      const mark = FileSystem._out_mark(out);
       try {
         model._get_fs_data(out);
+        while (out.deferred.length > 0) out.deferred.pop()._get_fs_data(out);
         if (FileSystem.replay_window > 0) {
           for (const k in FileSystem._insts) {
             const hub = FileSystem._insts[k]._hub;
@@ -1659,7 +1907,11 @@ export class FileSystem {
           }
         }
       } catch (error) {
-        // the others are sent : a model that can't be written stopped every change after it
+        // the others are sent : a model that can't be written stopped every change after it. What it wrote is taken
+        // back: a command written in part made the whole batch malformed (refused by the hub; 2.7 then threw reading
+        // it back, the changes after it waited for ever), and its new models forget their temporary id (bug hunt
+        // 2026-12-19, round 12)
+        FileSystem._out_rollback(out, mark);
         console.error(
           `[hub] a ${ModelProcessManager.get_object_class(model)} cannot be sent to the hub, its change is dropped`,
           error
@@ -1725,4 +1977,69 @@ function share_command(server_id: number, share_type: number, targetName: string
 function readResyncHashes(): 'off' | 'check' | 'on' {
   const env = typeof process !== 'undefined' && process.env ? process.env.SPINAL_RESYNC_HASHES : undefined;
   return env === 'check' || env === 'on' ? env : 'off';
+}
+
+/**
+ * the statements of the JavaScript of an answer of the hub (bug hunt 2026-12-19, round 14): one starts a line with
+ * FSo[, _w(, _c., var or FileSystem.; the lines of a set_attr and the tmp. lines of a list go with the one before.
+ * plain(i): the text from statement i, after the declaration of FSo and dUriC; statementAt: the statement of a line
+ * of that text
+ */
+export class AnswerStatements {
+  private static readonly START = /(^|\n)(?=FSo\[|_w\(|_c\.|var |FileSystem\.)/g;
+  private readonly starts: number[] = [0];
+  private readonly lines: number[] = [1]; // the line of each start in the text (from 1)
+  private readonly head: string;
+  constructor(private readonly text: string) {
+    const re = AnswerStatements.START;
+    re.lastIndex = 0;
+    let line = 1;
+    let counted = 0;
+    for (let m = re.exec(text); m !== null; m = re.exec(text)) {
+      if (!m[1]) {
+        if (m.index === re.lastIndex) re.lastIndex++;
+        continue;
+      }
+      const at = m.index + 1;
+      for (let i = text.indexOf('\n', counted); i !== -1 && i < at; i = text.indexOf('\n', i + 1)) {
+        line++;
+        counted = i + 1;
+      }
+      this.starts.push(at);
+      this.lines.push(line);
+    }
+    const first = text.slice(0, this.starts.length > 1 ? this.starts[1] - 1 : text.length);
+    this.head = /^var FSo=[^\n]*$/.test(first) ? first : '';
+  }
+  count(): number {
+    return this.starts.length;
+  }
+  plain(start: number): string {
+    return (start > 0 && this.head ? `${this.head}\n` : '') + this.text.slice(this.starts[start]);
+  }
+  /** the statement at line (from 1) of plain(start); -1 for the declaration */
+  statementAt(line: number, start: number): number {
+    const withHead = start > 0 && this.head !== '';
+    if (withHead && line === 1) return -1;
+    const original = line - (withHead ? 2 : 1) + this.lines[start];
+    let lo = start;
+    let hi = this.lines.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (this.lines[mid] <= original) lo = mid;
+      else hi = mid - 1;
+    }
+    return lo;
+  }
+}
+
+/** the line (from 1) of the eval'd answer a thrown error comes from, read from its stack; undefined when unknown */
+function evalLine(error: any): number | undefined {
+  const stack = error && typeof error.stack === 'string' ? (error.stack as string) : '';
+  // V8: "at eval (eval at f (file:1:2), <anonymous>:LINE:COL)"; Firefox: "file line 1 > eval:LINE:COL"; the last
+  // one is the eval of the answer (an eval of the program's code it called comes before)
+  let found: number | undefined;
+  const re = /(?:\(eval at [^\n]*<anonymous>:(\d+):\d+\)| > eval:(\d+):\d+)/g;
+  for (let m = re.exec(stack); m !== null; m = re.exec(stack)) found = Number(m[1] || m[2]);
+  return found;
 }

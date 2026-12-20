@@ -160,6 +160,33 @@ export class CommandWriter {
     readonly addOp = false
   ) {}
 
+  /** the state of the batch, to take back what a model wrote when its write failed half-way (FileSystem._get_chan_data) */
+  mark(): any {
+    return {
+      cre: this.cre.length,
+      mod: this.mod.length,
+      creJ: this.creJ.length,
+      modJ: this.modJ.length,
+      named: this.named,
+      jsonSize: this.jsonSize,
+      fallbacks: this.fallbacks.length,
+    };
+  }
+
+  /** back to mark: the commands written since (a part of one made the batch malformed), the type names they defined */
+  rollback(mark: any): void {
+    this.cre.length = mark.cre;
+    this.mod.length = mark.mod;
+    for (const cmd of this.creJ.splice(mark.creJ)) this.jsonFallbacks.delete(cmd);
+    for (const cmd of this.modJ.splice(mark.modJ)) this.jsonFallbacks.delete(cmd);
+    if (this.named > mark.named) {
+      for (const name of Object.keys(this.names)) if (this.names[name] >= mark.named) delete this.names[name];
+      this.named = mark.named;
+    }
+    this.jsonSize = mark.jsonSize;
+    this.fallbacks.length = mark.fallbacks;
+  }
+
   /** bytes written so far (an estimate in JSON) : the budget of the batch */
   size(): number {
     return this.format === 'binary' ? this.cre.length + this.mod.length : this.jsonSize;
