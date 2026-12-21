@@ -201,7 +201,8 @@ describe('graph search, with a real hub', { skip, timeout: 300000 }, () => {
   }
 
   it('refuses a root the session never loaded, for a user who is not an admin', async () => {
-    await get(hub, '/get_new_account?e=graph@test&p=graph_pw&cp=graph_pw');
+    // since SpinalHub 4.3 an account is made with an admin's id and password
+    await get(hub, `/get_new_account?e=graph@test&p=graph_pw&cp=graph_pw&a=168&ap=${encodeURIComponent(hub.password)}`);
     const id = (await get(hub, '/get_user_id?u=graph@test&p=graph_pw')).split(' ')[0];
     const building = g.spatial.rels.get('PtrLst').get('hasGeographicBuilding').children[0];
     const out = await runReader(hub, id, 'graph_pw', 'rights', {
