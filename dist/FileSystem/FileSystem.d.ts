@@ -8,7 +8,7 @@ import type { Path } from './Models/Path';
 import type { RightsItem } from './Models/RightsItem';
 import { HubConnection } from './HubConnection';
 import { ModelTable } from './ModelTable';
-import { type AnswerFormat, type FoundMeta, type HubAnswer } from './HubAnswer';
+import { type AnswerFormat, type FoundData, type FoundMeta, type HubAnswer } from './HubAnswer';
 import { type RequestFormat } from './HubCommands';
 import { AxiosInstance } from 'axios';
 /** what lodash.debounce gives back, written here so that the type files of the connector need no lodash types */
@@ -305,7 +305,7 @@ export declare class FileSystem {
     /** the graph searches waiting for their answer (SpinalHub docs/feature-graph-search.md) */
     static _find_callbacks: Map<number, (answer: IFoundAnswer) => void>;
     /** the answer to a graph search (also called by the JavaScript answers) */
-    static _found(cb: number, status: number, truncated: boolean, visited: number, ids: number[], meta: FoundMeta[] | null): void;
+    static _found(cb: number, status: number, truncated: boolean, visited: number, ids: number[], meta: FoundMeta[] | null, extra?: FoundData): void;
     /**
      * @static
      * @type {[string, SpinalLoadCallBack<Model>][]}
@@ -689,10 +689,16 @@ export declare class FileSystem {
      * { equals | contains, caseInsensitive }), info ({ key: exact value }, up to 4), maxDepth, limit (10,000 by
      * default, 100,000 at most), with (['id', 'name', 'type']: those info texts of each node found, in meta).
      *
+     * Node query (a hub naming graph-search-data, SpinalHub 4.6.6 alpha): data (the item of each node found, as the
+     * API v2 node reads of spinal-organ-api-server give it: info, attributes, element, parentDynamicId; in items), filter
+     * (the API v2 filter: { 'info.key' | 'attributes.category.label' | 'dynamicId': value or { eq, ne, gt, gte, lt, lte,
+     * exists } }), offset (matches skipped), count (walk on past the page to count the matches: matched). Rejects with
+     * code 'failed' when the hub met a node the API's code could not read (an HTTP 500 there).
+     *
      * Rejects with a GraphSearchError: code 'unsupported' when the hub does not name graph-search in PowerBy (an older
      * hub: walking the graph on the client is the caller's choice), 'refused' (root or context not loaded by the
-     * session), 'unknown' (no such root or context), 'bad-query', 'timeout' (no answer within options.timeout ms,
-     * FileSystem.find_timeout by default: 60 s).
+     * session), 'unknown' (no such root or context), 'bad-query' (the reason of the hub in the message for a node query),
+     * 'failed', 'timeout' (no answer within options.timeout ms, FileSystem.find_timeout by default: 60 s).
      */
     find_nodes(root: Model | number, query?: IFindQuery, options?: IFindOptions): Promise<IFindResult>;
     private _find_nodes;
@@ -979,6 +985,37 @@ export declare class AnswerStatements {
     /** the statement at line (from 1) of plain(start); -1 for the declaration */
     statementAt(line: number, start: number): number;
 }
+/**
+ * the data of each node found (SpinalHub docs/feature-graph-search.md, "Node query"): the API v2 node reads of
+ * spinal-organ-api-server (getNodeData), same texts and same rules
+ */
+export interface IFindData {
+    /** the fields of info: true (all), false (none), 'staticId,name,metadata.unit,samples.0' (dot paths, staticId or id
+     * for info.id); default 'staticId,name,type,color,icon,virtual,bimFileId,dbid' (those present) */
+    info?: boolean | string;
+    /** the categorised attributes: true (all), false (none, default), 'Spatial/area,Spatial/volume,Technical' */
+    attributes?: boolean | string;
+    /** each attribute as { value, lastModification } (add-attributes-modification-date) */
+    attributesDate?: boolean;
+    /** the fields of the node's element: true (all), false (none, default), dot paths as info */
+    element?: boolean | string;
+    /** parentDynamicId: the node the walk came from (the root has none) */
+    parent?: boolean;
+}
+/** the item of a node found by a node query: INodeItem of the API v2 */
+export interface IFoundItem {
+    dynamicId: number;
+    parentDynamicId?: number;
+    info?: {
+        [key: string]: any;
+    };
+    attributes?: {
+        [category: string]: {
+            [label: string]: any;
+        };
+    };
+    element?: any;
+}
 /** the query of FileSystem.find_nodes (SpinalHub docs/feature-graph-search.md) */
 export interface IFindQuery {
     /** follow only the relations and children of this context: a SpinalContext, its server id or its info.id */
@@ -1005,6 +1042,19 @@ export interface IFindQuery {
     limit?: number;
     /** the info texts of each node found to give in meta */
     with?: ('id' | 'name' | 'type')[];
+    /** node query: the item of each node found (in items); true for the defaults */
+    data?: IFindData | true;
+    /** node query: the conditions of the API v2 filter, ANDed: { 'info.virtual': false, 'attributes.Spatial.area':
+     * { gte: 20 }, dynamicId: { gt: 1000 } }, or its JSON text */
+    filter?: {
+        [field: string]: string | number | boolean | {
+            [op: string]: string | number | boolean;
+        };
+    } | string;
+    /** node query: matches skipped (after the filters) before the first one answered */
+    offset?: number;
+    /** node query: walk on past the page to count every match (matched) */
+    count?: boolean;
 }
 /** the options of one FileSystem.find_nodes */
 export interface IFindOptions {
@@ -1020,6 +1070,10 @@ export interface IFindResult {
     truncated: boolean;
     /** the nodes the hub walked */
     visited: number;
+    /** node query: the matches met (those skipped by offset included; all of them with count, unless truncated) */
+    matched?: number;
+    /** node query with data: one item per id */
+    items?: IFoundItem[];
 }
 interface IFoundAnswer {
     status: number;
@@ -1027,13 +1081,14 @@ interface IFoundAnswer {
     visited: number;
     ids: number[];
     meta: FoundMeta[] | null;
+    extra?: FoundData;
 }
 /**
- * why FileSystem.find_nodes failed: code 'unsupported' (an older hub), 'refused', 'unknown', 'bad-query' or 'timeout'
- * (no answer of the hub in time)
+ * why FileSystem.find_nodes failed: code 'unsupported' (an older hub), 'refused', 'unknown', 'bad-query', 'failed' (a
+ * node the API v2 code could not read, node query) or 'timeout' (no answer of the hub in time)
  */
 export declare class GraphSearchError extends Error {
-    code: 'unsupported' | 'refused' | 'unknown' | 'bad-query' | 'timeout';
-    constructor(code: 'unsupported' | 'refused' | 'unknown' | 'bad-query' | 'timeout', message: string);
+    code: 'unsupported' | 'refused' | 'unknown' | 'bad-query' | 'failed' | 'timeout';
+    constructor(code: 'unsupported' | 'refused' | 'unknown' | 'bad-query' | 'failed' | 'timeout', message: string);
 }
 export {};

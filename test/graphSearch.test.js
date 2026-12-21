@@ -75,6 +75,36 @@ describe('graph search: answers and command', () => {
     assert.throws(() => applyJson({ v: 1, f: [[7, 0, 0, 1, [1], [{ name: 2 }]]] }, target), /JSON answer: f/);
   });
 
+  it('decodes the found_data operation (node query) in binary, JSON and JavaScript', () => {
+    const calls = [];
+    const target = { found: (...a) => calls.push(a) };
+    const items = JSON.stringify([{ dynamicId: 8, info: { name: 'Salle é' } }, { dynamicId: 12 }]);
+    // cb 7, status 0, truncated + items, 30 walked, 5 matched, ids 8 and 12, the items, no message
+    const bytes = [22, ...uv(7), 0, 1 | 16, ...uv(30), ...uv(5), ...uv(2), ...uv(8), ...uv(12)];
+    bytes.push(...uv(utf8(items).length), ...utf8(items), 0);
+    // cb 9, status 4, no items, a message
+    bytes.push(22, ...uv(9), 4, 0, ...uv(3), ...uv(1), ...uv(0), ...uv(utf8('a category without a name').length),
+      ...utf8('a category without a name'));
+    applyBinary(new Uint8Array([1, ...bytes]), target);
+    assert.deepEqual(calls, [
+      [7, 0, true, 30, [8, 12], null, { matched: 5, message: '', data: JSON.parse(items) }],
+      [9, 4, false, 3, [], null, { matched: 1, message: 'a category without a name' }],
+    ]);
+    calls.length = 0;
+    applyJson({ v: 1, f: [[7, 0, 0, 30, [8], null, { matched: 1, data: [{ dynamicId: 8 }], message: '' }],
+      [9, 1, 0, 0, [], null, { matched: 0, message: 'Unsupported filter field: x' }]] }, target);
+    assert.deepEqual(calls, [
+      [7, 0, false, 30, [8], null, { matched: 1, data: [{ dynamicId: 8 }], message: '' }],
+      [9, 1, false, 0, [], null, { matched: 0, message: 'Unsupported filter field: x' }],
+    ]);
+    assert.throws(() => applyJson({ v: 1, f: [[7, 0, 0, 1, [1], null, { matched: 1 }]] }, target), /JSON answer: f/);
+    assert.throws(() => applyJson({ v: 1, f: [[7, 0, 0, 1, [1], null]] }, target), /JSON answer: f/);
+    let got;
+    FileSystem._find_callbacks.set(78, (a) => (got = a));
+    FileSystem._found(78, 0, false, 3, [4], null, { matched: 1, data: [{ dynamicId: 4 }], message: '' });
+    assert.deepEqual(got.extra, { matched: 1, data: [{ dynamicId: 4 }], message: '' });
+  });
+
   it('writes F in binary (28) and JSON as the hub reads them', () => {
     const query = { types: ['geographicRoom'], name: { contains: 'é' } };
     const word = encodeURIComponent(JSON.stringify(query));
@@ -113,6 +143,29 @@ describe('graph search: answers and command', () => {
     }
   };
   const cbOf = (cmd) => Number(/^F (\d+) /.exec(cmd)[1]);
+
+  it('node query: refused without graph-search-data; items, matched and the reasons of the hub', () =>
+    withoutChannel(async () => {
+      const old = searcher();
+      await assert.rejects(old.find_nodes(8, { data: true }), (e) => e.code === 'unsupported' && /graph-search-data/.test(e.message));
+      assert.equal(old.sent.length, 0);
+      const conn = searcher();
+      conn._hub_features = ['graph-search', 'graph-search-data'];
+      const found = conn.find_nodes(8, { data: { info: 'name' }, filter: { 'info.name': { exists: true } }, offset: 1 });
+      await sleep(5);
+      assert.deepEqual(JSON.parse(decodeURIComponent(/^F \d+ 8 (\S+) /.exec(conn.sent[0])[1])),
+        { data: { info: 'name' }, filter: { 'info.name': { exists: true } }, offset: 1 });
+      FileSystem._found(cbOf(conn.sent[0]), 0, false, 4, [12], null, { matched: 2, data: [{ dynamicId: 12, info: { name: 'B' } }], message: '' });
+      assert.deepEqual(await found, { ids: [12], truncated: false, visited: 4, matched: 2, items: [{ dynamicId: 12, info: { name: 'B' } }] });
+      const bad = conn.find_nodes(8, { filter: { x: 1 } });
+      await sleep(5);
+      FileSystem._found(cbOf(conn.sent[1]), 1, false, 0, [], null, { matched: 0, message: 'Unsupported filter field: x' });
+      await assert.rejects(bad, (e) => e.code === 'bad-query' && /: Unsupported filter field: x$/.test(e.message));
+      const failed = conn.find_nodes(8, { data: { attributes: 'true' } });
+      await sleep(5);
+      FileSystem._found(cbOf(conn.sent[2]), 4, false, 3, [], null, { matched: 1, message: 'a category without a name' });
+      await assert.rejects(failed, (e) => e.code === 'failed' && /a category without a name$/.test(e.message));
+    }));
 
   it('rejects with code timeout when the hub does not answer in time, and forgets the search', () =>
     withoutChannel(async () => {
@@ -217,6 +270,8 @@ describe('graph search, with a real hub', { skip, timeout: 300000 }, () => {
     [g.graph, { limit: 7 }],
     [g.spatial, { context: g.spatial, limit: 1 }],
     [g.spatial, { context: g.spatial, types: 'BIMObject' }],
+    // a node query (graph-search-data): same ids, the items decoded in each answer format
+    [g.spatial, { context: g.spatial, types: 'geographicRoom', data: true }],
   ];
   const wire = (q) => {
     const out = { ...q };
@@ -259,6 +314,26 @@ describe('graph search, with a real hub', { skip, timeout: 300000 }, () => {
       assert.deepEqual(out.again, [true, true], 'loaded models given again without a request');
     });
   }
+
+  it('node query: the item of each node found, filtered and paged by the hub', async () => {
+    const rooms = walk(g.spatial, { context: g.spatial, types: 'geographicRoom' }).nodes;
+    const q = { context: g.spatial.model, types: 'geographicRoom', data: { info: 'name,type', parent: true }, offset: 2, limit: 5, count: true };
+    const res = await conn.find_nodes(g.spatial.model, q);
+    const page = rooms.slice(2, 7);
+    assert.deepEqual(res.ids, page.map((n) => n.model._server_id));
+    assert.equal(res.matched, rooms.length);
+    assert.equal(res.truncated, false);
+    assert.deepEqual(res.items.map((i) => i.info), page.map((n) => ({ name: n.name, type: n.type })));
+    res.items.forEach((item, i) => {
+      assert.equal(item.dynamicId, res.ids[i]);
+      assert.ok(item.parentDynamicId > 0);
+    });
+    const name = rooms[3].name;
+    const f = await conn.find_nodes(g.spatial.model, { context: g.spatial.model, types: 'geographicRoom', filter: { 'info.name': name } });
+    assert.deepEqual(f.ids, rooms.filter((n) => n.name === name).map((n) => n.model._server_id));
+    assert.equal(f.items, undefined);
+    await assert.rejects(conn.find_nodes(g.spatial.model, { filter: { x: 1 } }), (e) => e.code === 'bad-query' && /Unsupported filter field: x$/.test(e.message));
+  });
 
   it('refuses a root the session never loaded, for a user who is not an admin', async () => {
     // since SpinalHub 4.3 an account is made with an admin's id and password

@@ -71,9 +71,29 @@ export interface AnswerTarget {
   seriesTexts?(cb: number, more: boolean, values: (number | string)[]): void;
   /**
    * graph search (F, SpinalHub docs/feature-graph-search.md): status 0 done, 1 bad query, 2 unknown root or context,
-   * 3 root or context not loaded by the session; the server ids found, and their info texts when asked
+   * 3 root or context not loaded by the session, 4 a node the API v2 code could not read (node query); the server ids
+   * found, and their info texts when asked; for a node query (data, filter, offset, count) the matches met, the items
+   * and the reason of a failure (found_data, SpinalHub 4.6.6 alpha with graph-search-data)
    */
-  found?(cb: number, status: number, truncated: boolean, visited: number, ids: number[], meta: FoundMeta[] | null): void;
+  found?(
+    cb: number,
+    status: number,
+    truncated: boolean,
+    visited: number,
+    ids: number[],
+    meta: FoundMeta[] | null,
+    extra?: FoundData
+  ): void;
+}
+
+/** what a node query adds to the answer of a graph search */
+export interface FoundData {
+  /** the matches met by the walk, those skipped by offset included (all of them with count, unless truncated) */
+  matched: number;
+  /** one item per id, when data was asked */
+  data?: any[];
+  /** why the query failed (status 1 or 4), '' otherwise */
+  message: string;
 }
 
 /** the info texts of a node found by a graph search, those asked only */
@@ -464,6 +484,39 @@ export function applyBinary(data: Uint8Array, target: AnswerTarget): number {
         if (target.found) target.found(cb, status, (flags & 1) !== 0, visited, ids, meta);
         break;
       }
+      case 22: {
+        const cb = uv();
+        const status = u8();
+        const flags = u8();
+        const visited = uv();
+        const matched = uv();
+        const ids: number[] = [];
+        for (let n = uv(); n > 0; n--) ids.push(uv());
+        let meta: FoundMeta[] | null = null;
+        if (flags & 14) {
+          meta = [];
+          for (let i = 0; i < ids.length; i++) {
+            const m: FoundMeta = {};
+            for (let k = 0; k < 3; k++) if (flags & (2 << k)) m[FOUND_KEYS[k]] = str();
+            meta.push(m);
+          }
+        }
+        let data: any[] | undefined;
+        if (flags & 16) {
+          const text = str();
+          try {
+            data = JSON.parse(text);
+          } catch (error) {
+            fail('items of a node query');
+          }
+          if (!(data instanceof Array)) fail('items of a node query');
+        }
+        const message = str();
+        const extra: FoundData = { matched, message };
+        if (data !== undefined) extra.data = data;
+        if (target.found) target.found(cb, status, (flags & 1) !== 0, visited, ids, meta, extra);
+        break;
+      }
       default:
         fail(`unknown operation ${op}`);
     }
@@ -552,12 +605,27 @@ export function applyJson(doc: any, target: AnswerTarget): number {
   for (const f of list('f')) {
     const metaOk = (m: any): boolean =>
       m === undefined ||
+      (m === null && f.length === 7) ||
       (m instanceof Array &&
         m.every((x: any) => x !== null && typeof x === 'object' && FOUND_KEYS.every((k) => x[k] === undefined || typeof x[k] === 'string')));
     if (!(f instanceof Array) || !isId(f[0]) || !isId(f[1]) || !isId(f[3]) || !(f[4] instanceof Array) || !f[4].every(isId) || !metaOk(f[5])) {
       throw new AnswerError('JSON answer: f');
     }
-    if (target.found) target.found(f[0], f[1], !!f[2], f[3], f[4], f[5] === undefined ? null : f[5]);
+    const x = f[6];
+    if (
+      x !== undefined &&
+      (x === null || typeof x !== 'object' || !isId(x.matched) || typeof x.message !== 'string' ||
+        (x.data !== undefined && !(x.data instanceof Array)))
+    ) {
+      throw new AnswerError('JSON answer: f');
+    }
+    const extra: FoundData | undefined =
+      x === undefined ? undefined : x.data === undefined ? { matched: x.matched, message: x.message } : x;
+    const meta = f[5] == null ? null : f[5];
+    if (target.found) {
+      if (extra === undefined) target.found(f[0], f[1], !!f[2], f[3], f[4], meta);
+      else target.found(f[0], f[1], !!f[2], f[3], f[4], meta, extra);
+    }
   }
   for (const t of list('tf')) {
     const values = t instanceof Array ? numbers(t[1]) : null;

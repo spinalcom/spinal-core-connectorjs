@@ -41,7 +41,7 @@ import type { RightsItem } from './Models/RightsItem';
 import { HubConnection } from './HubConnection';
 import { ModelTable } from './ModelTable';
 import { uploadPath } from './PathTransfer';
-import { applyBinary, applyJson, type AnswerFormat, type AnswerTarget, type FoundMeta, type HubAnswer } from './HubAnswer';
+import { applyBinary, applyJson, type AnswerFormat, type AnswerTarget, type FoundData, type FoundMeta, type HubAnswer } from './HubAnswer';
 import { CommandWriter, type RequestFormat } from './HubCommands';
 
 import axios, { AxiosInstance } from 'axios';
@@ -376,12 +376,15 @@ export class FileSystem {
     truncated: boolean,
     visited: number,
     ids: number[],
-    meta: FoundMeta[] | null
+    meta: FoundMeta[] | null,
+    extra?: FoundData
   ): void {
     const f = FileSystem._find_callbacks.get(cb);
     if (f === undefined) return;
     FileSystem._find_callbacks.delete(cb);
-    FileSystem._safely(() => f({ status, truncated, visited, ids, meta }));
+    const answer: IFoundAnswer = { status, truncated, visited, ids, meta };
+    if (extra !== undefined) answer.extra = extra;
+    FileSystem._safely(() => f(answer));
   }
   /**
    * @static
@@ -1078,10 +1081,16 @@ export class FileSystem {
    * { equals | contains, caseInsensitive }), info ({ key: exact value }, up to 4), maxDepth, limit (10,000 by
    * default, 100,000 at most), with (['id', 'name', 'type']: those info texts of each node found, in meta).
    *
+   * Node query (a hub naming graph-search-data, SpinalHub 4.6.6 alpha): data (the item of each node found, as the
+   * API v2 node reads of spinal-organ-api-server give it: info, attributes, element, parentDynamicId; in items), filter
+   * (the API v2 filter: { 'info.key' | 'attributes.category.label' | 'dynamicId': value or { eq, ne, gt, gte, lt, lte,
+   * exists } }), offset (matches skipped), count (walk on past the page to count the matches: matched). Rejects with
+   * code 'failed' when the hub met a node the API's code could not read (an HTTP 500 there).
+   *
    * Rejects with a GraphSearchError: code 'unsupported' when the hub does not name graph-search in PowerBy (an older
    * hub: walking the graph on the client is the caller's choice), 'refused' (root or context not loaded by the
-   * session), 'unknown' (no such root or context), 'bad-query', 'timeout' (no answer within options.timeout ms,
-   * FileSystem.find_timeout by default: 60 s).
+   * session), 'unknown' (no such root or context), 'bad-query' (the reason of the hub in the message for a node query),
+   * 'failed', 'timeout' (no answer within options.timeout ms, FileSystem.find_timeout by default: 60 s).
    */
   public find_nodes(root: Model | number, query: IFindQuery = {}, options: IFindOptions = {}): Promise<IFindResult> {
     return this._find_nodes(root, query, options);
@@ -1098,6 +1107,14 @@ export class FileSystem {
       throw new GraphSearchError(
         'unsupported',
         `find_nodes: the hub (SpinalHub ${version}) has no graph search: it needs a hub naming "graph-search" in PowerBy (SpinalHub 4.6.6 alpha and later)`
+      );
+    }
+    const nodeQuery = NODE_QUERY_KEYS.some((k) => (query as any)[k] !== undefined);
+    if (nodeQuery && !this._hub_has('graph-search-data')) {
+      const version = this._hub_version ? this._hub_version.join('.') : 'unknown';
+      throw new GraphSearchError(
+        'unsupported',
+        `find_nodes: the hub (SpinalHub ${version}) has no node query (data, filter, offset, count): it needs a hub naming "graph-search-data" in PowerBy (SpinalHub 4.6.6 alpha)`
       );
     }
     const rootId = hubId(root);
@@ -1133,17 +1150,25 @@ export class FileSystem {
       this.send(`F ${cb} ${rootId} ${encodeURIComponent(JSON.stringify(wire))} `);
     });
     if (answer.status !== 0) {
-      const code = answer.status === 1 ? 'bad-query' : answer.status === 2 ? 'unknown' : 'refused';
+      const code =
+        answer.status === 1 ? 'bad-query' : answer.status === 2 ? 'unknown' : answer.status === 3 ? 'refused' : 'failed';
       const why =
         answer.status === 1
           ? 'the hub refused the query'
           : answer.status === 2
           ? 'no such root or context on the hub'
-          : 'the root (or the context) is not loaded by this session';
-      throw new GraphSearchError(code, `find_nodes: ${why}`);
+          : answer.status === 3
+          ? 'the root (or the context) is not loaded by this session'
+          : 'a node found could not be read as the API v2 reads it';
+      const reason = answer.extra && answer.extra.message ? `: ${answer.extra.message}` : '';
+      throw new GraphSearchError(code, `find_nodes: ${why}${reason}`);
     }
     const res: IFindResult = { ids: answer.ids, truncated: answer.truncated, visited: answer.visited };
     if (answer.meta !== null) res.meta = answer.meta;
+    if (answer.extra !== undefined) {
+      res.matched = answer.extra.matched;
+      if (answer.extra.data !== undefined) res.items = answer.extra.data;
+    }
     return res;
   }
 
@@ -1464,8 +1489,8 @@ export class FileSystem {
           seriesValues: (cb, more, values) => FileSystem._ts_values(cb, more, values),
           seriesFigures: (cb, values) => FileSystem._ts_figures(cb, values),
           seriesTexts: (cb, more, values) => FileSystem._ts_texts(cb, more, values),
-          found: (cb, status, truncated, visited, ids, meta) =>
-            FileSystem._found(cb, status, truncated, visited, ids, meta),
+          found: (cb, status, truncated, visited, ids, meta, extra) =>
+            FileSystem._found(cb, status, truncated, visited, ids, meta, extra),
           seq: (id, n) => {
             if (fromPush && this._hub) this._hub.notePushed?.(id);
             if (order === undefined) return;
@@ -2225,6 +2250,36 @@ function hubId(m: Model | number): number | undefined {
   return typeof id === 'number' && id > 0 && id % 4 === 0 ? id : undefined;
 }
 
+/** the fields of a query that make it a node query (graph-search-data) */
+const NODE_QUERY_KEYS = ['data', 'filter', 'offset', 'count'];
+
+/**
+ * the data of each node found (SpinalHub docs/feature-graph-search.md, "Node query"): the API v2 node reads of
+ * spinal-organ-api-server (getNodeData), same texts and same rules
+ */
+export interface IFindData {
+  /** the fields of info: true (all), false (none), 'staticId,name,metadata.unit,samples.0' (dot paths, staticId or id
+   * for info.id); default 'staticId,name,type,color,icon,virtual,bimFileId,dbid' (those present) */
+  info?: boolean | string;
+  /** the categorised attributes: true (all), false (none, default), 'Spatial/area,Spatial/volume,Technical' */
+  attributes?: boolean | string;
+  /** each attribute as { value, lastModification } (add-attributes-modification-date) */
+  attributesDate?: boolean;
+  /** the fields of the node's element: true (all), false (none, default), dot paths as info */
+  element?: boolean | string;
+  /** parentDynamicId: the node the walk came from (the root has none) */
+  parent?: boolean;
+}
+
+/** the item of a node found by a node query: INodeItem of the API v2 */
+export interface IFoundItem {
+  dynamicId: number;
+  parentDynamicId?: number;
+  info?: { [key: string]: any };
+  attributes?: { [category: string]: { [label: string]: any } };
+  element?: any;
+}
+
 /** the query of FileSystem.find_nodes (SpinalHub docs/feature-graph-search.md) */
 export interface IFindQuery {
   /** follow only the relations and children of this context: a SpinalContext, its server id or its info.id */
@@ -2245,6 +2300,15 @@ export interface IFindQuery {
   limit?: number;
   /** the info texts of each node found to give in meta */
   with?: ('id' | 'name' | 'type')[];
+  /** node query: the item of each node found (in items); true for the defaults */
+  data?: IFindData | true;
+  /** node query: the conditions of the API v2 filter, ANDed: { 'info.virtual': false, 'attributes.Spatial.area':
+   * { gte: 20 }, dynamicId: { gt: 1000 } }, or its JSON text */
+  filter?: { [field: string]: string | number | boolean | { [op: string]: string | number | boolean } } | string;
+  /** node query: matches skipped (after the filters) before the first one answered */
+  offset?: number;
+  /** node query: walk on past the page to count every match (matched) */
+  count?: boolean;
 }
 
 /** the options of one FileSystem.find_nodes */
@@ -2262,6 +2326,10 @@ export interface IFindResult {
   truncated: boolean;
   /** the nodes the hub walked */
   visited: number;
+  /** node query: the matches met (those skipped by offset included; all of them with count, unless truncated) */
+  matched?: number;
+  /** node query with data: one item per id */
+  items?: IFoundItem[];
 }
 
 interface IFoundAnswer {
@@ -2270,14 +2338,15 @@ interface IFoundAnswer {
   visited: number;
   ids: number[];
   meta: FoundMeta[] | null;
+  extra?: FoundData;
 }
 
 /**
- * why FileSystem.find_nodes failed: code 'unsupported' (an older hub), 'refused', 'unknown', 'bad-query' or 'timeout'
- * (no answer of the hub in time)
+ * why FileSystem.find_nodes failed: code 'unsupported' (an older hub), 'refused', 'unknown', 'bad-query', 'failed' (a
+ * node the API v2 code could not read, node query) or 'timeout' (no answer of the hub in time)
  */
 export class GraphSearchError extends Error {
-  constructor(public code: 'unsupported' | 'refused' | 'unknown' | 'bad-query' | 'timeout', message: string) {
+  constructor(public code: 'unsupported' | 'refused' | 'unknown' | 'bad-query' | 'failed' | 'timeout', message: string) {
     super(message);
     this.name = 'GraphSearchError';
   }

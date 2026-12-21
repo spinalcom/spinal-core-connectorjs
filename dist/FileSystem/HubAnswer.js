@@ -456,6 +456,46 @@ function applyBinary(data, target) {
                     target.found(cb, status, (flags & 1) !== 0, visited, ids, meta);
                 break;
             }
+            case 22: {
+                const cb = uv();
+                const status = u8();
+                const flags = u8();
+                const visited = uv();
+                const matched = uv();
+                const ids = [];
+                for (let n = uv(); n > 0; n--)
+                    ids.push(uv());
+                let meta = null;
+                if (flags & 14) {
+                    meta = [];
+                    for (let i = 0; i < ids.length; i++) {
+                        const m = {};
+                        for (let k = 0; k < 3; k++)
+                            if (flags & (2 << k))
+                                m[FOUND_KEYS[k]] = str();
+                        meta.push(m);
+                    }
+                }
+                let data;
+                if (flags & 16) {
+                    const text = str();
+                    try {
+                        data = JSON.parse(text);
+                    }
+                    catch (error) {
+                        fail('items of a node query');
+                    }
+                    if (!(data instanceof Array))
+                        fail('items of a node query');
+                }
+                const message = str();
+                const extra = { matched, message };
+                if (data !== undefined)
+                    extra.data = data;
+                if (target.found)
+                    target.found(cb, status, (flags & 1) !== 0, visited, ids, meta, extra);
+                break;
+            }
             default:
                 fail(`unknown operation ${op}`);
         }
@@ -554,13 +594,26 @@ function applyJson(doc, target) {
     }
     for (const f of list('f')) {
         const metaOk = (m) => m === undefined ||
+            (m === null && f.length === 7) ||
             (m instanceof Array &&
                 m.every((x) => x !== null && typeof x === 'object' && FOUND_KEYS.every((k) => x[k] === undefined || typeof x[k] === 'string')));
         if (!(f instanceof Array) || !isId(f[0]) || !isId(f[1]) || !isId(f[3]) || !(f[4] instanceof Array) || !f[4].every(isId) || !metaOk(f[5])) {
             throw new AnswerError('JSON answer: f');
         }
-        if (target.found)
-            target.found(f[0], f[1], !!f[2], f[3], f[4], f[5] === undefined ? null : f[5]);
+        const x = f[6];
+        if (x !== undefined &&
+            (x === null || typeof x !== 'object' || !isId(x.matched) || typeof x.message !== 'string' ||
+                (x.data !== undefined && !(x.data instanceof Array)))) {
+            throw new AnswerError('JSON answer: f');
+        }
+        const extra = x === undefined ? undefined : x.data === undefined ? { matched: x.matched, message: x.message } : x;
+        const meta = f[5] == null ? null : f[5];
+        if (target.found) {
+            if (extra === undefined)
+                target.found(f[0], f[1], !!f[2], f[3], f[4], meta);
+            else
+                target.found(f[0], f[1], !!f[2], f[3], f[4], meta, extra);
+        }
     }
     for (const t of list('tf')) {
         const values = t instanceof Array ? numbers(t[1]) : null;

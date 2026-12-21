@@ -280,6 +280,28 @@ loaded), `unknown` (no such root or context), `bad-query` or `timeout`: no answe
 coming later is ignored). `truncated` says the limit, or the budget of the hub (2 s or 2 million nodes walked by
 default), stopped the walk early. Details: SpinalHub docs/feature-graph-search.md.
 
+**Node query.** A hub naming `graph-search-data` (SpinalHub 4.6.6 alpha, review) also answers the data of each node
+found, filtered and paged, as the API v2 node reads of spinal-organ-api-server give them (`getNodeData`,
+`filterNodes`): no node is loaded by the client.
+
+```js
+const { ids, items, matched, truncated } = await conn.find_nodes(building, {
+  context: spatialContext,
+  relations: ['hasGeographicFloor', 'hasGeographicRoom'],
+  minDepth: 2, maxDepth: 2,          // the rooms of the floors of the building
+  data: { info: 'name,area', attributes: 'Spatial', attributesDate: false, element: 'false', parent: true },
+  filter: { 'attributes.Spatial.area': { gte: 20 } }, // the API's filter (object or JSON text)
+  offset: 0, limit: 200,             // a page of the API
+  // count: true walks past the page to count every match in matched
+});
+// items: [{ dynamicId, parentDynamicId, info: { name, area }, attributes: { Spatial: { area: '25' } } }, ...]
+```
+
+The texts of `data` are the API's query parameters (`info`, `attributes`, `element`, `add-attributes-modification-date`).
+On a hub without the feature a node query rejects with `unsupported` before sending anything; `bad-query` carries the
+API's 400 message (`Unsupported filter field: info.x`), and `failed` its 500 (a node its code cannot read: a category
+without a name...).
+
 ## Models in memory
 
 A program keeps every model it loaded from the hub. Since 2.5.27 it can keep

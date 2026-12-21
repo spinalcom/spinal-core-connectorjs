@@ -25,7 +25,7 @@
 import { spinalCore } from './Spinalcore';
 
 export * from './FileSystem/FileSystem';
-export type { FoundMeta } from './FileSystem/HubAnswer';
+export type { FoundData, FoundMeta } from './FileSystem/HubAnswer';
 export * from './FileSystem/ModelTable';
 export * from './FileSystem/PathTransfer';
 export * from './FileSystem/Models/Directory';

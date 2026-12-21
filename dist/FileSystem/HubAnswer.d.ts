@@ -46,9 +46,20 @@ export interface AnswerTarget {
     seriesTexts?(cb: number, more: boolean, values: (number | string)[]): void;
     /**
      * graph search (F, SpinalHub docs/feature-graph-search.md): status 0 done, 1 bad query, 2 unknown root or context,
-     * 3 root or context not loaded by the session; the server ids found, and their info texts when asked
+     * 3 root or context not loaded by the session, 4 a node the API v2 code could not read (node query); the server ids
+     * found, and their info texts when asked; for a node query (data, filter, offset, count) the matches met, the items
+     * and the reason of a failure (found_data, SpinalHub 4.6.6 alpha with graph-search-data)
      */
-    found?(cb: number, status: number, truncated: boolean, visited: number, ids: number[], meta: FoundMeta[] | null): void;
+    found?(cb: number, status: number, truncated: boolean, visited: number, ids: number[], meta: FoundMeta[] | null, extra?: FoundData): void;
+}
+/** what a node query adds to the answer of a graph search */
+export interface FoundData {
+    /** the matches met by the walk, those skipped by offset included (all of them with count, unless truncated) */
+    matched: number;
+    /** one item per id, when data was asked */
+    data?: any[];
+    /** why the query failed (status 1 or 4), '' otherwise */
+    message: string;
 }
 /** the info texts of a node found by a graph search, those asked only */
 export interface FoundMeta {
