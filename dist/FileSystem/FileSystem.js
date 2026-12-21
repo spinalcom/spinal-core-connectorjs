@@ -455,12 +455,14 @@ class FileSystem {
      *
      * Rejects with a GraphSearchError: code 'unsupported' when the hub does not name graph-search in PowerBy (an older
      * hub: walking the graph on the client is the caller's choice), 'refused' (root or context not loaded by the
-     * session), 'unknown' (no such root or context), 'bad-query'.
+     * session), 'unknown' (no such root or context), 'bad-query', 'timeout' (no answer within options.timeout ms,
+     * FileSystem.find_timeout by default: 60 s).
      */
-    find_nodes(root, query = {}) {
-        return this._find_nodes(root, query);
+    find_nodes(root, query = {}, options = {}) {
+        return this._find_nodes(root, query, options);
     }
-    async _find_nodes(root, query) {
+    async _find_nodes(root, query, options) {
+        var _a;
         // the features of the hub come with its first answer
         const startedAt = Date.now();
         while (this._hub_version === null && Date.now() - startedAt < FileSystem._callback_wait_timeout) {
@@ -489,9 +491,22 @@ class FileSystem {
             else
                 throw new GraphSearchError('unknown', 'find_nodes: the context is not on the hub yet');
         }
-        const answer = await new Promise((resolve) => {
+        const timeout = (_a = options.timeout) !== null && _a !== void 0 ? _a : FileSystem.find_timeout;
+        const answer = await new Promise((resolve, reject) => {
             const cb = FileSystem._nb_callbacks++;
-            FileSystem._find_callbacks.set(cb, resolve);
+            let timer;
+            if (timeout > 0) {
+                timer = setTimeout(() => {
+                    // the callback goes: an answer coming later is ignored (_found)
+                    FileSystem._find_callbacks.delete(cb);
+                    reject(new GraphSearchError('timeout', `find_nodes: no answer from the hub within ${timeout} ms`));
+                }, timeout);
+            }
+            FileSystem._find_callbacks.set(cb, (a) => {
+                if (timer !== undefined)
+                    clearTimeout(timer);
+                resolve(a);
+            });
             FileSystem._send_chan();
             this.send(`F ${cb} ${rootId} ${encodeURIComponent(JSON.stringify(wire))} `);
         });
@@ -1614,6 +1629,17 @@ FileSystem.transfer_retries = 8;
  */
 FileSystem.transfer_stall_timeout = 60000;
 /**
+ * ms find_nodes waits for the answer of the hub once the search is sent, 0 to wait forever (FindOptions.timeout for
+ * one search). The hub stops its walk after 2 s by default and answers with the next answer of the session (or of
+ * the long poll); a request without an answer is sent again after stuck_request_timeout. The search then rejects
+ * with a GraphSearchError of code 'timeout', and an answer coming later is ignored
+ * @static
+ * @type {number}
+ * @default 60000
+ * @memberof FileSystem
+ */
+FileSystem.find_timeout = 60000;
+/**
  * while the file of a Path is sent, path.remaining is updated at most every upload_progress_interval ms (each
  * update is a change sent to the hub), 0 to set it only once the upload is done
  * @static
@@ -1995,7 +2021,10 @@ function hubId(m) {
     const id = m ? m._server_id : undefined;
     return typeof id === 'number' && id > 0 && id % 4 === 0 ? id : undefined;
 }
-/** why FileSystem.find_nodes failed: code 'unsupported' (an older hub), 'refused', 'unknown' or 'bad-query' */
+/**
+ * why FileSystem.find_nodes failed: code 'unsupported' (an older hub), 'refused', 'unknown', 'bad-query' or 'timeout'
+ * (no answer of the hub in time)
+ */
 class GraphSearchError extends Error {
     constructor(code, message) {
         super(message);

@@ -170,6 +170,17 @@ export declare class FileSystem {
      */
     static transfer_stall_timeout: number;
     /**
+     * ms find_nodes waits for the answer of the hub once the search is sent, 0 to wait forever (FindOptions.timeout for
+     * one search). The hub stops its walk after 2 s by default and answers with the next answer of the session (or of
+     * the long poll); a request without an answer is sent again after stuck_request_timeout. The search then rejects
+     * with a GraphSearchError of code 'timeout', and an answer coming later is ignored
+     * @static
+     * @type {number}
+     * @default 60000
+     * @memberof FileSystem
+     */
+    static find_timeout: number;
+    /**
      * while the file of a Path is sent, path.remaining is updated at most every upload_progress_interval ms (each
      * update is a change sent to the hub), 0 to set it only once the upload is done
      * @static
@@ -680,9 +691,10 @@ export declare class FileSystem {
      *
      * Rejects with a GraphSearchError: code 'unsupported' when the hub does not name graph-search in PowerBy (an older
      * hub: walking the graph on the client is the caller's choice), 'refused' (root or context not loaded by the
-     * session), 'unknown' (no such root or context), 'bad-query'.
+     * session), 'unknown' (no such root or context), 'bad-query', 'timeout' (no answer within options.timeout ms,
+     * FileSystem.find_timeout by default: 60 s).
      */
-    find_nodes(root: Model | number, query?: IFindQuery): Promise<IFindResult>;
+    find_nodes(root: Model | number, query?: IFindQuery, options?: IFindOptions): Promise<IFindResult>;
     private _find_nodes;
     /**
      * Loads the models of these server ids, all in the next request (one l command each; through the long poll when
@@ -994,6 +1006,11 @@ export interface IFindQuery {
     /** the info texts of each node found to give in meta */
     with?: ('id' | 'name' | 'type')[];
 }
+/** the options of one FileSystem.find_nodes */
+export interface IFindOptions {
+    /** ms to wait for the answer of the hub, 0 to wait forever: FileSystem.find_timeout (60 s) by default */
+    timeout?: number;
+}
 export interface IFindResult {
     /** server ids of the nodes found, in the order of the walk (breadth first, the root first) */
     ids: number[];
@@ -1011,9 +1028,12 @@ interface IFoundAnswer {
     ids: number[];
     meta: FoundMeta[] | null;
 }
-/** why FileSystem.find_nodes failed: code 'unsupported' (an older hub), 'refused', 'unknown' or 'bad-query' */
+/**
+ * why FileSystem.find_nodes failed: code 'unsupported' (an older hub), 'refused', 'unknown', 'bad-query' or 'timeout'
+ * (no answer of the hub in time)
+ */
 export declare class GraphSearchError extends Error {
-    code: 'unsupported' | 'refused' | 'unknown' | 'bad-query';
-    constructor(code: 'unsupported' | 'refused' | 'unknown' | 'bad-query', message: string);
+    code: 'unsupported' | 'refused' | 'unknown' | 'bad-query' | 'timeout';
+    constructor(code: 'unsupported' | 'refused' | 'unknown' | 'bad-query' | 'timeout', message: string);
 }
 export {};

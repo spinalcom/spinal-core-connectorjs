@@ -216,6 +216,17 @@ export class FileSystem {
    */
   public static transfer_stall_timeout: number = 60000;
   /**
+   * ms find_nodes waits for the answer of the hub once the search is sent, 0 to wait forever (FindOptions.timeout for
+   * one search). The hub stops its walk after 2 s by default and answers with the next answer of the session (or of
+   * the long poll); a request without an answer is sent again after stuck_request_timeout. The search then rejects
+   * with a GraphSearchError of code 'timeout', and an answer coming later is ignored
+   * @static
+   * @type {number}
+   * @default 60000
+   * @memberof FileSystem
+   */
+  public static find_timeout: number = 60000;
+  /**
    * while the file of a Path is sent, path.remaining is updated at most every upload_progress_interval ms (each
    * update is a change sent to the hub), 0 to set it only once the upload is done
    * @static
@@ -1069,13 +1080,14 @@ export class FileSystem {
    *
    * Rejects with a GraphSearchError: code 'unsupported' when the hub does not name graph-search in PowerBy (an older
    * hub: walking the graph on the client is the caller's choice), 'refused' (root or context not loaded by the
-   * session), 'unknown' (no such root or context), 'bad-query'.
+   * session), 'unknown' (no such root or context), 'bad-query', 'timeout' (no answer within options.timeout ms,
+   * FileSystem.find_timeout by default: 60 s).
    */
-  public find_nodes(root: Model | number, query: IFindQuery = {}): Promise<IFindResult> {
-    return this._find_nodes(root, query);
+  public find_nodes(root: Model | number, query: IFindQuery = {}, options: IFindOptions = {}): Promise<IFindResult> {
+    return this._find_nodes(root, query, options);
   }
 
-  private async _find_nodes(root: Model | number, query: IFindQuery): Promise<IFindResult> {
+  private async _find_nodes(root: Model | number, query: IFindQuery, options: IFindOptions): Promise<IFindResult> {
     // the features of the hub come with its first answer
     const startedAt = Date.now();
     while (this._hub_version === null && Date.now() - startedAt < FileSystem._callback_wait_timeout) {
@@ -1102,9 +1114,21 @@ export class FileSystem {
       else if (ctx && ctx.info && ctx.info.id && typeof ctx.info.id.get === 'function') wire.context = ctx.info.id.get();
       else throw new GraphSearchError('unknown', 'find_nodes: the context is not on the hub yet');
     }
-    const answer = await new Promise<IFoundAnswer>((resolve) => {
+    const timeout = options.timeout ?? FileSystem.find_timeout;
+    const answer = await new Promise<IFoundAnswer>((resolve, reject) => {
       const cb = FileSystem._nb_callbacks++;
-      FileSystem._find_callbacks.set(cb, resolve);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      if (timeout > 0) {
+        timer = setTimeout((): void => {
+          // the callback goes: an answer coming later is ignored (_found)
+          FileSystem._find_callbacks.delete(cb);
+          reject(new GraphSearchError('timeout', `find_nodes: no answer from the hub within ${timeout} ms`));
+        }, timeout);
+      }
+      FileSystem._find_callbacks.set(cb, (a: IFoundAnswer): void => {
+        if (timer !== undefined) clearTimeout(timer);
+        resolve(a);
+      });
       FileSystem._send_chan();
       this.send(`F ${cb} ${rootId} ${encodeURIComponent(JSON.stringify(wire))} `);
     });
@@ -2223,6 +2247,12 @@ export interface IFindQuery {
   with?: ('id' | 'name' | 'type')[];
 }
 
+/** the options of one FileSystem.find_nodes */
+export interface IFindOptions {
+  /** ms to wait for the answer of the hub, 0 to wait forever: FileSystem.find_timeout (60 s) by default */
+  timeout?: number;
+}
+
 export interface IFindResult {
   /** server ids of the nodes found, in the order of the walk (breadth first, the root first) */
   ids: number[];
@@ -2242,9 +2272,12 @@ interface IFoundAnswer {
   meta: FoundMeta[] | null;
 }
 
-/** why FileSystem.find_nodes failed: code 'unsupported' (an older hub), 'refused', 'unknown' or 'bad-query' */
+/**
+ * why FileSystem.find_nodes failed: code 'unsupported' (an older hub), 'refused', 'unknown', 'bad-query' or 'timeout'
+ * (no answer of the hub in time)
+ */
 export class GraphSearchError extends Error {
-  constructor(public code: 'unsupported' | 'refused' | 'unknown' | 'bad-query', message: string) {
+  constructor(public code: 'unsupported' | 'refused' | 'unknown' | 'bad-query' | 'timeout', message: string) {
     super(message);
     this.name = 'GraphSearchError';
   }

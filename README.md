@@ -275,8 +275,10 @@ const rooms = await conn.load_ptrs(ids); // one request; undefined for an id the
 The root (and a context given as a model or a server id) must be loaded by the session, unless the user is an admin.
 `find_nodes` rejects with a `GraphSearchError` whose `code` is `unsupported` on a hub without the feature (an older
 hub: walking the graph on the client stays possible, it is the caller's choice), `refused` (root or context not
-loaded), `unknown` (no such root or context) or `bad-query`. `truncated` says the limit, or the budget of the hub
-(2 s or 2 million nodes walked by default), stopped the walk early. Details: SpinalHub docs/feature-graph-search.md.
+loaded), `unknown` (no such root or context), `bad-query` or `timeout`: no answer within 60 s
+(`FileSystem.find_timeout`, or `find_nodes(root, query, { timeout: ms })` for one search, 0 to wait forever; an answer
+coming later is ignored). `truncated` says the limit, or the budget of the hub (2 s or 2 million nodes walked by
+default), stopped the walk early. Details: SpinalHub docs/feature-graph-search.md.
 
 ## Models in memory
 

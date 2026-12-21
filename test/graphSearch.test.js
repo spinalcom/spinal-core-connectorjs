@@ -93,6 +93,66 @@ describe('graph search: answers and command', () => {
     assert.deepEqual(got, { status: 0, truncated: true, visited: 3, ids: [4, 8], meta: [{ id: 'x' }, { id: 'y' }] });
     assert.equal(FileSystem._find_callbacks.has(77), false);
   });
+
+  // a FileSystem of a hub with graph search, whose commands are kept instead of sent
+  const searcher = () => {
+    const conn = Object.create(FileSystem.prototype);
+    conn._hub_version = [4, 6, 6];
+    conn._hub_features = ['graph-search'];
+    conn.sent = [];
+    conn.send = (cmd) => conn.sent.push(cmd);
+    return conn;
+  };
+  const withoutChannel = async (f) => {
+    const sendChan = FileSystem._send_chan;
+    FileSystem._send_chan = () => {};
+    try {
+      await f();
+    } finally {
+      FileSystem._send_chan = sendChan;
+    }
+  };
+  const cbOf = (cmd) => Number(/^F (\d+) /.exec(cmd)[1]);
+
+  it('rejects with code timeout when the hub does not answer in time, and forgets the search', () =>
+    withoutChannel(async () => {
+      const conn = searcher();
+      const started = Date.now();
+      await assert.rejects(conn.find_nodes(8, { types: ['room'] }, { timeout: 80 }), (e) => {
+        assert.ok(e instanceof GraphSearchError);
+        assert.equal(e.code, 'timeout');
+        assert.match(e.message, /80 ms/);
+        return true;
+      });
+      assert.ok(Date.now() - started >= 70);
+      const cb = cbOf(conn.sent[0]);
+      assert.equal(FileSystem._find_callbacks.has(cb), false);
+      FileSystem._found(cb, 0, false, 1, [8], null); // the answer coming later: ignored
+      // FileSystem.find_timeout is the default
+      const before = FileSystem.find_timeout;
+      FileSystem.find_timeout = 30;
+      try {
+        await assert.rejects(conn.find_nodes(8), { name: 'GraphSearchError', code: 'timeout' });
+      } finally {
+        FileSystem.find_timeout = before;
+      }
+    }));
+
+  it('resolves with an answer before the timeout, which no longer fires', () =>
+    withoutChannel(async () => {
+      const conn = searcher();
+      const found = conn.find_nodes(8, {}, { timeout: 100 });
+      await sleep(10);
+      FileSystem._found(cbOf(conn.sent[0]), 0, false, 2, [8, 12], null);
+      assert.deepEqual(await found, { ids: [8, 12], truncated: false, visited: 2 });
+      await sleep(150); // a timer left would reject a settled promise: nothing to see, but no callback either
+      assert.equal(FileSystem._find_callbacks.size, 0);
+      // 0: no timeout
+      const forever = conn.find_nodes(8, {}, { timeout: 0 });
+      await sleep(30);
+      FileSystem._found(cbOf(conn.sent[1]), 2, false, 0, [], null);
+      await assert.rejects(forever, { code: 'unknown' });
+    }));
 });
 
 const realExit = process.exit;
