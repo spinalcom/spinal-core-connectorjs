@@ -426,3 +426,45 @@ describe('spinalCore.version', () => {
     assert.equal(FileSystem.CONNECTOR, `spinal-core-connectorjs/${version}`);
   });
 });
+
+describe('equals() given something that is not a model', () => {
+  const others = [undefined, null, 5, 'x', true, {}, { a: 1 }, [], [1, 2]];
+
+  it('a model with attributes, a file, a path: not equal (it threw)', () => {
+    const models = [new Model({ a: 1 }), new Model(), new C.File('f', 0), new C.Path()];
+    for (const model of models) {
+      for (const other of others) assert.equal(model.equals(other), false, `${model.constructor.name} / ${JSON.stringify(other)}`);
+    }
+    // models are compared as before
+    assert.equal(new Model({ a: 1 }).equals(new Model({ a: 1 })), true);
+    assert.equal(new Model({ a: 1 }).equals(new Model({ a: 2 })), false);
+    assert.equal(new Model({ a: 1 }).equals(new Model({ b: 1 })), false);
+    assert.equal(new Model({ a: 1 }).equals(new Model({ a: 1, b: 1 })), false);
+    // a model of another copy of the library (no instanceof): by its attributes
+    const foreign = { _attribute_names: ['a'], a: new Val(1) };
+    assert.equal(new Model({ a: 1 }).equals(foreign), true);
+  });
+
+  it('a list: not equal to undefined or null (it threw), equal to an array of its values as before', () => {
+    for (const list of [new Lst(), new Lst([1, 2]), new C.Vec(), new Directory()]) {
+      assert.equal(list.equals(undefined), false);
+      assert.equal(list.equals(null), false);
+    }
+    assert.equal(new Lst([1, 2]).equals([1, 2]), true);
+    assert.equal(new Lst([1, 2]).equals([1, 3]), false);
+    assert.equal(new Lst([1, 2]).equals(new Lst([1, 2])), true);
+  });
+
+  it('a list of models asked for a value: not found (indexOf, contains and remove threw)', () => {
+    const [a, b] = [new Model({ a: 1 }), new Model({ a: 2 })];
+    const list = new Lst([a, b]);
+    for (const other of others) {
+      assert.equal(list.indexOf(other), -1);
+      assert.equal(list.contains(other), false);
+      list.remove(other);
+    }
+    assert.equal(list.length, 2);
+    assert.equal(list.indexOf(b), 1);
+    assert.equal(list.equals('ab'), false);
+  });
+});

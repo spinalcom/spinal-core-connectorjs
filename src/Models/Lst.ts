@@ -136,6 +136,8 @@ export class Lst<T extends Model = any> extends Model {
    * @memberof Lst
    */
   public equals(lst: Lst<T>): boolean {
+    // (undefined, null: it threw)
+    if (lst == null) return false;
     if (lst.length !== this.length) return false;
     for (let i = 0; i < this.length; i++) {
       if (!this[i].equals(lst[i])) return false;
