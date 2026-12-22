@@ -303,3 +303,75 @@ if (HC.classify) {
     });
   });
 }
+
+describe('loads', () => {
+  const conn = () => {
+    const fs = Object.create(FileSystem.prototype);
+    fs.sent = [];
+    fs.send = (cmd) => fs.sent.push(cmd);
+    return fs;
+  };
+  const withoutChannel = async (f) => {
+    const sendChan = FileSystem._send_chan;
+    FileSystem._send_chan = () => {};
+    try {
+      await f();
+    } finally {
+      FileSystem._send_chan = sendChan;
+    }
+  };
+
+  it('the callback of a load is forgotten once called (one was kept per load, for ever)', () =>
+    withoutChannel(async () => {
+      const fs = conn();
+      const before = Object.keys(FileSystem._callbacks).length;
+      const ids = [];
+      const got = [];
+      for (let i = 0; i < 50; i++) {
+        ids.push(newId());
+        fs.load_ptr(ids[i], (m, err) => got.push([m, err]));
+      }
+      const promised = fs.load_ptr(newId());
+      const missing = fs.load_ptr(newId(), (m, err) => got.push(['missing', m, err]));
+      const byPath = fs.load('/a/b', (m, err) => got.push(['path', m]));
+      assert.equal(fs.sent.length, 53);
+      assert.equal(Object.keys(FileSystem._callbacks).length, before + 53);
+      const cb = (cmd) => Number(/^[lL] (\d+) /.exec(cmd)[1]);
+      const idOf = (cmd) => Number(/^l \d+ (\d+) /.exec(cmd)[1]);
+      const lines = [];
+      for (const cmd of fs.sent.slice(0, 51)) lines.push(`_w(${idOf(cmd)},"Val");`, `_c.push([${cb(cmd)},${idOf(cmd)},false]);`);
+      lines.push(`_c.push([${cb(fs.sent[51])},0,true]);`);
+      lines.push(`_c.push([${cb(fs.sent[52])},${idOf(fs.sent[0])},false]);`);
+      apply(...lines);
+      assert.equal(got.length, 52);
+      assert.equal(got[0][0], FileSystem._models.get(ids[0]));
+      assert.equal((await promised)._server_id, idOf(fs.sent[50]));
+      assert.equal(Object.keys(FileSystem._callbacks).length, before);
+      // an answer sent again calls nothing
+      apply(`_c.push([${cb(fs.sent[0])},${idOf(fs.sent[0])},false]);`);
+      assert.equal(got.length, 52);
+    }));
+
+  it('load_ptr with a callback, of a model in memory or of 0, works where there is no setImmediate (a browser)', async () => {
+    const fs = conn();
+    const [known] = hubVals(1);
+    const immediate = globalThis.setImmediate;
+    const got = [];
+    delete globalThis.setImmediate;
+    try {
+      assert.equal(typeof setImmediate, 'undefined');
+      fs.load_ptr(known._server_id, (m) => got.push(m));
+      fs.load_ptr(0, (m) => got.push(m));
+      assert.equal(got.length, 0, 'called later, as before');
+    } finally {
+      globalThis.setImmediate = immediate;
+    }
+    await sleep(20);
+    assert.deepEqual(got, [known, undefined]);
+    // and with it, as before
+    fs.load_ptr(known._server_id, (m) => got.push(m));
+    await sleep(20);
+    assert.equal(got.length, 3);
+    assert.equal(fs.sent.length, 0);
+  });
+});

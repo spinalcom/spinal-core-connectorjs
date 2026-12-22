@@ -1810,7 +1810,9 @@ const ARGUMENTS: { [command: string]: number } = {
 function failLoads(batch: string): void {
   for (const nb of loadCallbacks(batch)) {
     const callback = FileSystem._callbacks[nb];
-    if (typeof callback === 'function') safely(() => callback(undefined, true), 'a load callback');
+    if (typeof callback !== 'function') continue;
+    delete FileSystem._callbacks[nb];
+    safely(() => callback(undefined, true), 'a load callback');
   }
 }
 

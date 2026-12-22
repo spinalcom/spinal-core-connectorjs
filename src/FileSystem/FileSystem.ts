@@ -1092,9 +1092,9 @@ export class FileSystem {
         FileSystem._nb_callbacks++;
       });
     }
-    if (!ptr) setImmediate((): void => callback(undefined));
+    if (!ptr) soon((): void => callback(undefined));
     else if (typeof FileSystem._models.get(ptr) !== 'undefined') {
-      setImmediate((): void => callback(<T>FileSystem._models.get(ptr)));
+      soon((): void => callback(<T>FileSystem._models.get(ptr)));
     } else {
       FileSystem._send_chan();
       this.send(`l ${FileSystem._nb_callbacks} ${ptr} `);
@@ -1577,6 +1577,8 @@ export class FileSystem {
       }
       const callback = FileSystem._callbacks[nbCb];
       if (typeof callback !== 'function') continue;
+      // answered: forgotten (every load left its callback here for the life of the program)
+      delete FileSystem._callbacks[nbCb];
       if (servId != 0 && typeof FileSystem._models.get(servId) === 'undefined') {
         // the model comes with a push of the channel not applied yet ; give
         // up after a while, so that the awaiting load does not hang forever
@@ -2206,6 +2208,12 @@ export class FileSystem {
 
 function share_command(server_id: number, share_type: number, targetName: string, file_name: string): string {
   return `h ${server_id} ${share_type} ${encodeURI(targetName)} ${encodeURI(file_name)} `;
+}
+
+/** calls f after the current task: setImmediate where there is one (Node), a 0 ms timer elsewhere (browsers have none) */
+function soon(f: () => void): void {
+  if (typeof setImmediate === 'function') setImmediate(f);
+  else setTimeout(f, 0);
 }
 
 /** FileSystem.resync_hashes from SPINAL_RESYNC_HASHES (Node), 'off' otherwise */
