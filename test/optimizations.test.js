@@ -538,3 +538,132 @@ describe('a big list', () => {
       assert.equal(FileSystem._objects_to_send.has(list.model_id), true);
     }));
 });
+
+describe('the states kept of a model changed in the replay window', () => {
+  /** a model of this type the hub knows, with this value: [the model, hubSends(value): the hub sends this value to the connection] */
+  function hubValue(fs, type, text) {
+    const id = newHubId();
+    const send = (valueText) =>
+      fs.send_data_eval(`var FSo=FileSystem._objects,dUriC=decodeURIComponent;\n_w(${id},"${type}");\nFSo[${id}].set(${valueText});\n`);
+    send(text);
+    return [FileSystem._models.get(id), send];
+  }
+  const written = (hub, model) => {
+    hub.onWritten(model);
+    FileSystem._objects_to_send.delete(model.model_id);
+  };
+  const restart = (hub) => {
+    hub.droppedSessionAnsweredAt = hub.answeredAt = Date.now();
+    hub.holdRecentChanges();
+  };
+  const cases = [
+    ['Val', '10', 11, 12, '77', 77],
+    ['Val', '0', -0.5, NaN, '-3', -3],
+    ['Bool', 'false', true, false, 'true', true],
+    ['Str', "dUriC('a')", 'b', 'c', "dUriC('other')", 'other'],
+    ['Str', "dUriC('')", 'x'.repeat(200), 'y'.repeat(200), "dUriC('z')", 'z'],
+  ];
+  const texts = { 11: '11', 12: '12', '-0.5': '-0.5', NaN: 'NaN', true: 'true', false: 'false' };
+  const asHub = (value) => (typeof value === 'string' ? `dUriC('${value}')` : texts[String(value)]);
+  const same = (a, b) => (typeof a === 'number' ? Object.is(a, b) : a === b);
+
+  for (const [type, first, second, third, otherText, other] of cases) {
+    it(`a ${type} (${first}): sent again when the hub lost its change, left when the hub has it or another program changed it`, () =>
+      withConnection(async (fs, hub) => {
+        const [v, hubSends] = hubValue(fs, type, first);
+        const before = v.get();
+        hub.answeredAt = Date.now();
+        v.set(second);
+        assert.equal(hub.tracked.get(v).known, undefined, 'no list of states until it is written with another state');
+        written(hub, v);
+        // 1. the hub lost the change: it sends the value from before
+        restart(hub);
+        assert.equal(hub.isHolding(), true);
+        hubSends(first);
+        assert.ok(same(v.get(), second), `the change is put back (${v.get()})`);
+        assert.equal(FileSystem._objects_to_send.has(v.model_id), true, 'and sent again');
+        written(hub, v);
+        // 2. changed again; the hub lost that one only: it sends the value written before
+        v.set(third);
+        written(hub, v);
+        restart(hub);
+        hubSends(asHub(second));
+        assert.ok(same(v.get(), third), `the last change is put back (${v.get()})`);
+        assert.equal(FileSystem._objects_to_send.has(v.model_id), true);
+        written(hub, v);
+        // 3. the hub has it
+        restart(hub);
+        hubSends(asHub(third));
+        assert.ok(same(v.get(), third));
+        assert.equal(FileSystem._objects_to_send.has(v.model_id), false, 'nothing to send');
+        // 4. another program changed it: its value is kept
+        v.set(second);
+        written(hub, v);
+        restart(hub);
+        hubSends(otherText);
+        assert.ok(same(v.get(), other), `the value of the other program (${v.get()})`);
+        assert.equal(FileSystem._objects_to_send.has(v.model_id), false);
+        // 5. that value is the state the next changes start from: lost again, the change is put back
+        v.set(third);
+        written(hub, v);
+        restart(hub);
+        hubSends(otherText);
+        assert.ok(same(v.get(), third));
+        assert.equal(FileSystem._objects_to_send.has(v.model_id), true);
+        assert.ok(same(before, before));
+      }));
+  }
+
+  it('a value written at each cycle keeps its last 64 states, in numbers (7.9 KB per value: a Set of 64 texts)', () =>
+    withConnection(async (fs, hub) => {
+      const [v, hubSends] = hubValue(fs, 'Val', '1000');
+      hub.answeredAt = Date.now();
+      for (let c = 1; c <= 100; c++) {
+        v.set(c + 0.5);
+        written(hub, v);
+      }
+      const known = hub.tracked.get(v).known;
+      assert.equal(known.length, 64);
+      assert.equal(known.every((state) => typeof state === 'number'), true);
+      assert.equal(known.includes(1000), true, 'the state before the first change stays');
+      assert.equal(known[known.length - 1], 100.5);
+      assert.equal(known.includes(38.5), true);
+      assert.equal(known.includes(37.5), false, 'the oldest ones went');
+      // a state written again moves to the end, none is added
+      v.set(50.5);
+      written(hub, v);
+      assert.equal(known.length, 64);
+      assert.equal(known[63], 50.5);
+      assert.equal(known.indexOf(50.5), 63);
+      // the hub lost the last changes and has one of the 64: sent again; an older one is a change of another program
+      v.set(101.5);
+      written(hub, v);
+      restart(hub);
+      hubSends('60.5');
+      assert.equal(v.get(), 101.5);
+      assert.equal(FileSystem._objects_to_send.has(v.model_id), true);
+      written(hub, v);
+      restart(hub);
+      hubSends('5.5');
+      assert.equal(v.get(), 5.5);
+    }));
+
+  it('the first change of a typed array does not copy it', () =>
+    withConnection(async (fs, hub) => {
+      const id = newHubId();
+      fs.send_data_eval(`var FSo=FileSystem._objects,dUriC=decodeURIComponent;\n_w(${id},"TypedArray_Float64");\nFSo[${id}].set('1,4,1,2,3,4');\n`);
+      const array = FileSystem._models.get(id);
+      assert.deepEqual([...array.get()], [1, 2, 3, 4]);
+      hub.answeredAt = Date.now();
+      array.set_val(0, 9);
+      const tracked = hub.tracked.get(array);
+      assert.equal(typeof tracked.baseFingerprint, 'string');
+      assert.equal(tracked.base.value, undefined, 'its values before the change are known by their hash');
+      written(hub, array);
+      restart(hub);
+      // the hub lost the change
+      fs.send_data_eval(`var FSo=FileSystem._objects,dUriC=decodeURIComponent;\n_w(${id},"TypedArray_Float64");\nFSo[${id}].set('1,4,1,2,3,4');\n`);
+      assert.deepEqual([...array.get()], [9, 2, 3, 4]);
+      assert.equal(FileSystem._objects_to_send.has(array.model_id), true);
+    }));
+});

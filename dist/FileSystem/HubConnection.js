@@ -605,15 +605,7 @@ class HubConnection {
         }
         if (!isOnHub(model) || !hasPlainState(model))
             return;
-        const base = snapshot(model);
-        const baseFingerprint = fingerprint(base);
-        this.tracked.set(model, {
-            at: Date.now(),
-            base,
-            baseFingerprint,
-            rebase: false,
-            known: new Set([baseFingerprint]),
-        });
+        this.tracked.set(model, track(model));
     }
     /** called by FileSystem.signal_change for a change the hub sent */
     onRemoteChange(model) {
@@ -996,10 +988,7 @@ class HubConnection {
         const settled = this.settledState(tracked, mine, theirs, theirFingerprint);
         // the state of the hub, the base of the next changes
         if (tracked !== undefined) {
-            tracked.base = theirs;
-            tracked.baseFingerprint = theirFingerprint;
-            tracked.rebase = false;
-            addKnown(tracked, theirFingerprint);
+            setBase(tracked, theirs.kind === 'items' || theirs.kind === 'attributes' ? theirs : NO_BASE, theirFingerprint);
         }
         if (settled === undefined)
             return;
@@ -1012,7 +1001,7 @@ class HubConnection {
     settledState(tracked, mine, theirs, theirFingerprint) {
         if (theirFingerprint === fingerprint(mine))
             return undefined;
-        if (tracked === undefined || tracked.known.has(theirFingerprint)) {
+        if (tracked === undefined || isKnown(tracked, theirFingerprint)) {
             this.settled.replayed++;
             return mine;
         }
@@ -1463,13 +1452,8 @@ function snapshot(model) {
  */
 function fingerprint(state) {
     switch (state.kind) {
-        case 'value': {
-            const value = state.value;
-            if (ArrayBuffer.isView(value))
-                return `a${value.byteLength}:${hashBytes(value)}`;
-            const text = `${typeof value}:${String(value)}`;
-            return text.length <= 64 ? text : `h${text.length}:${hash(text)}`;
-        }
+        case 'value':
+            return valueFingerprint(state.value);
         case 'items':
             return itemsFingerprint(state.items, state.items.length);
         case 'pointer':
@@ -1506,15 +1490,21 @@ function itemsFingerprint(items, length) {
 /** fingerprint(snapshot(model)), without copying a typed array */
 function fingerprintOf(model) {
     const kind = kindOf(model);
-    if (kind === 'value') {
-        const value = model.get();
-        if (ArrayBuffer.isView(value))
-            return fingerprint({ kind: 'value', value });
-    }
+    if (kind === 'value')
+        return valueFingerprint(model.get());
     // (the items read in place, as snapshot copies them)
     if (kind === 'items')
         return itemsFingerprint(model, model.length);
     return fingerprint(snapshot(model));
+}
+function valueFingerprint(value) {
+    // a number, a boolean: itself (not NaN, which equals nothing; 0 and -0 are the same state, as their texts were)
+    if (typeof value === 'number' ? value === value : typeof value === 'boolean')
+        return value;
+    if (ArrayBuffer.isView(value))
+        return `a${value.byteLength}:${hashBytes(value)}`;
+    const text = `${typeof value}:${String(value)}`;
+    return text.length <= 64 ? text : `h${text.length}:${hash(text)}`;
 }
 function hashBytes(view) {
     const bytes = new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
@@ -1538,23 +1528,68 @@ function hash(text) {
     return `${(a >>> 0).toString(36)}.${(b >>> 0).toString(36)}`;
 }
 function rebase(tracked, model) {
-    tracked.base = snapshot(model);
-    tracked.baseFingerprint = fingerprint(tracked.base);
+    if (mergesWithBase(model)) {
+        const base = snapshot(model);
+        setBase(tracked, base, fingerprint(base));
+    }
+    else
+        setBase(tracked, NO_BASE, fingerprintOf(model));
+}
+// the base of a value or of a pointer: only its fingerprint is read (settledState merges lists and attributes)
+const NO_BASE = Object.freeze({ kind: 'value', value: undefined });
+function mergesWithBase(model) {
+    const kind = kindOf(model);
+    return kind === 'items' || kind === 'attributes';
+}
+/** the record of a model at its first change in the window: its state before the change */
+function track(model) {
+    if (mergesWithBase(model)) {
+        const base = snapshot(model);
+        return { at: Date.now(), base, baseFingerprint: fingerprint(base), rebase: false, known: undefined };
+    }
+    // (no copy of the value: a typed array was copied whole at its first change)
+    return { at: Date.now(), base: NO_BASE, baseFingerprint: fingerprintOf(model), rebase: false, known: undefined };
+}
+/** base becomes the state the next changes start from; the one before stays a known state */
+function setBase(tracked, base, baseFingerprint) {
+    if (tracked.known === undefined && baseFingerprint !== tracked.baseFingerprint)
+        tracked.known = [tracked.baseFingerprint];
+    tracked.base = base;
+    tracked.baseFingerprint = baseFingerprint;
     tracked.rebase = false;
-    addKnown(tracked, tracked.baseFingerprint);
+    addKnown(tracked, baseFingerprint);
+}
+function isKnown(tracked, state) {
+    return tracked.known === undefined ? state === tracked.baseFingerprint : tracked.known.indexOf(state) >= 0;
 }
 function addKnown(tracked, known) {
-    // the newest last
-    tracked.known.delete(known);
-    tracked.known.add(known);
-    if (tracked.known.size <= MAX_KNOWN)
-        return;
-    for (const oldest of tracked.known) {
-        if (oldest === tracked.baseFingerprint)
-            continue;
-        tracked.known.delete(oldest);
+    const states = tracked.known;
+    if (states === undefined) {
+        if (known !== tracked.baseFingerprint)
+            tracked.known = [tracked.baseFingerprint, known];
         return;
     }
+    // the newest last. A few states: an array of their number, a new one at each (push makes room for 17 more at
+    // the third state); once full (a value written at each cycle), the states are moved in place
+    const at = states.indexOf(known);
+    const last = states.length - 1;
+    if (at === last)
+        return;
+    let from = at;
+    if (at < 0) {
+        if (states.length < MAX_KNOWN) {
+            if (states.length < 16)
+                tracked.known = states.concat([known]);
+            else
+                states.push(known);
+            return;
+        }
+        // full: the oldest goes, the base is kept
+        from = states[0] === tracked.baseFingerprint ? 1 : 0;
+    }
+    for (let i = from; i < last; i++)
+        states[i] = states[i + 1];
+    states[last] = known;
 }
 /**
  * the items of the hub (theirs), without the ones this program removed since
