@@ -65,6 +65,8 @@ export class Model {
    * @memberof Model
    */
   public _parents: Model[] = ModelArrays.NO_PARENTS;
+  /** set once this model holds the same child twice (two attributes, two items of a list): see _unlink */
+  public _holds_twice?: boolean;
   /**
    * "date" of previous change. We start at + 2 because
    * we consider that an initialisation is a modification.
@@ -304,7 +306,8 @@ export class Model {
       if (typeof instanceOfModel === 'function') {
         this[name] = instanceOfModel;
       } else {
-        if (this[name] != null) {
+        const previous = this[name];
+        if (previous != null) {
           console.error(
             `attribute ${name} already exists in ${ModelProcessManager.get_object_class(
               this
@@ -313,14 +316,20 @@ export class Model {
         }
         Model._check_attribute_name(name);
         const model: Model = ModelProcessManager.conv(instanceOfModel);
+        // the name is an attribute already: the new model takes its place, as before (the error above is still
+        // logged), but the name is not listed a second time (the hub was sent the attribute twice) and the model it
+        // replaces is let go (it kept this as a parent for ever)
+        const replaces = previous instanceof Model && this._attribute_names.indexOf(String(name)) >= 0;
+        if (replaces && previous === model) return;
         if (model._parents.indexOf(this) < 0) {
           const names = this._attribute_names;
           // the previous attribute : the brother sharing its [this]
           const brother = names.length > 0 ? this[names[names.length - 1]] : undefined;
           model._parents = ModelArrays.withParent(model._parents, this, brother);
-        }
-        this._attribute_names = ModelArrays.withName(this._attribute_names, name);
+        } else this._holds_twice = true;
+        if (!replaces) this._attribute_names = ModelArrays.withName(this._attribute_names, name);
         this[name] = model;
+        if (replaces) this._unlink(previous, String(name));
         if (signal_change) {
           this._signal_change();
         }
@@ -362,15 +371,9 @@ export class Model {
   public rem_attr(name: string, signal_change: boolean = true): void {
     const item = this[name];
     if (item instanceof Model) {
-      let i = item._parents.indexOf(this);
-      if (i >= 0) {
-        item._parents = ModelArrays.withoutParent(item._parents, i);
-        if (item._parents.length === 0) {
-          item.destructor();
-        }
-      }
+      this._unlink(item, name);
       delete this[name];
-      i = this._attribute_names.indexOf(name);
+      const i = this._attribute_names.indexOf(name);
       if (i >= 0) {
         this._attribute_names = ModelArrays.withoutName(this._attribute_names, i);
       }
@@ -378,6 +381,31 @@ export class Model {
         this._signal_change();
       }
     }
+  }
+
+  /**
+   * this no longer holds item under name (an attribute removed or replaced, an item of a list): item loses this
+   * parent, and is destroyed when it was its last one. Not when this still holds it elsewhere: a model held twice by
+   * the same parent lost its parent with the first of the two removed, its later changes no longer reached the
+   * binds of the parent (and its destructor ran while still held)
+   */
+  protected _unlink(item: Model, name: string): void {
+    if (this._holds_twice === true && this._holds_also(item, name)) return;
+    const i = item._parents.indexOf(this);
+    if (i >= 0) {
+      item._parents = ModelArrays.withoutParent(item._parents, i);
+      if (item._parents.length === 0) {
+        item.destructor();
+      }
+    }
+  }
+
+  /** true when this holds item under another name than except */
+  protected _holds_also(item: Model, except: string): boolean {
+    for (const name of this._attribute_names) {
+      if (name !== except && this[name] === item) return true;
+    }
+    return false;
   }
 
   /**
