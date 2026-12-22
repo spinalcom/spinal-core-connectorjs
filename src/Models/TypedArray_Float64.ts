@@ -55,6 +55,7 @@ export class TypedArray_Float64 extends TypedArray<Float64Array> {
    * @memberof TypedArray_Float64
    */
   public deep_copy(): TypedArray_Float64 {
-    return new TypedArray_Float64(this._size, this._data);
+    // its own values: the copy shared the buffer, changing one changed the other
+    return new TypedArray_Float64(this._size, this._data.slice());
   }
 }

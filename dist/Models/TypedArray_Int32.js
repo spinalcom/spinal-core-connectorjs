@@ -47,7 +47,8 @@ class TypedArray_Int32 extends TypedArray_1.TypedArray {
      * @memberof TypedArray_Int32
      */
     deep_copy() {
-        return new TypedArray_Int32(this._size, this._data);
+        // its own values: the copy shared the buffer, changing one changed the other
+        return new TypedArray_Int32(this._size, this._data.slice());
     }
 }
 exports.TypedArray_Int32 = TypedArray_Int32;

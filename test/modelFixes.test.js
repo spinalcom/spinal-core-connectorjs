@@ -329,3 +329,60 @@ describe('has_been_directly_modified', () => {
     assert.deepEqual(seen, [true, false, true]);
   });
 });
+
+describe('copies', () => {
+  it('the copy of a typed array has its own values (it shared the buffer)', () => {
+    for (const Type of [C.TypedArray_Float64, C.TypedArray_Int32]) {
+      const a = new Type(3);
+      a.set_val(0, 5);
+      const copy = a.deep_copy();
+      assert.ok(copy instanceof Type);
+      assert.equal(copy.get(0), 5);
+      copy.set_val(0, 9);
+      assert.equal(a.get(0), 5);
+      assert.equal(copy.get(0), 9);
+    }
+  });
+
+  it('the copy of a list of another class is of that class (a Directory was copied as a Lst)', () => {
+    assert.ok(new Directory().deep_copy() instanceof Directory);
+    class FixesNamedList extends Lst {}
+    ModelProcessManager.register_models(FixesNamedList, 'FixesNamedList');
+    const l = new FixesNamedList([1, 2, 3]);
+    const copy = l.deep_copy();
+    assert.ok(copy instanceof FixesNamedList);
+    assert.deepEqual(copy.get(), [1, 2, 3]);
+    assert.notEqual(copy[0], l[0]);
+    // a list of fixed size
+    class FixesTriple extends Lst {
+      static_length() {
+        return 3;
+      }
+    }
+    ModelProcessManager.register_models(FixesTriple, 'FixesTriple');
+    const t = new FixesTriple();
+    const n = t.length;
+    t[0].set(4);
+    t[n - 1].set(6);
+    const tc = t.deep_copy();
+    assert.ok(tc instanceof FixesTriple);
+    assert.deepEqual(tc.get(), t.get());
+    assert.notEqual(tc[0], t[0]);
+    // a class that can't be built without arguments: a plain list, as before
+    class FixesNeedsArgs extends Lst {
+      constructor(owner) {
+        super();
+        this.owner = owner.name;
+      }
+    }
+    const na = new FixesNeedsArgs({ name: 'o' });
+    na.push(1);
+    const nac = na.deep_copy();
+    assert.ok(nac instanceof Lst);
+    assert.deepEqual(nac.get(), [1]);
+    // a plain list
+    const plain = new Lst([new Model({ a: 1 })]).deep_copy();
+    assert.equal(plain.constructor, Lst);
+    assert.deepEqual(plain.get(), [{ a: 1 }]);
+  });
+});
