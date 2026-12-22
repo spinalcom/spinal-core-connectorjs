@@ -84,6 +84,17 @@ export declare class Lst<T extends Model = any> extends Model {
      * @memberof Lst
      */
     push(value: any, force?: boolean): void;
+    /**
+     * item is about to take a place in the list (the places are still as they were); again: the list was a parent of
+     * it already. Keeps the count of the items held twice (heldTwice) up to date, and makes it at the first item held
+     * twice.
+     */
+    private _hold;
+    /**
+     * see Model._unlink. With the count of the items held twice, an item leaving its place (name: its index) is known
+     * to be held elsewhere without searching the list.
+     */
+    protected _unlink(item: Model, name: string): void;
     /** a push or a remove made here (not one the hub sends) */
     private _merge_op;
     /** another change made here: the whole list is written */

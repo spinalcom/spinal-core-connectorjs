@@ -381,6 +381,85 @@ describe('the models an answer of the hub creates', () => {
 });
 
 describe('a big list', () => {
+  it('sent again by the hub with its items moved is applied in one pass (the list was searched for each item: 1.9 s for 40,000)', () => {
+    const shifted = (n) => {
+      const [list, ids] = hubList(n);
+      const first = list[0];
+      const second = list[1];
+      const started = process.hrtime.bigint();
+      hubSends(...listLines(list._server_id, ids.slice(1)));
+      const ms = Number(process.hrtime.bigint() - started) / 1e6;
+      assert.equal(list.length, n - 1);
+      assert.equal(list[0], second);
+      assert.equal(list[n - 2]._server_id, ids[n - 1]);
+      assert.equal(first._parents.length, 0, 'the item removed lost the list');
+      assert.deepEqual(second._parents, [list]);
+      assert.deepEqual(list[n - 2]._parents, [list]);
+      assert.notEqual(list._holds_twice, true, 'no item is held twice once the list is in place');
+      assert.equal(list._attribute_names.length, 0);
+      return ms;
+    };
+    shifted(2000);
+    const small = Math.min(shifted(4000), shifted(4000));
+    const big = Math.min(shifted(32000), shifted(32000));
+    // 8 times the items: 8 times the time; it was 64 times
+    assert.ok(big < 30 * Math.max(small, 0.5), `4,000 items ${small.toFixed(1)} ms, 32,000 items ${big.toFixed(1)} ms`);
+  });
+
+  it('the count of the items held twice: each is let go with its last place, by pop, splice, a replaced item, unshift', () => {
+    const [a, b, c] = [new Val(1), new Val(2), new Val(3)];
+    const destroyed = [];
+    for (const item of [a, b, c]) item.destructor = () => destroyed.push(item);
+    const l = new Lst();
+    l.push(a);
+    l.push(b);
+    assert.notEqual(l._holds_twice, true);
+    l.push(a); // [a, b, a]
+    assert.equal(l._holds_twice, true);
+    l.unshift(b); // [b, a, b, a]
+    l.push(c); // [b, a, b, a, c]: c counted once
+    l.splice(1, 1); // [b, b, a, c]
+    assert.deepEqual(a._parents, [l]);
+    l.mod_attr('2', b); // [b, b, b, c]: a lost its last place
+    assert.equal(a._parents.length, 0);
+    assert.deepEqual(destroyed, [a]);
+    l.pop(); // [b, b, b]
+    assert.deepEqual(destroyed, [a, c]);
+    l.splice(0, 2); // [b]
+    assert.deepEqual(b._parents, [l]);
+    assert.equal(l._holds_twice, false, 'no item is held twice any more');
+    assert.equal(l.length, 1);
+    l.pop();
+    assert.deepEqual(destroyed, [a, c, b]);
+    assert.equal(b._parents.length, 0);
+    // again from an empty list, with clear
+    l.push(a);
+    l.push(a);
+    l.clear();
+    assert.equal(a._parents.length, 0);
+    assert.equal(l._holds_twice, false);
+  });
+
+  it('an item that is also an attribute of the list keeps the list until both are gone', () => {
+    const a = new Val(1);
+    let destroyed = 0;
+    a.destructor = () => destroyed++;
+    const l = new Lst([new Val(0)]);
+    l.add_attr('first', a);
+    l.push(a);
+    l.push(a); // twice as an item, once as an attribute
+    l.pop();
+    l.pop();
+    assert.deepEqual(a._parents, [l], 'still an attribute');
+    l.push(a);
+    l.rem_attr('first');
+    assert.deepEqual(a._parents, [l], 'still an item');
+    assert.equal(destroyed, 0);
+    l.pop();
+    assert.equal(a._parents.length, 0);
+    assert.equal(destroyed, 1);
+  });
+
   it('a push writes an append; the text of the whole list is made only for a batch sent again', () => {
     const [list, ids] = hubList(50);
     list._merge_ops = undefined;
