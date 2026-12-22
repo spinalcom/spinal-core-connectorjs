@@ -25,6 +25,7 @@
 import type { IFsData } from '../../interfaces/IFsData';
 import type { SpinalLoadCallBack } from '../../interfaces/SpinalLoadCallBack';
 import { Model } from '../../Models/Model';
+import { ModelProcessManager } from '../../ModelProcessManager';
 import { FileSystem } from '../FileSystem';
 
 /**
@@ -133,7 +134,9 @@ export class Ptr<T extends Model = any> extends Model {
       return res;
     }
     if (model instanceof Model) {
-      const res = this.data.value !== model._server_id;
+      // a model the hub does not have yet has no id to compare: another model is a change (from one unsaved model
+      // to another, set answered false and no bind was called)
+      const res = model._server_id == null ? this.data.model !== model : this.data.value !== model._server_id;
       this.data = {
         model: model,
         value: model._server_id,
@@ -148,18 +151,61 @@ export class Ptr<T extends Model = any> extends Model {
    * @return {*}
    * @memberof Ptr
    */
-  protected _get_state() {
-    return this.data.toString();
+  /**
+   * the state of the pointer: the id its target has on the hub, 0 when it has none (it gave "[object Object]")
+   */
+  protected _get_state(): string {
+    const target = this._target_id();
+    return String(typeof target === 'number' ? target : 0);
+  }
+
+  /** the pointer takes the target of a state (an id on the hub); a state without one leaves it as it is */
+  public _set_state(str: string, _map: unknown): boolean {
+    const id = Number(str);
+    if (!(id > 0) || this._target_id() === id) return false;
+    return this.set(id);
+  }
+
+  /** the id its target has on the hub, undefined when it has none (yet) */
+  private _target_id(): number | undefined {
+    const data = this.data;
+    const id = data.model != null && data.model._server_id != null ? data.model._server_id : data.value;
+    return typeof id === 'number' ? id : undefined;
   }
 
   /**
-   * @param {string} str
-   * @param {unknown} _map
-   * @return {*}  {boolean}
-   * @memberof Ptr
+   * true for the same pointer, a pointer to the same model, or the id of its target on the hub. Without it a pointer
+   * was equal to every pointer (Model.equals: no attribute on either side): indexOf, contains and remove of a list
+   * of pointers took the first one
    */
-  public _set_state(str: string, _map: unknown): boolean {
-    return this.set(str);
+  public equals(m: Model | number): boolean {
+    if (this === m) return true;
+    if (typeof m === 'number') return this._target_id() === m;
+    if (!(m instanceof Ptr)) return false;
+    const mine = this.data.model;
+    const theirs = m.data.model;
+    if (mine != null && theirs != null) return mine === theirs;
+    // one of them (or both) only knows the id of its target
+    const a = this._target_id();
+    const b = m._target_id();
+    if (mine != null || theirs != null) return a !== undefined && a === b;
+    return this.data.value === m.data.value;
+  }
+
+  /** a pointer of the same class to the same target (Model.deep_copy gave a pointer to nothing) */
+  public deep_copy(): Ptr<T> {
+    const named = ModelProcessManager._def[ModelProcessManager.get_object_class(this)];
+    const ctor: any = named !== undefined && this instanceof named ? named : this.constructor;
+    let res: Ptr<T>;
+    try {
+      res = new ctor();
+    } catch (error) {
+      res = new Ptr<T>();
+    }
+    if (!(res instanceof Ptr)) res = new Ptr<T>();
+    if (this.data.model != null) res.data = { model: this.data.model, value: this.data.model._server_id };
+    else if (this.data.value !== undefined) res.data = { value: this.data.value };
+    return res;
   }
 }
 

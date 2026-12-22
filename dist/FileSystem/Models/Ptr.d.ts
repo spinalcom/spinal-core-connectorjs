@@ -55,14 +55,22 @@ export declare class Ptr<T extends Model = any> extends Model {
      * @return {*}
      * @memberof Ptr
      */
-    protected _get_state(): string;
     /**
-     * @param {string} str
-     * @param {unknown} _map
-     * @return {*}  {boolean}
-     * @memberof Ptr
+     * the state of the pointer: the id its target has on the hub, 0 when it has none (it gave "[object Object]")
      */
+    protected _get_state(): string;
+    /** the pointer takes the target of a state (an id on the hub); a state without one leaves it as it is */
     _set_state(str: string, _map: unknown): boolean;
+    /** the id its target has on the hub, undefined when it has none (yet) */
+    private _target_id;
+    /**
+     * true for the same pointer, a pointer to the same model, or the id of its target on the hub. Without it a pointer
+     * was equal to every pointer (Model.equals: no attribute on either side): indexOf, contains and remove of a list
+     * of pointers took the first one
+     */
+    equals(m: Model | number): boolean;
+    /** a pointer of the same class to the same target (Model.deep_copy gave a pointer to nothing) */
+    deep_copy(): Ptr<T>;
 }
 type _Ptr<T extends Model = any> = Ptr<T>;
 declare global {
