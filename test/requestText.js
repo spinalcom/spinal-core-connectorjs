@@ -105,6 +105,31 @@ function binaryText(buf) {
         break;
       }
       case 30: out.push(`Z ${uv()} `); break;
+      // SpinalHub 4.7.0 alpha (docs/feature-graph-node.md): a change of the links of a node, the children of a node
+      // by page, the nodes of static ids
+      case 31: {
+        const id = uv();
+        const kind = ' ieaxrmcdCDg'.charAt(buf[pos++]);
+        const fields = { i: 'i', e: 'i', a: 'rin', x: 'rn', r: 'r', m: 'ri', c: 'n', d: 'n', C: 'rn', D: 'rn', g: '' }[kind];
+        if (fields === undefined) throw new Error('unknown change of a node in a binary request');
+        let text = kind;
+        for (const field of fields) {
+          if (field === 'r') text += `,${encodeURIComponent(str())}`;
+          else if (field === 'i') text += `,${uv()}`;
+          else for (let n = uv(); n > 0; n--) text += `,${uv()}`;
+        }
+        out.push(`K ${id} ${text} `);
+        break;
+      }
+      case 32: out.push(`M ${uv()} ${uv()} ${encodeURIComponent(str())},${uv()},${uv()},${uv()} `); break;
+      case 33: {
+        const cb = uv();
+        const flags = uv();
+        const ids = [];
+        for (let n = uv(); n > 0; n--) ids.push(encodeURIComponent(str()));
+        out.push(`J ${cb} ${flags} ${ids.join(',')} `);
+        break;
+      }
       default:
         throw new Error(`unknown command ${code} in a binary request`);
     }
