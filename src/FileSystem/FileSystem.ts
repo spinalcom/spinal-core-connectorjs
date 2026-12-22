@@ -34,6 +34,7 @@ import { ModelProcessManager } from '../ModelProcessManager';
 import type { Model } from '../Models/Model';
 import { ModelArrays } from '../Models/ModelArrays';
 import { NewAlertMsg } from '../Utils/DomHelper/NewAlertMsg';
+import { connectorVersion } from '../Utils/connectorVersion';
 import { getUrlPath } from '../Utils/getUrlPath';
 import { Directory } from './Models/Directory';
 import type { Path } from './Models/Path';
@@ -1670,15 +1671,6 @@ export class FileSystem {
     } else {
       console.error('you must define CONNECTOR_TYPE');
     }
-  }
-}
-
-/** the version in the package.json of the connector */
-function connectorVersion(): string {
-  try {
-    return require('../../package.json').version;
-  } catch (error) {
-    return 'unknown';
   }
 }
 

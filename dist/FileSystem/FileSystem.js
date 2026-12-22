@@ -30,6 +30,7 @@ exports.AnswerStatements = exports.FileSystem = void 0;
 const ModelProcessManager_1 = require("../ModelProcessManager");
 const ModelArrays_1 = require("../Models/ModelArrays");
 const NewAlertMsg_1 = require("../Utils/DomHelper/NewAlertMsg");
+const connectorVersion_1 = require("../Utils/connectorVersion");
 const getUrlPath_1 = require("../Utils/getUrlPath");
 const Directory_1 = require("./Models/Directory");
 const HubConnection_1 = require("./HubConnection");
@@ -1433,7 +1434,7 @@ FileSystem.max_batch_size = 1000000;
  * @static
  * @memberof FileSystem
  */
-FileSystem.CONNECTOR = `spinal-core-connectorjs/${connectorVersion()}`;
+FileSystem.CONNECTOR = `spinal-core-connectorjs/${(0, connectorVersion_1.connectorVersion)()}`;
 /**
  * max time (ms) send_data_eval waits for a referenced server_id to
  * materialise before giving up, so a never-arriving object can neither leak
@@ -1465,15 +1466,6 @@ FileSystem.onConnectionStateChange = FileSystem._onConnectionStateChange;
 /** new models nested in one another written by one call (see set_server_id_if_necessary) */
 FileSystem.max_write_depth = 200;
 FileSystem._fallback_classes = new Map();
-/** the version in the package.json of the connector */
-function connectorVersion() {
-    try {
-        return require('../../package.json').version;
-    }
-    catch (error) {
-        return 'unknown';
-    }
-}
 function share_command(server_id, share_type, targetName, file_name) {
     return `h ${server_id} ${share_type} ${encodeURI(targetName)} ${encodeURI(file_name)} `;
 }

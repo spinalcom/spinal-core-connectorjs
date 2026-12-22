@@ -29,6 +29,7 @@ const Lst_1 = require("./Models/Lst");
 const Model_1 = require("./Models/Model");
 const Str_1 = require("./Models/Str");
 const Val_1 = require("./Models/Val");
+const connectorVersion_1 = require("./Utils/connectorVersion");
 const isIterable_1 = require("./Utils/isIterable");
 class ModelProcessManager {
     static new_from_state() {
@@ -234,6 +235,6 @@ ModelProcessManager._timeout = undefined;
 ModelProcessManager._force_m = false;
 ModelProcessManager._def = {};
 ModelProcessManager.spinal = {
-    version: '2.5.22',
+    version: (0, connectorVersion_1.connectorVersion)(),
 };
 //# sourceMappingURL=ModelProcessManager.js.map
