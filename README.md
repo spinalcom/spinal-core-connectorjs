@@ -63,8 +63,9 @@ FileSystem.onConnectionStateChange = (status, fs) => console.log(status.state);
 `FileSystem.onConnectionError(code)` is now only called when the connection
 gives up : `auto_reconnect` turned off, or a connection opened with a session id
 (no credentials to open another one). Its default handler still exits the
-process in Node, so a handler exiting on any code no longer stops the program
-during an outage it recovers from.
+process in Node (with exit code 1 since 2.7.7, it was 0: a container that
+restarts on failure left the program stopped), so a handler exiting on any
+code no longer stops the program during an outage it recovers from.
 
 ```ts
 FileSystem.auto_reconnect = true;       // false : give up like before (after _timeout_reconnect, or when the hub restarts)

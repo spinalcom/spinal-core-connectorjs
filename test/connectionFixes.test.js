@@ -375,3 +375,16 @@ describe('loads', () => {
     assert.equal(fs.sent.length, 0);
   });
 });
+
+describe('a Node program that gives up on the hub', () => {
+  it('ends with exit code 1 (it was 0: a container restarting on failure left it stopped)', () => {
+    const code = `
+      const { FileSystem } = require(${JSON.stringify(path.join(__dirname, '..'))});
+      FileSystem.onConnectionError(4);
+      setTimeout(() => {}, 5000);
+    `;
+    const run = spawnSync(process.execPath, ['-e', code], { encoding: 'utf8', timeout: 30000 });
+    assert.equal(run.status, 1, run.stderr);
+    assert.match(run.stderr, /Disconnected from the server/);
+  });
+});
