@@ -41,6 +41,9 @@ const LETTER = {
 const ADD_DELAY = 20;
 /** values in one V command at most */
 const ADD_BATCH = 20000;
+// values that could not be queued are tried again after ADD_RETRY ms, doubling up to ADD_RETRY_MAX
+const ADD_RETRY = 1000;
+const ADD_RETRY_MAX = 30000;
 /**
  * A time series kept by the hub (SpinalHub 4.5.0, feature "timeseries"): the hub holds the values, this model only
  * its state (retention, count, first date, last date and value), updated by the hub at each round where values were
@@ -66,6 +69,7 @@ class TimeSeries extends Model_1.Model {
         this._pending = [];
         this._flushTimer = null;
         this._flushWaiters = [];
+        this._flushFailures = 0;
         this.maxDay = maxDay;
         this.kind = kind;
         this.decimals = checkDecimals(decimals);
@@ -285,25 +289,36 @@ class TimeSeries extends Model_1.Model {
     }
     async _flush() {
         this._flushTimer = null;
-        const fs = hubOf();
         const waiters = this._flushWaiters;
         this._flushWaiters = [];
         try {
+            const fs = hubOf();
             const id = await this._ready(fs);
             if (this.kind !== 'number' && !fs._hub_has('timeseries-types')) {
-                throw new Error('the hub has no booleans or texts in its time series (feature timeseries-types)');
+                // this hub will not take them: said, and add() answers as before (the values are kept for a hub that does)
+                console.error('[hub] values of a time series not sent:', new Error('the hub has no booleans or texts in its time series (feature timeseries-types)'));
             }
-            const letter = this.kind === 'text' ? 'W' : 'V';
-            while (this._pending.length > 0) {
-                const part = this._pending.splice(0, 2 * ADD_BATCH);
-                const words = [];
-                for (let i = 0; i + 1 < part.length; i += 2)
-                    words.push(`${part[i]}:${part[i + 1]}`);
-                fs.send(`${letter} ${id} ${words.join(',')} `);
+            else {
+                const letter = this.kind === 'text' ? 'W' : 'V';
+                while (this._pending.length > 0) {
+                    const part = this._pending.splice(0, 2 * ADD_BATCH);
+                    const words = [];
+                    for (let i = 0; i + 1 < part.length; i += 2)
+                        words.push(`${part[i]}:${part[i + 1]}`);
+                    fs.send(`${letter} ${id} ${words.join(',')} `);
+                }
+                this._flushFailures = 0;
             }
         }
         catch (error) {
-            console.error('[hub] values of a time series not sent:', error);
+            // not queued (no connection yet, the series not created on the hub in time): the values are kept and tried
+            // again, add() resolves once they are queued. It resolved here, with the values left until a next add()
+            const delay = Math.min(ADD_RETRY_MAX, ADD_RETRY * 2 ** Math.min(this._flushFailures++, 10));
+            console.error(`[hub] values of a time series not sent, tried again in ${delay / 1000} s:`, error);
+            this._flushWaiters = waiters.concat(this._flushWaiters);
+            if (this._flushTimer === null)
+                this._flushTimer = setTimeout(() => this._flush(), delay);
+            return;
         }
         for (const w of waiters)
             w();
@@ -329,15 +344,18 @@ class TimeSeries extends Model_1.Model {
             fs.send(`${letter} ${cb} ${id} ${args} `);
         });
     }
+    /** one try to queue the values waiting, now (it may fail: they are then tried again later, see _flush) */
     _flushNow() {
         if (this._flushTimer !== null) {
             clearTimeout(this._flushTimer);
             this._flushTimer = null;
-            const p = new Promise((r) => this._flushWaiters.push(r));
-            void this._flush();
-            return p;
+            return this._flush();
         }
         return Promise.resolve();
+    }
+    /** a series is equal to itself only (Model.equals: no attribute, every series was equal to every other) */
+    equals(m) {
+        return this === m;
     }
 }
 exports.TimeSeries = TimeSeries;

@@ -388,3 +388,40 @@ describe('a Node program that gives up on the hub', () => {
     assert.match(run.stderr, /Disconnected from the server/);
   });
 });
+
+if (C.TimeSeries) {
+  describe('values added to a time series that could not be queued', () => {
+    it('are tried again, and add() resolves once they are queued (it resolved with the values left behind)', async () => {
+      assert.equal(FileSystem.get_inst(), undefined, 'no connection in this test file');
+      const ts = new C.TimeSeries();
+      let resolved = false;
+      const errors = [];
+      const error = console.error;
+      console.error = (...a) => errors.push(a.join(' '));
+      try {
+        const added = ts.add([{ date: 1000, value: 5 }]).then(() => (resolved = true));
+        await sleep(200);
+        assert.equal(resolved, false);
+        assert.equal(errors.length, 1);
+        assert.match(errors[0], /not sent, tried again in 1 s/);
+        // the connection is there, the series is on the hub
+        const fs = Object.create(FileSystem.prototype);
+        fs.sent = [];
+        fs.send = (cmd) => fs.sent.push(cmd);
+        fs._hub_features = ['timeseries'];
+        const k = register(fs);
+        ts._server_id = newId();
+        try {
+          ts.add([{ date: 2000, value: 6 }]);
+          await added;
+          assert.equal(resolved, true);
+          assert.deepEqual(fs.sent, [`V ${ts._server_id} 1000:5,2000:6 `]);
+        } finally {
+          delete FileSystem._insts[k];
+        }
+      } finally {
+        console.error = error;
+      }
+    });
+  });
+}

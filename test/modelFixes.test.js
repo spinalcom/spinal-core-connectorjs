@@ -179,6 +179,18 @@ describe('pointers', () => {
   });
 });
 
+if (C.TimeSeries) {
+  describe('time series', () => {
+    it('two series are not equal: a list of series finds the one asked', () => {
+      const [a, b] = [new C.TimeSeries(), new C.TimeSeries()];
+      assert.equal(a.equals(b), false);
+      assert.equal(a.equals(a), true);
+      const l = new Lst([a, b]);
+      assert.equal(l.indexOf(b), 1);
+    });
+  });
+}
+
 describe('states of a list', () => {
   it('get_state gives every item, also one whose value is the id of a model of the state', () => {
     const l = new Lst();

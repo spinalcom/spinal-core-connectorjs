@@ -45,6 +45,7 @@ export declare class TimeSeries<V extends number | boolean | string = number> ex
     private _pending;
     private _flushTimer;
     private _flushWaiters;
+    private _flushFailures;
     constructor(maxDay?: number, kind?: TimeSeriesKind, decimals?: number);
     /** the state as an object */
     get(): {
@@ -116,5 +117,8 @@ export declare class TimeSeries<V extends number | boolean | string = number> ex
     private _ready;
     private _flush;
     private _ask;
+    /** one try to queue the values waiting, now (it may fail: they are then tried again later, see _flush) */
     private _flushNow;
+    /** a series is equal to itself only (Model.equals: no attribute, every series was equal to every other) */
+    equals(m: Model): boolean;
 }
