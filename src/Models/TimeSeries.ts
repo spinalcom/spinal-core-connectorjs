@@ -397,7 +397,7 @@ export class TimeSeries<V extends number | boolean | string = number> extends Mo
         if (error) reject(new Error('the hub refused the time series command'));
         else resolve({ values, more });
       });
-      fs.send(`${letter} ${cb} ${id} ${args} `);
+      fs.send(`${letter} ${cb} ${id} ${args} `, true);
     });
   }
 

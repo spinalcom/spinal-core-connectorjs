@@ -341,7 +341,7 @@ class TimeSeries extends Model_1.Model {
                 else
                     resolve({ values, more });
             });
-            fs.send(`${letter} ${cb} ${id} ${args} `);
+            fs.send(`${letter} ${cb} ${id} ${args} `, true);
         });
     }
     /** one try to queue the values waiting, now (it may fail: they are then tried again later, see _flush) */
