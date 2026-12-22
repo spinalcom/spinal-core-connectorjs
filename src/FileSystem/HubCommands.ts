@@ -34,9 +34,9 @@
 /** what the connector writes its requests in, when the hub reads it */
 export type RequestFormat = 'binary' | 'json' | 'text';
 
-const CODE = { s: 1, S: 2, U: 3, E: 4, l: 5, L: 6, r: 7, R: 8, T: 9, h: 10, N: 11 } as const;
+const CODE = { s: 1, S: 2, U: 3, E: 4, l: 5, L: 6, r: 7, R: 8, T: 9, h: 10, N: 11, Z: 30 } as const;
 // arguments of the text commands, in order : n a number, s a word (as for the hub)
-const ARGS: { [letter: string]: string } = { F: 'nns', V: 'ns', W: 'ns', Q: 'nns', G: 'nns', C: 'ns', N: 'ns', L: 'ns', U: 'ns', R: 'ns', T: 'ns', l: 'nn', r: 'nn', h: 'nnss', H: 'nns', s: 's', S: 'n', E: '' };
+const ARGS: { [letter: string]: string } = { F: 'nns', V: 'ns', W: 'ns', Q: 'nns', G: 'nns', C: 'ns', N: 'ns', L: 'ns', U: 'ns', R: 'ns', T: 'ns', l: 'nn', r: 'nn', h: 'nnss', H: 'nns', s: 's', S: 'n', Z: 'n', E: '' };
 
 /**
  * encodeURI, which throws on half of a surrogate pair (an emoji cut in two) : the half is sent as U+FFFD.
@@ -153,13 +153,24 @@ export class CommandWriter {
   private jsonFallbacks = new Map<any[], string | number[]>();
 
   /**
+   * the lists whose changes this batch carries as such (listChange): a batch sent again does not carry them (toText),
+   * the connection has these lists written again, whole
+   */
+  readonly changedLists: any[] = [];
+  /** the lists this batch writes whole to a hub that follows their versions: the answer gives the version of each */
+  readonly wholeLists: any[] = [];
+
+  /**
    * listOps: every hub taking the batch appends to a list and removes from it (A, X); addOp: adds to a value (I)
-   * (SpinalHub 4.5.0, docs/feature-merge-ops.md)
+   * (SpinalHub 4.5.0, docs/feature-merge-ops.md); listDelta: the hub taking the batch follows the versions of the
+   * lists (D, SpinalHub 4.6.15 alpha, docs/feature-list-delta.md), in the session listEpoch
    */
   constructor(
     readonly format: 'binary' | 'json',
     readonly listOps = false,
-    readonly addOp = false
+    readonly addOp = false,
+    readonly listDelta = false,
+    readonly listEpoch?: unknown
   ) {}
 
   /** the state of the batch, to take back what a model wrote when its write failed half-way (FileSystem._get_chan_data) */
@@ -172,6 +183,8 @@ export class CommandWriter {
       named: this.named,
       jsonSize: this.jsonSize,
       fallbacks: this.fallbacks.length,
+      changedLists: this.changedLists.length,
+      wholeLists: this.wholeLists.length,
     };
   }
 
@@ -187,6 +200,8 @@ export class CommandWriter {
     }
     this.jsonSize = mark.jsonSize;
     this.fallbacks.length = mark.fallbacks;
+    this.changedLists.length = mark.changedLists;
+    this.wholeLists.length = mark.wholeLists;
   }
 
   /** bytes written so far (an estimate in JSON) : the budget of the batch */
@@ -292,6 +307,31 @@ export class CommandWriter {
     for (const item of items) this.mod.uv(item);
     this.fallbacks.push(fallback);
   }
+  /**
+   * D id: a change of a list made on the version base of the hub (undefined: on the change before of the list in
+   * this request): items appended (A), the first occurrence of each removed (X), or at index, removed items taken out
+   * and items put in (S). No whole list beside it: a hub that numbers the requests runs it once, and a batch sent
+   * again another way leaves it out (changedLists)
+   */
+  listChange(id: number, op: 'A' | 'X' | 'S', base: number | undefined, index: number, removed: number, items: number[]): void {
+    const kind = op === 'A' ? 1 : op === 'X' ? 2 : 3;
+    if (this.format === 'json') {
+      const letter = base === undefined ? op : op.toLowerCase();
+      const place = op === 'S' ? `,${index},${removed}` : '';
+      const text = `${base === undefined ? 0 : base},${letter}${place}${items.length ? ',' + items.join(',') : ''}`;
+      return this.json(this.modJ, ['D', id, text], 24 + 16 * items.length);
+    }
+    this.mod.u8(29);
+    this.mod.uv(id);
+    this.mod.u8(base === undefined ? kind + 3 : kind);
+    if (base !== undefined) this.mod.uv(base);
+    if (op === 'S') {
+      this.mod.uv(index);
+      this.mod.uv(removed);
+    }
+    this.mod.uv(items.length);
+    for (const item of items) this.mod.uv(item);
+  }
   /** I id n: n added to the value on the hub; value: the value now */
   add(id: number, n: number, value: number): void {
     const fallback = `C ${id} ${String(value)} `;
@@ -348,6 +388,8 @@ export class CommandWriter {
       return this.creJ
         .concat(this.modJ)
         .map((cmd) => {
+          // (the changes of a list made on a version: left out, see changedLists)
+          if (cmd[0] === 'D') return '';
           const fallback = this.jsonFallbacks.get(cmd);
           return fallback === undefined ? jsonToText(cmd) : wholeText(cmd[1], fallback);
         })
@@ -607,6 +649,17 @@ export function binaryToText(data: Uint8Array, fallbacks?: (string | number[])[]
         const n = view.getFloat64(pos, true);
         pos += 8;
         out.push(fallbacks ? wholeText(id, fallbacks[next++]) : `I ${id} ${String(n)} `);
+        break;
+      }
+      case 29: {
+        // a change of a list made on a version (CommandWriter.listChange): as it is without fallbacks; with them (a
+        // batch sent again) left out, the list is written again whole
+        const kind = data[pos++];
+        const letter = 'axsAXS'.charAt(kind - 1);
+        let text = `${kind <= 3 ? uv() : 0},${letter}`;
+        if (kind % 3 === 0) text += `,${uv()},${uv()}`;
+        for (let n = uv(); n > 0; n--) text += `,${uv()}`;
+        if (!fallbacks) out.push(`D ${id} ${text} `);
         break;
       }
       default:

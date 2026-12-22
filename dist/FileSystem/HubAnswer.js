@@ -403,11 +403,92 @@ function applyBinary(data, target) {
                             if (items[i])
                                 m.set_or_push(i, target.model(items[i]));
                         m.trim(n);
+                        if (target.listWhole)
+                            target.listWhole(id);
                     }
                 }
                 catch (error) {
                     failed(error);
                 }
+                break;
+            }
+            case 23: {
+                // a list with its version: as 9, the list is then at that version (docs/feature-list-delta.md of SpinalHub)
+                const id = uv();
+                const version = uv();
+                const n = uv();
+                if (n > end - pos)
+                    fail('list past the end');
+                const items = [];
+                for (let i = 0; i < n; i++)
+                    items.push(uv());
+                try {
+                    const m = model(id);
+                    if (m) {
+                        const epoch = target.listEpoch ? target.listEpoch() : undefined;
+                        if (typeof m._list_set === 'function') {
+                            const models = new Array(n);
+                            for (let i = 0; i < n; i++)
+                                models[i] = items[i] ? target.model(items[i]) : undefined;
+                            m._list_set(version, epoch, models);
+                        }
+                        else {
+                            for (let i = 0; i < n; i++)
+                                if (items[i])
+                                    m.set_or_push(i, target.model(items[i]));
+                            m.trim(n);
+                        }
+                        if (target.listWhole)
+                            target.listWhole(id);
+                    }
+                }
+                catch (error) {
+                    failed(error);
+                }
+                break;
+            }
+            case 24: {
+                // a change of a list: at index, removed items go, the items come; made the version, of length items
+                const id = uv();
+                const version = uv();
+                const index = uv();
+                const removed = uv();
+                const n = uv();
+                if (n > end - pos)
+                    fail('list past the end');
+                const items = [];
+                for (let i = 0; i < n; i++)
+                    items.push(uv());
+                const length = uv();
+                try {
+                    const m = model(id);
+                    if (m) {
+                        let applied = false;
+                        if (typeof m._list_splice === 'function') {
+                            const models = new Array(n);
+                            for (let i = 0; i < n; i++)
+                                models[i] = target.model(items[i]);
+                            const epoch = target.listEpoch ? target.listEpoch() : undefined;
+                            applied = m._list_splice(version, epoch, index, removed, models, length) !== false;
+                        }
+                        if (!applied && target.listStale)
+                            target.listStale(id);
+                    }
+                }
+                catch (error) {
+                    failed(error);
+                    if (target.listStale)
+                        target.listStale(id);
+                }
+                break;
+            }
+            case 25: {
+                const id = uv();
+                const step = uv();
+                apply(() => {
+                    if (target.listAck)
+                        target.listAck(id, step === 0 ? undefined : step - 1);
+                });
                 break;
             }
             case 11: {

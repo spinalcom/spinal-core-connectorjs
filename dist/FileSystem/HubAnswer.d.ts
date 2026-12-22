@@ -34,6 +34,20 @@ export interface AnswerTarget {
     seq?(id: number, order: number): void;
     /** the model the values of id set: by default model(id); something standing for it to keep them aside or drop them */
     values?(id: number): any;
+    /**
+     * the session the versions of the lists are given in (SpinalHub 4.6.15 alpha, docs/feature-list-delta.md): a list
+     * keeps it beside its version, which says nothing in another session. Undefined: no session, no version is kept
+     */
+    listEpoch?(): unknown;
+    /** a change of the list id could not be applied (the list is not at the version it was made on): to ask again */
+    listStale?(id: number): void;
+    /** the hub sent the list id whole */
+    listWhole?(id: number): void;
+    /**
+     * the answer to the changes of the list id this request carried: its list of the hub is the one the request made,
+     * at version; undefined: it is not, the hub sends its list
+     */
+    listAck?(id: number, version: number | undefined): void;
     /** load if different (H): the branches of the load cb whose hash the hub has the same (SpinalHub 4.4.0) */
     same?(cb: number, ids: number[]): void;
     /** load if different (H): the chunks [list, start, count] of the load cb the hub has the same (SpinalHub 4.5.0) */

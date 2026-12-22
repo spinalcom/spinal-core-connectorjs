@@ -20,6 +20,8 @@ export declare class CommandWriter {
     readonly format: 'binary' | 'json';
     readonly listOps: boolean;
     readonly addOp: boolean;
+    readonly listDelta: boolean;
+    readonly listEpoch?: unknown;
     private cre;
     private mod;
     private creJ;
@@ -30,10 +32,18 @@ export declare class CommandWriter {
     private fallbacks;
     private jsonFallbacks;
     /**
-     * listOps: every hub taking the batch appends to a list and removes from it (A, X); addOp: adds to a value (I)
-     * (SpinalHub 4.5.0, docs/feature-merge-ops.md)
+     * the lists whose changes this batch carries as such (listChange): a batch sent again does not carry them (toText),
+     * the connection has these lists written again, whole
      */
-    constructor(format: 'binary' | 'json', listOps?: boolean, addOp?: boolean);
+    readonly changedLists: any[];
+    /** the lists this batch writes whole to a hub that follows their versions: the answer gives the version of each */
+    readonly wholeLists: any[];
+    /**
+     * listOps: every hub taking the batch appends to a list and removes from it (A, X); addOp: adds to a value (I)
+     * (SpinalHub 4.5.0, docs/feature-merge-ops.md); listDelta: the hub taking the batch follows the versions of the
+     * lists (D, SpinalHub 4.6.15 alpha, docs/feature-list-delta.md), in the session listEpoch
+     */
+    constructor(format: 'binary' | 'json', listOps?: boolean, addOp?: boolean, listDelta?: boolean, listEpoch?: unknown);
     /** the state of the batch, to take back what a model wrote when its write failed half-way (FileSystem._get_chan_data) */
     mark(): any;
     /** back to mark: the commands written since (a part of one made the batch malformed), the type names they defined */
@@ -56,6 +66,13 @@ export declare class CommandWriter {
      * with the first op of a list (null for the next ones: the whole list is written once)
      */
     listOp(op: 'A' | 'X', id: number, items: number[], whole: number[] | null): void;
+    /**
+     * D id: a change of a list made on the version base of the hub (undefined: on the change before of the list in
+     * this request): items appended (A), the first occurrence of each removed (X), or at index, removed items taken out
+     * and items put in (S). No whole list beside it: a hub that numbers the requests runs it once, and a batch sent
+     * again another way leaves it out (changedLists)
+     */
+    listChange(id: number, op: 'A' | 'X' | 'S', base: number | undefined, index: number, removed: number, items: number[]): void;
     /** I id n: n added to the value on the hub; value: the value now */
     add(id: number, n: number, value: number): void;
     /** C id text, the data as in the text (typed arrays, other models) */

@@ -36,6 +36,8 @@ const ModelArrays_1 = require("./ModelArrays");
  * 40,000 items sent again shifted by one took 1.9 s; and every later removal searched the list, for ever).
  */
 const heldTwice = new WeakMap();
+/** the item remove() and remove_ref() are taking out (see Lst._remove_at) */
+let removing;
 /**
  * Bese representation of an Array
  * @export
@@ -162,7 +164,7 @@ class Lst extends Model_1.Model {
         if (again || this._holds_twice === true)
             this._hold(value, again);
         this[this.length++] = value;
-        this._merge_op('A', value);
+        this._note(again ? { op: 'A', item: value, again } : { op: 'A', item: value });
         this._signal_change();
     }
     /**
@@ -235,18 +237,57 @@ class Lst extends Model_1.Model {
         if (ModelArrays_1.ModelArrays.removeParent(item, this) && item._par === undefined)
             item.destructor();
     }
-    /** a push or a remove made here (not one the hub sends) */
-    _merge_op(op, item) {
+    /**
+     * a change of the items: the list is no longer at the version the hub gave. Made here (not one the hub sends), it
+     * is kept to be sent as such: change, or none for a change that is written as the whole list
+     */
+    _note(change) {
+        const at = this._lv;
+        if (at !== undefined)
+            this._lv = undefined;
+        if (!FileSystem_1.FileSystem._sig_server) {
+            // a change the hub sends while changes made here wait: the version those were made on is not the list's anymore
+            if (this._mb !== undefined)
+                this._mb = undefined;
+            return;
+        }
+        const ops = this._merge_ops;
+        if (ops === null)
+            return;
+        if (ops === undefined) {
+            // the first change since the list was written: made on the version it was at
+            this._mb = at;
+            this._merge_ops = change === undefined ? null : [change];
+            return;
+        }
+        if (change === undefined) {
+            this._merge_ops = null;
+            return;
+        }
+        if (change.op === 'S') {
+            const last = ops.length > 0 ? ops[ops.length - 1] : undefined;
+            if (last !== undefined && last.op === 'S' && last.items.length === 0 && change.items.length === 0) {
+                // items taken out one after the other (pop, shift, clear): one change
+                if (change.index === last.index || change.index + change.removed === last.index) {
+                    last.index = change.index;
+                    last.removed += change.removed;
+                    return;
+                }
+            }
+            if (ops.length >= Lst._max_changes) {
+                this._merge_ops = null;
+                return;
+            }
+        }
+        ops.push(change);
+    }
+    /** a change made here that goes as the whole list */
+    _merge_off() {
         if (!FileSystem_1.FileSystem._sig_server || this._merge_ops === null)
             return;
         if (this._merge_ops === undefined)
-            this._merge_ops = [];
-        this._merge_ops.push({ op, item });
-    }
-    /** another change made here: the whole list is written */
-    _merge_off() {
-        if (FileSystem_1.FileSystem._sig_server)
-            this._merge_ops = null;
+            this._mb = this._lv;
+        this._merge_ops = null;
     }
     /**
      * @return {*}  {T}
@@ -259,7 +300,7 @@ class Lst extends Model_1.Model {
             return;
         // before length changes
         FileSystem_1.FileSystem.before_change(this);
-        this._merge_off();
+        this._note({ op: 'S', index: this.length - 1, removed: 1, items: [] });
         const res = this[--this.length];
         this.rem_attr(this.length.toString(10));
         return res;
@@ -268,6 +309,9 @@ class Lst extends Model_1.Model {
      * @memberof Lst
      */
     clear() {
+        // (more than a few items: the empty list is written)
+        if (this.length > Lst._max_changes)
+            this._note();
         while (this.length) {
             this.pop();
         }
@@ -294,7 +338,7 @@ class Lst extends Model_1.Model {
             ModelArrays_1.ModelArrays.addParent(value, this);
         if (again || this._holds_twice === true)
             this._hold(value, again);
-        this._merge_off();
+        this._note({ op: 'S', index: 0, removed: 0, items: [value] });
         if (this.length) {
             for (let i = this.length - 1; i >= 0; i--) {
                 this[i + 1] = this[i];
@@ -329,13 +373,15 @@ class Lst extends Model_1.Model {
     _remove_at(index) {
         if (index < 0)
             return;
-        const removed = this[index];
-        const ops = this._merge_ops;
-        this.splice(index, 1);
-        if (ops === null || !FileSystem_1.FileSystem._sig_server)
-            return;
-        this._merge_ops = ops;
-        this._merge_op('X', removed);
+        // (splice notes it as the remove of that item, which merges with the changes of the other programs, not as a
+        // change at an index)
+        removing = this[index];
+        try {
+            this.splice(index, 1);
+        }
+        finally {
+            removing = undefined;
+        }
     }
     /**
      * @param {T} item
@@ -517,7 +563,10 @@ class Lst extends Model_1.Model {
         if (!(index < length) || !(n > 0))
             return;
         FileSystem_1.FileSystem.before_change(this);
-        this._merge_off();
+        if (removing !== undefined && n === 1 && this[index] === removing)
+            this._note({ op: 'X', item: removing });
+        else
+            this._note({ op: 'S', index, removed: n, items: [] });
         for (let i = index; i < index + n; i++)
             this.rem_attr(i.toString(10));
         for (let i = index; i < length - n; i++)
@@ -533,19 +582,26 @@ class Lst extends Model_1.Model {
      * @memberof Lst
      */
     insert(index, lst) {
-        const end = Math.max(this.length - index, 0);
-        const res = [];
-        for (let i = 0; i < end; i++) {
-            res.push(this.pop());
-        }
-        res.reverse();
+        if (this._static_size_check(false))
+            return;
+        // (as before: past the end or no number, at the end; before the start, at the start; 1.5: at 1. The items after
+        // the place were popped, then pushed back one by one: every one of them left the list for a moment)
+        const length = this.length;
+        const place = Math.trunc(Number(index));
+        const at = !(place < length) ? length : place < 0 ? 0 : place;
+        const b = this.base_type();
+        const items = [];
         for (let i = 0; i < lst.length; i++) {
-            // @ts-ignore
-            this.push(lst[i]);
+            let value = lst[i];
+            if (b) {
+                if (!(value instanceof b))
+                    value = new b(value);
+            }
+            else
+                value = ModelProcessManager_1.ModelProcessManager.conv(value);
+            items.push(value);
         }
-        for (let i = 0; i < res.length; i++) {
-            this.push(res[i]);
-        }
+        this._splice_in(at, 0, items);
     }
     /**
      * @param {number} index
@@ -555,7 +611,6 @@ class Lst extends Model_1.Model {
      */
     set_or_push(index, val) {
         if (index < this.length) {
-            this._merge_off();
             // (the item it has: nothing to do, as mod_attr finds out; a list the hub sends again has most of its items)
             if (this[index] === val)
                 return;
@@ -580,6 +635,10 @@ class Lst extends Model_1.Model {
             return;
         FileSystem_1.FileSystem.before_change(this);
         const model = ModelProcessManager_1.ModelProcessManager.conv(instanceOfModel);
+        // (an item replaced here is no push nor remove: a change at an index, or the whole list. Called directly or by
+        // set_state it was not noted: the pushes waiting left alone, and the new item never reached a hub taking the
+        // pushes as such)
+        this._note({ op: 'S', index, removed: 1, items: [model] });
         const again = ModelArrays_1.ModelArrays.hasParent(model, this);
         if (!again)
             ModelArrays_1.ModelArrays.addParent(model, this);
@@ -600,10 +659,185 @@ class Lst extends Model_1.Model {
         return super._holds_also(item, except);
     }
     /**
+     * the hub gave the whole list with its version, in the session epoch: the list is at that version (called once
+     * its items are in place). Without a version or a session: at none
+     */
+    _list_at(version, epoch) {
+        if (version === undefined || epoch === undefined) {
+            if (this._lv !== undefined)
+                this._lv = undefined;
+            return;
+        }
+        this._lv = version;
+        this._le = epoch;
+        // (changes made here wait: the version they were made on is not the one of the list anymore)
+        if (this._mb !== undefined)
+            this._mb = undefined;
+    }
+    /**
+     * the hub sends the whole list with its version (SpinalHub 'list-delta'): the items (a model, or nothing for an
+     * item to leave as it is) are put in place, unless the list is at a later version of the same session (an answer
+     * that comes after a later one)
+     */
+    _list_set(version, epoch, items) {
+        const at = this._lv;
+        if (at !== undefined && at >= 0 && epoch !== undefined && this._le === epoch && version < at)
+            return;
+        const n = items.length;
+        for (let i = 0; i < n; i++)
+            if (items[i])
+                this.set_or_push(i, items[i]);
+        this.trim(n);
+        this._list_at(this.length === n ? version : undefined, epoch);
+    }
+    /**
+     * A change of the list the hub sends as such (SpinalHub 'list-delta'): at index, removed items go and items come,
+     * which makes the version of the list given, of length items. Applied only when the list is at the version before,
+     * of the same session. True when the list is now at that version or after (a change it has already is skipped);
+     * false when it cannot be applied (the caller asks the hub for the whole list): the list was changed here, a change
+     * before this one never came, the version is of another session.
+     */
+    _list_splice(version, epoch, index, removed, items, length) {
+        const at = this._lv;
+        if (at === undefined || at < 0 || epoch === undefined || this._le !== epoch)
+            return false;
+        if (version <= at)
+            return true;
+        const before = this.length;
+        if (version !== at + 1 ||
+            index > before ||
+            removed > before - index ||
+            before - removed + items.length !== length ||
+            this.static_length() >= 0) {
+            this._lv = undefined;
+            return false;
+        }
+        for (let i = 0; i < items.length; i++) {
+            if (!(items[i] instanceof Model_1.Model)) {
+                this._lv = undefined;
+                return false;
+            }
+        }
+        this._splice_in(index, removed, items);
+        if (this.length !== length)
+            return false;
+        this._lv = version;
+        if (this._mb !== undefined)
+            this._mb = undefined;
+        return true;
+    }
+    /**
+     * The answer of the hub to the changes of this list a request carried (SpinalHub 'list-delta'). version: the list
+     * of the hub is the one this list was when written, at that version; undefined: it is not (another program changed
+     * it meanwhile, a change was refused), the hub sends its list. True when the list must be written again, whole:
+     * the hub refused its changes at an index, which the list of the hub therefore lacks.
+     */
+    _list_ack(version, epoch) {
+        if (epoch === undefined || this._le !== epoch)
+            return false;
+        const sent = this._lv === Lst.SENT || this._lv === Lst.SENT_AT ? this._lv : undefined;
+        // changed here since it was written: those changes were made on the list the request made
+        const based = sent === undefined && (this._mb === Lst.SENT || this._mb === Lst.SENT_AT) ? this._mb : undefined;
+        if (version !== undefined) {
+            if (sent !== undefined)
+                this._lv = version;
+            else if (based !== undefined)
+                this._mb = version;
+            return false;
+        }
+        if (sent !== undefined)
+            this._lv = undefined;
+        if (based !== undefined)
+            this._mb = undefined;
+        if (sent !== Lst.SENT_AT && based !== Lst.SENT_AT)
+            return false;
+        // the list of the hub lacks the changes made here at an index: the list goes whole, as it did before the
+        // changes went as such (the last one to write a place wins)
+        this._merge_ops = null;
+        return true;
+    }
+    /**
+     * removed items go at index, items take their place: one pass over the items after index, whatever the length
+     * before it. A class that redefines how an item is put or taken (push, pop, mod_attr, set_or_push, trim) has its
+     * methods called, as for a whole list of the hub.
+     */
+    _splice_in(index, removed, items) {
+        const length = this.length;
+        const added = items.length;
+        if (removed === 0 && added === 0)
+            return;
+        const proto = Lst.prototype;
+        if (this.push !== proto.push ||
+            this.pop !== proto.pop ||
+            this.mod_attr !== proto.mod_attr ||
+            this.set_or_push !== proto.set_or_push ||
+            this.trim !== proto.trim ||
+            this._unlink !== proto._unlink) {
+            const tail = items.slice();
+            for (let i = index + removed; i < length; i++)
+                tail.push(this[i]);
+            for (let i = 0; i < tail.length; i++)
+                this.set_or_push(index + i, tail[i]);
+            this.trim(index + tail.length);
+            return;
+        }
+        FileSystem_1.FileSystem.before_change(this);
+        if (added > 0 && removed === 0 && index === length) {
+            // an append: no place moves; made here, it merges on the hub as the pushes do
+            for (let i = 0; i < added; i++) {
+                const item = items[i];
+                const again = ModelArrays_1.ModelArrays.hasParent(item, this);
+                if (!again)
+                    ModelArrays_1.ModelArrays.addParent(item, this);
+                if (again || this._holds_twice === true)
+                    this._hold(item, again);
+                this[this.length++] = item;
+                this._note(again ? { op: 'A', item, again } : { op: 'A', item });
+            }
+            this._signal_change();
+            return;
+        }
+        this._note({ op: 'S', index, removed, items });
+        // the items that come, counted before a place changes (see _hold)
+        for (let i = 0; i < added; i++) {
+            const item = items[i];
+            const again = ModelArrays_1.ModelArrays.hasParent(item, this);
+            if (!again)
+                ModelArrays_1.ModelArrays.addParent(item, this);
+            if (again || this._holds_twice === true)
+                this._hold(item, again);
+        }
+        // the items that go: each leaves its place before the next one is looked at (an item held twice in the run)
+        for (let i = index; i < index + removed; i++) {
+            const old = this[i];
+            if (old instanceof Model_1.Model)
+                this._unlink(old, String(i));
+            this[i] = undefined;
+        }
+        const shift = added - removed;
+        if (shift > 0) {
+            for (let i = length - 1; i >= index + removed; i--)
+                this[i + shift] = this[i];
+        }
+        else if (shift < 0) {
+            for (let i = index + removed; i < length; i++)
+                this[i + shift] = this[i];
+            for (let i = length + shift; i < length; i++)
+                delete this[i];
+        }
+        for (let i = 0; i < added; i++)
+            this[index + i] = items[i];
+        this.length = length + shift;
+        this._signal_change();
+    }
+    /**
      * @param {number} size
      * @memberof Lst
      */
     trim(size) {
+        // (the end of a whole list the hub sends, also when no item changed: the list is at the version of none)
+        if (!FileSystem_1.FileSystem._sig_server && this._lv !== undefined)
+            this._lv = undefined;
         while (this.length > size)
             this.pop();
     }
@@ -718,11 +952,24 @@ class Lst extends Model_1.Model {
      * @memberof Lst
      */
     _get_fs_data(out) {
-        // the hub has the list already: the pushes and removes made since apply to it; a new list is written whole
+        // the hub has the list already: the changes made since apply to it; a new list is written whole
         const known = this._server_id != null;
         if (!known)
             this._merge_ops = null;
         FileSystem_1.FileSystem.set_server_id_if_necessary(out, this);
+        const ops = this._merge_ops;
+        const w = out.w;
+        const plain = !this.constructor._whole_lists_only;
+        const changes = known && plain && ops !== null && ops !== undefined && ops.length > 0 ? ops : undefined;
+        // a hub that follows the versions of the lists: the changes as such, with the version they were made on
+        if (w && w.listDelta && changes !== undefined) {
+            const done = this._write_changes(out, w, changes);
+            if (done !== undefined) {
+                if (!done)
+                    out.later.push(this);
+                return;
+            }
+        }
         const res = [];
         for (let i = 0; i < this.length; i++) {
             const obj = this[i];
@@ -733,10 +980,12 @@ class Lst extends Model_1.Model {
             }
             res.push(obj._server_id);
         }
-        const ops = this._merge_ops;
-        const w = out.w;
-        if (w && w.listOps && known && ops && ops.length > 0 && !this.constructor._whole_lists_only) {
-            const merged = Lst._merged(ops);
+        if (w && w.listOps && !w.listDelta && changes !== undefined && !Lst._at_an_index(changes)) {
+            // (after the push of an item the list held already, as they were made: the remove of that item takes out its
+            // first occurrence, not the one pushed. The two were dropped as if nothing had changed: the hub kept its order)
+            const merged = Lst._pushed_again(changes)
+                ? Lst._grouped(changes)
+                : Lst._merged(changes);
             for (const group of merged) {
                 for (const item of group.items) {
                     if (!FileSystem_1.FileSystem._register(out, item)) {
@@ -747,11 +996,82 @@ class Lst extends Model_1.Model {
             }
             merged.forEach((group, i) => w.listOp(group.op, this._server_id, group.items.map((item) => item._server_id), i === 0 ? res : null));
         }
-        else if (w)
+        else if (w) {
             w.list(this._server_id, res);
+            // (its version comes with the answer of a hub that follows them)
+            if (w.listDelta && plain) {
+                this._lv = Lst.SENT;
+                this._le = w.listEpoch;
+                w.wholeLists.push(this);
+            }
+        }
         else
             out.mod += `C ${this._server_id} ${res.join(',')} `;
         this._merge_ops = undefined;
+        this._mb = undefined;
+    }
+    /** one of the changes is the push of an item the list held already */
+    static _pushed_again(changes) {
+        for (const change of changes)
+            if (change.op === 'A' && change.again === true)
+                return true;
+        return false;
+    }
+    static _at_an_index(changes) {
+        for (const change of changes)
+            if (change.op === 'S')
+                return true;
+        return false;
+    }
+    /**
+     * Writes the changes made here as such (D, SpinalHub 'list-delta'): the first one with the version of the hub they
+     * were made on, when known, the next ones on the change before. The hub makes a change at an index on that version
+     * only; a push and a remove always (they merge with the changes of the other programs). The items of the list are
+     * not read: only the ones the changes name. Undefined when they cannot go as such (changes at an index made on a
+     * version that is not known: the whole list is written); false when the batch is full.
+     */
+    _write_changes(out, w, changes) {
+        const positional = Lst._at_an_index(changes);
+        const made_on = this._mb;
+        const base = made_on !== undefined && made_on >= 0 && this._le === w.listEpoch ? made_on : undefined;
+        if (positional && base === undefined)
+            return undefined;
+        // as they were made when the place of an item counts: with changes at an index, and after the push of an item
+        // the list held already (the remove of that item then takes out its first occurrence, not the one pushed)
+        const groups = positional || Lst._pushed_again(changes)
+            ? Lst._grouped(changes)
+            : Lst._merged(changes);
+        for (const group of groups) {
+            for (const item of group.items)
+                if (!FileSystem_1.FileSystem._register(out, item))
+                    return false;
+        }
+        this._merge_ops = undefined;
+        this._mb = undefined;
+        // (pushes removed since: nothing to send; the list is at no version until the hub sends it)
+        if (groups.length === 0)
+            return true;
+        groups.forEach((group, i) => w.listChange(this._server_id, group.op, i === 0 ? base : undefined, group.index || 0, group.removed || 0, group.items.map((item) => item._server_id)));
+        w.changedLists.push(this);
+        this._lv = positional ? Lst.SENT_AT : Lst.SENT;
+        this._le = w.listEpoch;
+        return true;
+    }
+    /** the changes in commands, as they were made: the consecutive pushes in one, the consecutive removes in one */
+    static _grouped(changes) {
+        const groups = [];
+        for (const change of changes) {
+            if (change.op === 'S') {
+                groups.push({ op: 'S', items: change.items, index: change.index, removed: change.removed });
+                continue;
+            }
+            const last = groups[groups.length - 1];
+            if (last !== undefined && last.op === change.op)
+                last.items.push(change.item);
+            else
+                groups.push({ op: change.op, items: [change.item] });
+        }
+        return groups;
     }
     /**
      * the pushes and removes in commands: a remove of an item pushed since cancels that push, a remove of an item the
@@ -857,4 +1177,9 @@ exports.Lst = Lst;
 Lst._constructorName = 'Lst';
 /** a list of this class is always written whole (a Directory: the hub keeps its names unique) */
 Lst._whole_lists_only = false;
+/** changes at an index kept per list between two requests; past it the whole list is written */
+Lst._max_changes = 64;
+/** _lv, _mb: the list was written to the hub (SENT_AT: with changes at an index), its version comes with the answer */
+Lst.SENT = -1;
+Lst.SENT_AT = -2;
 //# sourceMappingURL=Lst.js.map

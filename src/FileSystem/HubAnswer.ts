@@ -59,6 +59,20 @@ export interface AnswerTarget {
   seq?(id: number, order: number): void;
   /** the model the values of id set: by default model(id); something standing for it to keep them aside or drop them */
   values?(id: number): any;
+  /**
+   * the session the versions of the lists are given in (SpinalHub 4.6.15 alpha, docs/feature-list-delta.md): a list
+   * keeps it beside its version, which says nothing in another session. Undefined: no session, no version is kept
+   */
+  listEpoch?(): unknown;
+  /** a change of the list id could not be applied (the list is not at the version it was made on): to ask again */
+  listStale?(id: number): void;
+  /** the hub sent the list id whole */
+  listWhole?(id: number): void;
+  /**
+   * the answer to the changes of the list id this request carried: its list of the hub is the one the request made,
+   * at version; undefined: it is not, the hub sends its list
+   */
+  listAck?(id: number, version: number | undefined): void;
   /** load if different (H): the branches of the load cb whose hash the hub has the same (SpinalHub 4.4.0) */
   same?(cb: number, ids: number[]): void;
   /** load if different (H): the chunks [list, start, count] of the load cb the hub has the same (SpinalHub 4.5.0) */
@@ -431,10 +445,75 @@ export function applyBinary(data: Uint8Array, target: AnswerTarget): number {
           if (m) {
             for (let i = 0; i < n; i++) if (items[i]) m.set_or_push(i, target.model(items[i]));
             m.trim(n);
+            if (target.listWhole) target.listWhole(id);
           }
         } catch (error) {
           failed(error);
         }
+        break;
+      }
+      case 23: {
+        // a list with its version: as 9, the list is then at that version (docs/feature-list-delta.md of SpinalHub)
+        const id = uv();
+        const version = uv();
+        const n = uv();
+        if (n > end - pos) fail('list past the end');
+        const items: number[] = [];
+        for (let i = 0; i < n; i++) items.push(uv());
+        try {
+          const m = model(id);
+          if (m) {
+            const epoch = target.listEpoch ? target.listEpoch() : undefined;
+            if (typeof m._list_set === 'function') {
+              const models: any[] = new Array(n);
+              for (let i = 0; i < n; i++) models[i] = items[i] ? target.model(items[i]) : undefined;
+              m._list_set(version, epoch, models);
+            } else {
+              for (let i = 0; i < n; i++) if (items[i]) m.set_or_push(i, target.model(items[i]));
+              m.trim(n);
+            }
+            if (target.listWhole) target.listWhole(id);
+          }
+        } catch (error) {
+          failed(error);
+        }
+        break;
+      }
+      case 24: {
+        // a change of a list: at index, removed items go, the items come; made the version, of length items
+        const id = uv();
+        const version = uv();
+        const index = uv();
+        const removed = uv();
+        const n = uv();
+        if (n > end - pos) fail('list past the end');
+        const items: number[] = [];
+        for (let i = 0; i < n; i++) items.push(uv());
+        const length = uv();
+        try {
+          const m = model(id);
+          if (m) {
+            let applied = false;
+            if (typeof m._list_splice === 'function') {
+              const models: any[] = new Array(n);
+              for (let i = 0; i < n; i++) models[i] = target.model(items[i]);
+              const epoch = target.listEpoch ? target.listEpoch() : undefined;
+              applied = m._list_splice(version, epoch, index, removed, models, length) !== false;
+            }
+            if (!applied && target.listStale) target.listStale(id);
+          }
+        } catch (error) {
+          failed(error);
+          if (target.listStale) target.listStale(id);
+        }
+        break;
+      }
+      case 25: {
+        const id = uv();
+        const step = uv();
+        apply(() => {
+          if (target.listAck) target.listAck(id, step === 0 ? undefined : step - 1);
+        });
         break;
       }
       case 11: {

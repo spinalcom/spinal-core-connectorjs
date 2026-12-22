@@ -513,6 +513,19 @@ export declare class FileSystem {
      */
     static merge_ops: boolean;
     /**
+     * The changes of the lists travel as such with the hubs that follow the versions of the lists (SpinalHub 4.6.15
+     * alpha, 'list-delta', docs/feature-list-delta.md of SpinalHub): the hub sends a change of a list this program
+     * follows as the items put in and taken out at an index, in place of the whole list, and the changes made here
+     * (push, remove, insert, splice, unshift, pop, an item replaced) go the same way, without the whole list beside
+     * them. Nothing changes for the program: same lists, same binds. Off: whole lists both ways, as with the other
+     * hubs. Only with binary answers. Read when a request leaves: to set before connecting, or at any time.
+     * @static
+     * @default true
+     */
+    static list_delta: boolean;
+    /** (tests, measures) the changes of the lists made here are written as such to the hubs that follow the versions */
+    static _list_delta_send: boolean;
+    /**
      * length (in characters, the commands are ascii) a request sending data aims at. Once reached, the
      * changed models left wait for the next request, and so do the new models of a container : created first,
      * the container is written once they all have their id. A bigger request takes longer to send, to run and
@@ -548,6 +561,13 @@ export declare class FileSystem {
     _hub_reads_commands(): boolean;
     /** the hub sends the data of the loads through the long poll when asked (SpinalHub 4.4.0) */
     _hub_loads_in_channel(): boolean;
+    /** the hub follows the versions of the lists, and this connector asks it to (FileSystem.list_delta) */
+    _hub_list_delta(): boolean;
+    /**
+     * what the versions of the lists the hub gives are tied to: the session (they say nothing in another one, nor
+     * after a restart of the hub). Undefined: no version is kept
+     */
+    _list_epoch(): unknown;
     /** the hub answers the load if different (H) with the branches it has the same */
     _hub_has_resync_hashes(): boolean;
     /**

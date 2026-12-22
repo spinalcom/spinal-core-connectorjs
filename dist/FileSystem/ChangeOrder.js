@@ -26,24 +26,71 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.ChangeOrder = void 0;
 /** stands for a model whose values are kept aside: it records what the answer does to it */
 class Recorder {
-    constructor() {
+    /** order: the number of the value recorded; before: the value held so far, which this one replaces */
+    constructor(order, before) {
+        this.order = order;
+        this.before = before;
         this.calls = [];
+        /** the number of the value each call came with */
+        this.orders = [];
+    }
+    whole(method, args) {
+        this.before = undefined;
+        this.calls.push([method, args]);
+        this.orders.push(this.order);
     }
     set(...args) {
-        this.calls.push(['set', args]);
+        this.whole('set', args);
     }
     set_attr(...args) {
-        this.calls.push(['set_attr', args]);
+        this.whole('set_attr', args);
     }
     set_or_push(...args) {
-        this.calls.push(['set_or_push', args]);
+        this.whole('set_or_push', args);
     }
     trim(...args) {
-        this.calls.push(['trim', args]);
+        this.whole('trim', args);
+    }
+    /** a whole list with its version (SpinalHub list-delta) */
+    _list_set(...args) {
+        this.whole('_list_set', args);
+    }
+    /**
+     * a change of a list: not a whole value, it comes after what was held (the list it applies to, the changes before
+     * it). The list checks the version of each when they are applied
+     */
+    _list_splice(...args) {
+        if (this.before !== undefined) {
+            this.calls = this.before.calls.concat(this.calls);
+            this.orders = this.before.orders.concat(this.orders);
+            this.before = undefined;
+        }
+        if (this.calls.length >= Recorder.max_calls) {
+            // too many to keep: one that cannot be applied, the whole list is asked when they are
+            this.calls = [];
+            this.orders = [];
+            args = [0, undefined, 0, 0, [], 0];
+        }
+        this.calls.push(['_list_splice', args]);
+        this.orders.push(this.order);
+    }
+    /** the calls that came with a value numbered after order (all of them: undefined) */
+    after(order) {
+        if (order === undefined || this.orders.length === 0 || this.orders[0] > order)
+            return this.calls;
+        return this.calls.filter((call, i) => this.orders[i] > order);
     }
 }
+Recorder.max_calls = 256;
 /** stands for a model whose values are dropped */
-const DROPPED = { set() { }, set_attr() { }, set_or_push() { }, trim() { } };
+const DROPPED = {
+    set() { },
+    set_attr() { },
+    set_or_push() { },
+    trim() { },
+    _list_set() { },
+    _list_splice() { },
+};
 /**
  * The order of the changes of a hub (SpinalHub 4.4.0, binary and JSON answers, docs/feature-answer-protocol.md of
  * SpinalHub, "Order of the changes"). The hub numbers each change of the client in the answer to its POST, and each
@@ -105,7 +152,7 @@ class ChangeOrder {
             if (held !== undefined && held.order > order)
                 this.decisions.set(id, 'drop');
             else {
-                this.held.set(id, { order, recorder: new Recorder() });
+                this.held.set(id, { order, recorder: new Recorder(order, held && held.recorder) });
                 this.decisions.set(id, 'hold');
             }
             return;
@@ -160,7 +207,8 @@ class ChangeOrder {
             if (known === undefined || held.order > known) {
                 if (known !== undefined)
                     this.answered.set(id, held.order);
-                apply(model, held.recorder.calls);
+                // (the changes of a list held come with the ones before them: only those written after the change)
+                apply(model, held.recorder.after(known));
             }
         }
     }

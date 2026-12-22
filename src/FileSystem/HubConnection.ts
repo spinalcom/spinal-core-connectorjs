@@ -40,6 +40,10 @@ import { ResyncCheck } from './ResyncCheck';
 const waitsToBeSent = (model: Model): boolean => FileSystem._objects_to_send.has(model.model_id);
 
 // values of FileSystem._session_num before the hub gave a session
+/** a whole list asked again (Z) that did not come is asked again after that long, doubled each time */
+const LIST_ASK_AGAIN = 5000;
+/** ... that many times */
+const LIST_ASK_TRIES = 6;
 const NO_SESSION = -2;
 const OPENING_SESSION = -1;
 // http errors in a row before the hub is asked whether it still knows the session
@@ -210,6 +214,11 @@ export class HubConnection {
   // the number of the last request of the session (requestSession) to a hub that numbers them (request-ids)
   private requestSession: unknown = undefined;
   private requestNumber = 0;
+  // the lists a change of the hub could not be applied to (list-delta), asked again whole: when, in which session
+  private readonly staleLists = new Map<number, { session: unknown; at: number; wait: number; tries: number }>();
+  private staleTimer: ReturnType<typeof setTimeout> | undefined;
+  /** whole lists asked again since the start (a change of the hub that could not be applied) */
+  listsAskedAgain = 0;
 
   /**
    * @param {FileSystem} fs
@@ -244,6 +253,86 @@ export class HubConnection {
   /** the changes for this hub can be written in binary or JSON (FileSystem.request_format) */
   writesCommands(): boolean {
     return !this.commandsRefused && this.fs._hub_reads_commands() && isOpenSession(this.fs._session_num);
+  }
+
+  /**
+   * the changes of the lists made here can be written as such (D): the hub follows the versions of the lists
+   * (FileSystem._hub_list_delta) and takes binary or JSON commands
+   */
+  writesListChanges(): boolean {
+    return FileSystem._list_delta_send && this.writesCommands();
+  }
+
+  /**
+   * A change of the list id sent by the hub could not be applied (the list is not at the version the change was made
+   * on): the hub is asked for the whole list (Z), which comes through the long poll; asked again when it does not
+   */
+  listStale(id: number): void {
+    const session = this.fs._session_num;
+    if (this.closed || !isOpenSession(session)) return;
+    const known = this.staleLists.get(id);
+    if (known !== undefined && known.session === session) return;
+    this.staleLists.set(id, { session, at: Date.now(), wait: LIST_ASK_AGAIN, tries: 1 });
+    this.listsAskedAgain++;
+    this.fs.send(`Z ${id} `, true);
+    this.watchStaleLists();
+  }
+
+  /** the hub sent the list id whole */
+  listWhole(id: number): void {
+    if (this.staleLists.size > 0) this.staleLists.delete(id);
+  }
+
+  private watchStaleLists(): void {
+    if (this.staleTimer !== undefined || this.staleLists.size === 0 || this.closed) return;
+    this.staleTimer = setTimeout(() => {
+      this.staleTimer = undefined;
+      const session = this.fs._session_num;
+      const now = Date.now();
+      for (const [id, entry] of this.staleLists) {
+        // (a new session loads its models again; a list that never comes is one the hub has no more)
+        if (entry.session !== session || entry.tries >= LIST_ASK_TRIES) this.staleLists.delete(id);
+        else if (now - entry.at >= entry.wait && !this.deferring) {
+          entry.at = now;
+          entry.wait *= 2;
+          entry.tries++;
+          this.fs.send(`Z ${id} `, true);
+        }
+      }
+      this.watchStaleLists();
+    }, 1000);
+    (this.staleTimer as any).unref?.();
+  }
+
+  /**
+   * The text of a batch written in binary or JSON, to send it in text. The changes of lists made on a version (D) are
+   * not in it: sent again another way, in another session, they could be made twice or on another list. These lists
+   * are written again, whole, as they are by then
+   */
+  private textOf(writer: CommandWriter): string {
+    const text = writer.toText();
+    for (const list of writer.changedLists) {
+      list._merge_ops = null;
+      list._mb = undefined;
+      if (list._lv !== undefined && list._lv < 0) list._lv = undefined;
+      FileSystem._objects_to_send.set(list.model_id, list);
+    }
+    writer.changedLists.length = 0;
+    return text;
+  }
+
+  /**
+   * After the answer to a batch: a list it wrote whose version the answer did not give (a list of another type on the
+   * hub, a list the hub has no more) is at none; its changes at an index the hub did not confirm go again, whole
+   */
+  private listsAnswered(writer: CommandWriter | undefined): void {
+    if (writer === undefined || (writer.changedLists.length === 0 && writer.wholeLists.length === 0)) return;
+    for (const lists of [writer.changedLists, writer.wholeLists]) {
+      for (const list of lists) {
+        if (list._list_ack(undefined, writer.listEpoch)) FileSystem._objects_to_send.set(list.model_id, list);
+      }
+    }
+    if (FileSystem._objects_to_send.size > 0) FileSystem._send_data_to_hub_debounced();
   }
 
   /** true while the hub does not answer : see defer */
@@ -335,6 +424,9 @@ export class HubConnection {
     this.closed = true;
     if (this.retryTimer) clearTimeout(this.retryTimer);
     if (this.probeTimer) clearTimeout(this.probeTimer);
+    if (this.staleTimer) clearTimeout(this.staleTimer);
+    this.staleTimer = undefined;
+    this.staleLists.clear();
     this.inFlight.forEach((controller) => controller.abort());
     this.held.clear();
     this.tracked.clear();
@@ -398,7 +490,7 @@ export class HubConnection {
     fs._data_to_send = fs._data_to_send.slice(queued.length);
     // a session is opened in text (the version of the hub is not known yet)
     if (writer && opening) {
-      written = writer.toText();
+      written = this.textOf(writer);
       writer = undefined;
     }
     let loads = opening || alone ? '' : this.pendingLoads;
@@ -411,7 +503,7 @@ export class HubConnection {
     let body = writer ? writer.body(String(session), queued + loads) : undefined;
     if (writer && body === undefined) {
       // a command of the program that is not well formed : the request goes in text
-      written = writer.toText();
+      written = this.textOf(writer);
       writer = undefined;
     }
     const batch = written + queued;
@@ -459,8 +551,14 @@ export class HubConnection {
     if (carries) this.changesInFlight--;
     this.onHubAnswered();
     this.applyResponse(responseText, protectFrom);
+    this.listsAnswered(attempt.writer);
     this.order.requestAnswered(attempt.taken, (model, calls) =>
-      FileSystem._apply_from_hub(() => calls.forEach(([method, args]) => (model as any)[method](...args)))
+      FileSystem._apply_from_hub(() =>
+        calls.forEach(([method, args]) => {
+          // (a change of a list kept aside that does not apply to the list as it is now: the whole list is asked)
+          if ((model as any)[method](...args) === false && method === '_list_splice') this.listStale(model._server_id);
+        })
+      )
     );
     if (!opening) return;
     if (!isOpenSession(fs._session_num)) {
@@ -744,7 +842,7 @@ export class HubConnection {
       this.noteHubVersion(error?.response?.headers?.powerby);
       let text = '';
       try {
-        text = attempt.writer.toText();
+        text = this.textOf(attempt.writer);
       } catch (readError) {
         // a batch that can't be read back (a fault of the connector): it threw out of here, and every change after
         // it waited for ever (bug hunt 2026-12-19, round 12). Dropped; its new models forget their temporary id
@@ -1008,7 +1106,8 @@ export class HubConnection {
     const listOps = FileSystem.merge_ops && this.fs._hub_has('list-ops');
     for (const model of FileSystem._objects_to_send.values()) {
       const ops = (model as any)._merge_ops;
-      if (listOps && Array.isArray(ops) && ops.length > 0) continue;
+      // (not the changes at an index, list-delta: made on a version of before the restart, they are merged here)
+      if (listOps && Array.isArray(ops) && ops.length > 0 && !ops.some((op: any) => op.op === 'S')) continue;
       if (kindOf(model) === 'items' || kindOf(model) === 'attributes') hold(model);
     }
     for (const [model, at] of this.recentChanges) {
@@ -1338,6 +1437,9 @@ export class HubConnection {
       if (inUrl && requestNumber !== undefined) params.push(`request=${requestNumber}`);
       // the last long poll answer received (H01-4): in the URL, a header would need a CORS preflight
       if (method === 'get' && this.nextPollAck !== undefined) params.push(`ack=${this.nextPollAck}`);
+      // the changes of the lists as such, with their versions (list-delta, SpinalHub 4.6.15 alpha)
+      const listDelta = fs._hub_list_delta();
+      if (inUrl && listDelta) params.push('lists=delta');
       const url = getUrlPath(
         fs._protocol,
         fs._url,
@@ -1345,6 +1447,7 @@ export class HubConnection {
         params.length ? `${query}${query ? '&' : '?'}${params.join('&')}` : query
       );
       const askHeaders: { [name: string]: string } = asks && !inUrl ? { 'X-Spinal-Answer': format } : {};
+      if (listDelta && !inUrl) askHeaders['X-Spinal-Lists'] = 'delta';
       const config = {
         timeout,
         signal: controller?.signal,

@@ -77,6 +77,10 @@ export declare class HubConnection {
     private lastPollNumber;
     private requestSession;
     private requestNumber;
+    private readonly staleLists;
+    private staleTimer;
+    /** whole lists asked again since the start (a change of the hub that could not be applied) */
+    listsAskedAgain: number;
     /**
      * @param {FileSystem} fs
      * @param {(string | number)} [userid] with password, opens the new sessions
@@ -86,6 +90,30 @@ export declare class HubConnection {
     getStatus(): IConnectionStatus;
     /** the changes for this hub can be written in binary or JSON (FileSystem.request_format) */
     writesCommands(): boolean;
+    /**
+     * the changes of the lists made here can be written as such (D): the hub follows the versions of the lists
+     * (FileSystem._hub_list_delta) and takes binary or JSON commands
+     */
+    writesListChanges(): boolean;
+    /**
+     * A change of the list id sent by the hub could not be applied (the list is not at the version the change was made
+     * on): the hub is asked for the whole list (Z), which comes through the long poll; asked again when it does not
+     */
+    listStale(id: number): void;
+    /** the hub sent the list id whole */
+    listWhole(id: number): void;
+    private watchStaleLists;
+    /**
+     * The text of a batch written in binary or JSON, to send it in text. The changes of lists made on a version (D) are
+     * not in it: sent again another way, in another session, they could be made twice or on another list. These lists
+     * are written again, whole, as they are by then
+     */
+    private textOf;
+    /**
+     * After the answer to a batch: a list it wrote whose version the answer did not give (a list of another type on the
+     * hub, a list the hub has no more) is at none; its changes at an index the hub did not confirm go again, whole
+     */
+    private listsAnswered;
     /** true while the hub does not answer : see defer */
     isDeferring(): boolean;
     /** changes left and not answered yet, or a batch of changes the hub did not answer waits to be sent again */

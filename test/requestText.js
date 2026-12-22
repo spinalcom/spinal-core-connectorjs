@@ -94,6 +94,17 @@ function binaryText(buf) {
         pos += 8;
         break;
       }
+      // SpinalHub 4.6.15 alpha (docs/feature-list-delta.md): a change of a list made on a version, a whole list asked
+      case 29: {
+        const id = uv();
+        const kind = buf[pos++];
+        let text = `${kind <= 3 ? uv() : 0},${'axsAXS'.charAt(kind - 1)}`;
+        if (kind % 3 === 0) text += `,${uv()},${uv()}`;
+        for (let n = uv(); n > 0; n--) text += `,${uv()}`;
+        out.push(`D ${id} ${text} `);
+        break;
+      }
+      case 30: out.push(`Z ${uv()} `); break;
       default:
         throw new Error(`unknown command ${code} in a binary request`);
     }

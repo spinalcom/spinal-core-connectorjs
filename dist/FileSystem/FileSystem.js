@@ -111,6 +111,19 @@ class FileSystem {
     _hub_loads_in_channel() {
         return FileSystem.load_channel && this._hub_reads_commands();
     }
+    /** the hub follows the versions of the lists, and this connector asks it to (FileSystem.list_delta) */
+    _hub_list_delta() {
+        const features = this._hub_features;
+        return FileSystem.list_delta && FileSystem.answer_format === 'binary' && features != null && features.includes('list-delta');
+    }
+    /**
+     * what the versions of the lists the hub gives are tied to: the session (they say nothing in another one, nor
+     * after a restart of the hub). Undefined: no version is kept
+     */
+    _list_epoch() {
+        const session = this._session_num;
+        return this._hub_list_delta() && session != null && session !== -1 && session !== -2 ? session : undefined;
+    }
     /** the hub answers the load if different (H) with the branches it has the same */
     _hub_has_resync_hashes() {
         return this._hub_features.includes('resync-hashes');
@@ -717,7 +730,9 @@ class FileSystem {
         // binary or JSON when every hub taking the batch reads it : the batch is written once for all of them
         const format = FileSystem.request_format;
         const writer = format !== 'text' && takers.length > 0 && takers.every((inst) => inst._hub.writesCommands())
-            ? new HubCommands_1.CommandWriter(format, FileSystem.merge_ops && takers.every((inst) => inst._hub_has('list-ops')), FileSystem.merge_ops && takers.every((inst) => inst._hub_has('add')))
+            ? new HubCommands_1.CommandWriter(format, FileSystem.merge_ops && takers.every((inst) => inst._hub_has('list-ops')), FileSystem.merge_ops && takers.every((inst) => inst._hub_has('add')), 
+            // (the version of a list is the one of one hub, in one session)
+            FileSystem.merge_ops && takers.length === 1 && takers[0]._hub_list_delta() && takers[0]._hub.writesListChanges(), takers.length === 1 ? takers[0]._list_epoch() : undefined)
             : undefined;
         let changes = takers.length > 0 && FileSystem._objects_to_send.size > 0
             ? FileSystem._get_chan_data(resyncing ? Infinity : FileSystem.max_batch_size, writer)
@@ -819,6 +834,10 @@ class FileSystem {
                 }
             }
         };
+        // the versions of the lists the answer gives are those of this session; the answers to the changes of lists this
+        // connector sent, the last one of each list (applied once the answer is)
+        const epoch = this._list_epoch();
+        let acks;
         FileSystem._sig_server = false;
         // no connection follows a model (none changed here lately, none waiting for the state of the hub): the models of
         // the answer are not shown to each of them (see signal_change). Nothing starts being followed while it is applied
@@ -915,6 +934,22 @@ class FileSystem {
                         const m = FileSystem._models.get(id);
                         return order === undefined ? m : order.values(id, m);
                     },
+                    listEpoch: () => epoch,
+                    listStale: (id) => {
+                        var _a, _b;
+                        if (this._hub)
+                            (_b = (_a = this._hub).listStale) === null || _b === void 0 ? void 0 : _b.call(_a, id);
+                    },
+                    listWhole: (id) => {
+                        var _a, _b;
+                        if (this._hub)
+                            (_b = (_a = this._hub).listWhole) === null || _b === void 0 ? void 0 : _b.call(_a, id);
+                    },
+                    listAck: (id, version) => {
+                        if (acks === undefined)
+                            acks = new Map();
+                        acks.set(id, version);
+                    },
                 };
                 const missing = responseText.format === 'binary' ? (0, HubAnswer_1.applyBinary)(responseText.data, target) : (0, HubAnswer_1.applyJson)(responseText.data, target);
                 if (missing > 0)
@@ -930,6 +965,16 @@ class FileSystem {
             FileSystem._hubs_watch = true;
             if (order !== undefined)
                 order.endPush();
+        }
+        if (acks !== undefined) {
+            acks.forEach((version, id) => {
+                const list = FileSystem._models.get(id);
+                if (list == null || typeof list._list_ack !== 'function' || !list._list_ack(version, epoch))
+                    return;
+                // the hub refused its changes at an index: the list is written again, whole
+                FileSystem._objects_to_send.set(list.model_id, list);
+                FileSystem._send_data_to_hub_debounced();
+            });
         }
         // before the callbacks : the program holds none of their arrays yet
         for (let i = 0; i < fresh.length; i++)
@@ -1999,6 +2044,19 @@ FileSystem.send_model_limit = Infinity;
  * @default true
  */
 FileSystem.merge_ops = true;
+/**
+ * The changes of the lists travel as such with the hubs that follow the versions of the lists (SpinalHub 4.6.15
+ * alpha, 'list-delta', docs/feature-list-delta.md of SpinalHub): the hub sends a change of a list this program
+ * follows as the items put in and taken out at an index, in place of the whole list, and the changes made here
+ * (push, remove, insert, splice, unshift, pop, an item replaced) go the same way, without the whole list beside
+ * them. Nothing changes for the program: same lists, same binds. Off: whole lists both ways, as with the other
+ * hubs. Only with binary answers. Read when a request leaves: to set before connecting, or at any time.
+ * @static
+ * @default true
+ */
+FileSystem.list_delta = true;
+/** (tests, measures) the changes of the lists made here are written as such to the hubs that follow the versions */
+FileSystem._list_delta_send = true;
 /**
  * length (in characters, the commands are ascii) a request sending data aims at. Once reached, the
  * changed models left wait for the next request, and so do the new models of a container : created first,
