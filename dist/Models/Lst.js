@@ -394,14 +394,23 @@ class Lst extends Model_1.Model {
     splice(index, n = 1) {
         if (this._static_size_check(false))
             return;
-        const end = Math.min(index + n, this.length);
-        for (let i = index; i < end; i++)
+        // as Array.prototype.splice: a negative index counts from the end, and no more items are removed than the list
+        // holds after index (a count past the end left a negative length and an empty list). Nothing is removed for a
+        // count of 0 or less, an index past the end, or an index or a count that is no number
+        const length = this.length;
+        index = Math.trunc(Number(index));
+        if (index < 0)
+            index = Math.max(length + index, 0);
+        n = Math.min(Math.trunc(Number(n)), length - index);
+        if (!(index < length) || !(n > 0))
+            return;
+        for (let i = index; i < index + n; i++)
             this.rem_attr(i.toString(10));
-        for (let i = index; i < this.length - n; i++)
+        for (let i = index; i < length - n; i++)
             this[i] = this[i + n];
-        for (let i = this.length - n; i < this.length; i++)
+        for (let i = length - n; i < length; i++)
             delete this[i];
-        this.length -= n;
+        this.length = length - n;
         this._signal_change();
     }
     /**
