@@ -1532,7 +1532,7 @@ function fingerprint(state: LocalState): string {
       return text.length <= 64 ? text : `h${text.length}:${hash(text)}`;
     }
     case 'items':
-      return `i${state.items.length}:${hash(state.items.map((item) => item?.model_id).join(','))}`;
+      return itemsFingerprint(state.items, state.items.length);
     case 'pointer':
       return `p${state.value}`;
     case 'attributes': {
@@ -1541,13 +1541,39 @@ function fingerprint(state: LocalState): string {
     }
   }
 }
+/**
+ * the fingerprint of the items of a list (an array of models, or the list itself): their number and a hash of their
+ * model ids, in order. Without a text of the ids: joining then hashing the ids of a list of 20,000 items took 2.5 ms,
+ * twice for each batch that changed the list (its state before the change, and the one written)
+ */
+function itemsFingerprint(items: ArrayLike<Model>, length: number): string {
+  let a = 0x811c9dc5;
+  let b = 0x01000193 ^ 0x5bd1e995;
+  for (let i = 0; i < length; i++) {
+    const item = items[i];
+    // (no item: a hole; an id past 2^32: its high part too)
+    const id: number = item ? item.model_id : -1;
+    const low = id | 0;
+    a = Math.imul(a ^ low, 0x01000193);
+    b = Math.imul(b ^ low, 0x01000193) ^ (b >>> 15);
+    if (id !== low) {
+      const high = Math.floor(id / 4294967296) | 0;
+      a = Math.imul(a ^ high, 0x01000193) + 1;
+      b = Math.imul(b ^ high, 0x01000193) ^ (b >>> 13);
+    }
+  }
+  return `i${length}:${(a >>> 0).toString(36)}.${(b >>> 0).toString(36)}`;
+}
 
 /** fingerprint(snapshot(model)), without copying a typed array */
 function fingerprintOf(model: any): string {
-  if (kindOf(model) === 'value') {
+  const kind = kindOf(model);
+  if (kind === 'value') {
     const value = model.get();
     if (ArrayBuffer.isView(value)) return fingerprint({ kind: 'value', value });
   }
+  // (the items read in place, as snapshot copies them)
+  if (kind === 'items') return itemsFingerprint(model, model.length);
   return fingerprint(snapshot(model));
 }
 

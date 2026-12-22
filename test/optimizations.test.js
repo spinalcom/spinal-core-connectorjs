@@ -28,7 +28,9 @@
 const { describe, it, after } = require('node:test');
 const assert = require('node:assert/strict');
 const C = require('..');
-const { FileSystem, ModelProcessManager, Model } = C;
+const { FileSystem, ModelProcessManager, Model, Lst, Val, Str } = C;
+const HC = require('../dist/FileSystem/HubConnection');
+const { CommandWriter } = require('../dist/FileSystem/HubCommands');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 after(() => FileSystem._objects_to_send.clear());
@@ -58,6 +60,46 @@ async function counting(f) {
     FileSystem._send_data_to_hub_debounced.cancel();
     delete FileSystem._insts[k];
   }
+}
+
+/** runs f with a connection that sends nothing: its hooks (the changes it tracks for the replay) are live */
+async function withConnection(f, features = ['list-ops', 'add', 'request-ids']) {
+  const fs = Object.create(FileSystem.prototype);
+  Object.assign(fs, { _protocol: 'http:', _url: '127.0.0.1', _port: 1, _home_dir: '/', _session_num: 1234, _data_to_send: '', _num_inst: 0 });
+  fs._hub_version = [4, 6, 6];
+  fs._hub_features = features;
+  fs._hub = new HC.HubConnection(fs, 'u', 'p');
+  const saved = [FileSystem._have_model_changed_debounced, FileSystem._send_data_to_hub_debounced];
+  const quiet = Object.assign(() => undefined, { cancel() {}, flush() {} });
+  FileSystem._have_model_changed_debounced = quiet;
+  FileSystem._send_data_to_hub_debounced = quiet;
+  const k = register(fs);
+  const log = console.log;
+  console.log = () => undefined;
+  try {
+    await f(fs, fs._hub);
+  } finally {
+    console.log = log;
+    delete FileSystem._insts[k];
+    [FileSystem._have_model_changed_debounced, FileSystem._send_data_to_hub_debounced] = saved;
+    FileSystem._objects_to_send.clear();
+  }
+}
+
+// answers of the hub (text), without one
+const hubApplier = Object.create(FileSystem.prototype);
+const hubSends = (...lines) =>
+  hubApplier.send_data_eval(`var FSo=FileSystem._objects,dUriC=decodeURIComponent;\n${lines.join('\n')}\n`);
+let lastHubId = 0x7f4e00000000;
+const newHubId = () => (lastHubId += 4);
+/** the statements of the hub for a list of these item ids */
+const listLines = (list, ids) => [`var tmp = FSo[${list}];`, ...ids.map((id, i) => `tmp.set_or_push(${i},FSo[${id}]);`), `tmp.trim(${ids.length});`];
+/** a list of n Val the hub knows: [the list, the ids of its items] */
+function hubList(n) {
+  const list = newHubId();
+  const ids = Array.from({ length: n }, () => newHubId());
+  hubSends(`_w(${list},"Lst");`, ...ids.map((id) => `_w(${id},"Val");`), ...ids.map((id, i) => `FSo[${id}].set(${i});`), ...listLines(list, ids));
+  return [FileSystem._models.get(list), ids];
 }
 
 describe('what the program asks the hub leaves after the current task', () => {
@@ -336,6 +378,81 @@ describe('the models an answer of the hub creates', () => {
     await nextRound();
     assert.equal(calls, 1);
   });
+});
+
+describe('a big list', () => {
+  it('a push writes an append; the text of the whole list is made only for a batch sent again', () => {
+    const [list, ids] = hubList(50);
+    list._merge_ops = undefined;
+    const added = new Val(7);
+    list.push(added);
+    list.remove(list[3]);
+    const w = new CommandWriter('binary', true, true);
+    const out = { cre: '', mod: '', w, later: [], taken: [], registered: [], deferred: [], depth: 0 };
+    list._get_fs_data(out);
+    assert.equal(w.fallbacks.filter((f) => typeof f === 'string' && f.length > 0).length, 0, 'no text of the list yet');
+    const again = w.toText();
+    const expected = ids.filter((id, i) => i !== 3).concat([added._server_id]);
+    assert.ok(again.endsWith(`C ${list._server_id} ${expected.join(',')} `), again.slice(-80));
+    assert.equal(again.split(`C ${list._server_id} `).length, 2, 'the whole list once');
+    for (const model of out.registered) delete model._server_id;
+    FileSystem._tmp_objects = {};
+  });
+
+  it('changed shortly before a restart of the hub: sent again when the hub lost it, kept when the hub has it, merged with what another program did', () =>
+    withConnection(async (fs, hub) => {
+      const [list, ids] = hubList(6);
+      const items = ids.map((id) => FileSystem._models.get(id));
+      const written = () => {
+        hub.onWritten(list);
+        FileSystem._objects_to_send.delete(list.model_id);
+      };
+      const restart = () => {
+        hub.droppedSessionAnsweredAt = hub.answeredAt = Date.now();
+        hub.holdRecentChanges();
+      };
+      // the state of the list, sent by the hub to this connection
+      const hubSendsList = (itemIds) =>
+        fs.send_data_eval(
+          `var FSo=FileSystem._objects,dUriC=decodeURIComponent;\n_w(${list._server_id},"Lst");\n${listLines(list._server_id, itemIds).join('\n')}\n`
+        );
+      // a new item the hub knows already (as after the answer of its batch)
+      const more = () => {
+        const id = newHubId();
+        hubSends(`_w(${id},"Val");`);
+        return FileSystem._models.get(id);
+      };
+      hub.answeredAt = Date.now();
+      // 1. the hub lost the push: it sends the list as it was before
+      const x = more();
+      list.push(x);
+      written();
+      restart();
+      assert.equal(hub.isHolding(), true);
+      hubSendsList(ids);
+      assert.deepEqual([...Array(list.length).keys()].map((i) => list[i]), [...items, x], 'the push is put back');
+      assert.equal(FileSystem._objects_to_send.has(list.model_id), true, 'and sent again');
+      written();
+      // 2. the hub has it: nothing to send
+      const withX = [...ids, x._server_id];
+      list.remove(items[5]);
+      written();
+      restart();
+      const mine = withX.filter((id) => id !== ids[5]);
+      hubSendsList(mine);
+      assert.equal(list.length, 6);
+      assert.equal(FileSystem._objects_to_send.has(list.model_id), false);
+      // 3. the same items in another order are another state: another program moved them, its order is kept, with
+      // the item this program added meanwhile
+      const y = more();
+      list.push(y);
+      written();
+      restart();
+      const moved = [mine[1], mine[0], ...mine.slice(2)];
+      hubSendsList(moved);
+      assert.deepEqual([...Array(list.length).keys()].map((i) => list[i]._server_id), [...moved, y._server_id]);
+      assert.equal(FileSystem._objects_to_send.has(list.model_id), true);
+    }));
 });
 
 describe('Model.get()', () => {

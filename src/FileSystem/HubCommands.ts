@@ -147,8 +147,10 @@ export class CommandWriter {
   private jsonSize = 0;
   // the whole value each A, X and I stands for, in the text (C id value), in the order written: a batch sent again
   // (toText) writes it instead, as a write of the whole value is harmless when run twice and an append is not
-  private fallbacks: string[] = [];
-  private jsonFallbacks = new Map<any[], string>();
+  // The whole list of an A or X is kept as its ids and written as text only by toText: a push on a list of 20,000
+  // items joined 20,000 ids for a request of 28 bytes, at each batch (a third of the cost of the push on the client)
+  private fallbacks: (string | number[])[] = [];
+  private jsonFallbacks = new Map<any[], string | number[]>();
 
   /**
    * listOps: every hub taking the batch appends to a list and removes from it (A, X); addOp: adds to a value (I)
@@ -277,7 +279,8 @@ export class CommandWriter {
    * with the first op of a list (null for the next ones: the whole list is written once)
    */
   listOp(op: 'A' | 'X', id: number, items: number[], whole: number[] | null): void {
-    const fallback = whole === null ? '' : `C ${id} ${whole.join(',')} `;
+    // (whole is kept, not copied: the caller made it for this call)
+    const fallback = whole === null ? '' : whole;
     if (this.format === 'json') {
       const cmd = [op, id, items];
       this.jsonFallbacks.set(cmd, fallback);
@@ -344,11 +347,19 @@ export class CommandWriter {
     if (this.format === 'json') {
       return this.creJ
         .concat(this.modJ)
-        .map((cmd) => this.jsonFallbacks.get(cmd) ?? jsonToText(cmd))
+        .map((cmd) => {
+          const fallback = this.jsonFallbacks.get(cmd);
+          return fallback === undefined ? jsonToText(cmd) : wholeText(cmd[1], fallback);
+        })
         .join('');
     }
     return binaryToText(this.cre.view()) + binaryToText(this.mod.view(), this.fallbacks);
   }
+}
+
+/** the text of the whole value an A, X or I stands for: C id ids for the ids of a list (see CommandWriter.fallbacks) */
+function wholeText(id: number, fallback: string | number[]): string {
+  return typeof fallback === 'string' ? fallback : `C ${id} ${fallback.join(',')} `;
 }
 
 /** calls write with each text command, as an array [letter, arguments...] (numbers as numbers) */
@@ -461,7 +472,7 @@ function jsonToText(cmd: any[]): string {
  * the commands a CommandWriter wrote, in the text; fallbacks: the whole values an A, X or I stands for, in order
  * (without them, the commands as they are)
  */
-export function binaryToText(data: Uint8Array, fallbacks?: string[]): string {
+export function binaryToText(data: Uint8Array, fallbacks?: (string | number[])[]): string {
   let next = 0;
   let pos = 0;
   const names: string[] = [];
@@ -538,13 +549,13 @@ export function binaryToText(data: Uint8Array, fallbacks?: string[]): string {
       case 22: {
         const items: number[] = [];
         for (let n = uv(); n > 0; n--) items.push(uv());
-        out.push(fallbacks ? fallbacks[next++] : `${code === 21 ? 'A' : 'X'} ${id} ${items.join(',')} `);
+        out.push(fallbacks ? wholeText(id, fallbacks[next++]) : `${code === 21 ? 'A' : 'X'} ${id} ${items.join(',')} `);
         break;
       }
       case 23: {
         const n = view.getFloat64(pos, true);
         pos += 8;
-        out.push(fallbacks ? fallbacks[next++] : `I ${id} ${String(n)} `);
+        out.push(fallbacks ? wholeText(id, fallbacks[next++]) : `I ${id} ${String(n)} `);
         break;
       }
       default:

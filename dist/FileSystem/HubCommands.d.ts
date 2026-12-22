@@ -73,4 +73,4 @@ export declare class CommandWriter {
  * the commands a CommandWriter wrote, in the text; fallbacks: the whole values an A, X or I stands for, in order
  * (without them, the commands as they are)
  */
-export declare function binaryToText(data: Uint8Array, fallbacks?: string[]): string;
+export declare function binaryToText(data: Uint8Array, fallbacks?: (string | number[])[]): string;
