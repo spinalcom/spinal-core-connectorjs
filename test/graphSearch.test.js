@@ -279,6 +279,14 @@ describe('graph search, with a real hub', { skip, timeout: 300000 }, () => {
     while (conn._data_to_send.length || FileSystem._objects_to_send.size || FileSystem._sending_data) await sleep(50);
   });
 
+  // on a hub without graph search (SPINALHUB_BIN an older hub: the run that checks the connector against it) these
+  // tests are skipped, they failed there
+  const needs = (t, feature = 'graph-search') => {
+    if (conn._hub_has(feature)) return true;
+    t.skip(`the hub does not name ${feature}`);
+    return false;
+  };
+
   after(async () => {
     if (conn) conn.close();
     process.exit = realExit;
@@ -311,7 +319,8 @@ describe('graph search, with a real hub', { skip, timeout: 300000 }, () => {
     return out;
   };
 
-  it('finds what the walk of the library finds, in the same order, from the connection that has the graph', async () => {
+  it('finds what the walk of the library finds, in the same order, from the connection that has the graph', async (t) => {
+    if (!needs(t)) return;
     for (const [root, q] of queries()) {
       const want = walk(root, q);
       // the root and the context as models of the connector
@@ -328,7 +337,8 @@ describe('graph search, with a real hub', { skip, timeout: 300000 }, () => {
   });
 
   for (const [request, answer] of [['binary', 'binary'], ['json', 'json'], ['text', 'javascript']]) {
-    it(`a program starting with nothing in memory finds and loads the nodes (${request} requests, ${answer} answers)`, async () => {
+    it(`a program starting with nothing in memory finds and loads the nodes (${request} requests, ${answer} answers)`, async (t) => {
+      if (!needs(t)) return;
       const qs = queries();
       const out = await runReader(hub, 168, hub.password, 'find',
         { queries: qs.map(([root, q]) => [root.model._server_id, wire(q)]), load: 3 },
@@ -347,7 +357,8 @@ describe('graph search, with a real hub', { skip, timeout: 300000 }, () => {
     });
   }
 
-  it('node query: the item of each node found, filtered and paged by the hub', async () => {
+  it('node query: the item of each node found, filtered and paged by the hub', async (t) => {
+    if (!needs(t, 'graph-search-data')) return;
     const rooms = walk(g.spatial, { context: g.spatial, types: 'geographicRoom' }).nodes;
     const q = { context: g.spatial.model, types: 'geographicRoom', data: { info: 'name,type', parent: true }, offset: 2, limit: 5, count: true };
     const res = await conn.find_nodes(g.spatial.model, q);
@@ -367,7 +378,8 @@ describe('graph search, with a real hub', { skip, timeout: 300000 }, () => {
     await assert.rejects(conn.find_nodes(g.spatial.model, { filter: { x: 1 } }), (e) => e.code === 'bad-query' && /Unsupported filter field: x$/.test(e.message));
   });
 
-  it('node query links: an item once per group with perParent, its relation, total (graph-search-links)', async () => {
+  it('node query links: an item once per group with perParent, its relation, total (graph-search-links)', async (t) => {
+    if (!needs(t, 'graph-search-links')) return;
     // a group context: X in the three groups of two categories, Y in G1 by two relations (one not in the context)
     const G = new (require('./graphTwin').Node)('Groupes', 'BIMObjectGroupContext');
     G.contexts.push(G.id);
@@ -405,7 +417,8 @@ describe('graph search, with a real hub', { skip, timeout: 300000 }, () => {
     assert.deepEqual(children.items, [{ dynamicId: id(y), info: { name: 'Y' }, relationType: 'Ref', relationName: 'alsoHas' }]);
   });
 
-  it('refuses a root the session never loaded, for a user who is not an admin', async () => {
+  it('refuses a root the session never loaded, for a user who is not an admin', async (t) => {
+    if (!needs(t)) return;
     // since SpinalHub 4.3 an account is made with an admin's id and password
     await get(hub, `/get_new_account?e=graph@test&p=graph_pw&cp=graph_pw&a=168&ap=${encodeURIComponent(hub.password)}`);
     const id = (await get(hub, '/get_user_id?u=graph@test&p=graph_pw')).split(' ')[0];
