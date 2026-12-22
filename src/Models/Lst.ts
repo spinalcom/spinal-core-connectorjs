@@ -521,7 +521,23 @@ export class Lst<T extends Model = any> extends Model {
    * @memberof Lst
    */
   public deep_copy(): Lst<T> {
-    const res: Lst<T> = new Lst();
+    // a list of its class, as Model.deep_copy (a Directory was copied as a plain Lst); a class that can't be built
+    // without arguments is copied as a plain Lst, as before
+    const named = ModelProcessManager._def[ModelProcessManager.get_object_class(this)];
+    const ctor: any = named !== undefined && this instanceof named ? named : this.constructor;
+    let res: Lst<T>;
+    try {
+      res = new ctor();
+    } catch (error) {
+      res = new Lst();
+    }
+    if (!(res instanceof Lst)) res = new Lst();
+    if (res.static_length() >= 0) {
+      // a list of fixed size has its items already: they take the values
+      for (let i = 0; i < this.length && i < res.length; i++) res[i].set(this[i]);
+      return res;
+    }
+    if (res.length > 0) res.clear();
     for (let i = 0; i < this.length; i++) res.push(this[i].deep_copy());
     return res;
   }
