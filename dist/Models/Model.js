@@ -583,6 +583,11 @@ class Model {
                         stack.push(par);
                 }
             }
+            else if (level === 2 && m._date_last_modification === ModelProcessManager_1.ModelProcessManager._counter + 1) {
+                // changed itself after one of its children in the same round: a direct change (has_been_directly_modified
+                // stayed false); its parents were signalled with the child
+                m._date_last_modification = ModelProcessManager_1.ModelProcessManager._counter + 2;
+            }
             let next;
             while ((next = stack.pop()) !== undefined && next._signal_change !== base)
                 next._signal_change(1);
