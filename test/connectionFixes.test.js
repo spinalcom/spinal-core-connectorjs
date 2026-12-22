@@ -274,3 +274,32 @@ describe('the delays before the changes are sent', () => {
     }
   });
 });
+
+if (HC.classify) {
+  describe('an error answer of the hub read as bytes', () => {
+    const bytes = (text) => new TextEncoder().encode(text);
+    const arrayBuffer = (text) => {
+      const b = bytes(text);
+      return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
+    };
+    const error = (status, data) => ({ response: { status, data } });
+    const internal = "An error occurred: 'internal error'";
+
+    it('is recognised from an ArrayBuffer (a browser), a Buffer (Node), a view or a text', () => {
+      for (const body of [arrayBuffer, (t) => Buffer.from(t), bytes, (t) => t]) {
+        assert.equal(HC.classify(error(500, body(internal))), 'hub_error');
+        assert.equal(HC.classify(error(500, body('<html>Proxy Error</html>'))), 'http');
+        assert.equal(HC.classify(error(500, body('500 wrapping 401 Unauthorized'))), 'rejected');
+        assert.equal(HC.describe(error(400, body('unknown command Z'))), 'HTTP 400 unknown command Z');
+        assert.equal(HC.describe(error(400, body('<html>Bad Request</html>'))), 'HTTP 400');
+      }
+      assert.equal(HC.classify(error(401, arrayBuffer(''))), 'rejected');
+      assert.equal(HC.classify(error(400, undefined)), 'malformed');
+      assert.equal(HC.classify(error(413, null)), 'too_large');
+      assert.equal(HC.classify({}), 'unreachable');
+      assert.equal(HC.describe(error(502, arrayBuffer('x'))), 'HTTP 502');
+      assert.equal(HC.errorText(arrayBuffer('é ✓')), 'é ✓');
+      assert.equal(HC.errorText(undefined), '');
+    });
+  });
+}
