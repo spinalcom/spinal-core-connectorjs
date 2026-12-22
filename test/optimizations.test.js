@@ -29,7 +29,7 @@ const { describe, it, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { execFileSync } = require('child_process');
 const C = require('..');
-const { FileSystem, ModelTable } = C;
+const { FileSystem, ModelTable, ModelProcessManager, Model } = C;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 after(() => FileSystem._objects_to_send.clear());
@@ -178,5 +178,108 @@ describe('the table of the models, by id', () => {
       console.log(JSON.stringify(out));`;
     const [by4, by16] = JSON.parse(execFileSync(process.execPath, ['--expose-gc', '-e', script], { encoding: 'utf8' }));
     assert.ok(by4 < by16 * 1.1, `${by4.toFixed(1)} bytes per id counted by 4, ${by16.toFixed(1)} per address`);
+  });
+});
+
+describe('the models an answer of the hub creates', () => {
+  // applies answers of the hub, without one
+  const applier = Object.create(FileSystem.prototype);
+  const apply = (...lines) =>
+    applier.send_data_eval(`var FSo=FileSystem._objects,dUriC=decodeURIComponent;\n${lines.join('\n')}\n`);
+  let lastId = 0x7f4c00000000;
+  const newId = () => (lastId += 4);
+  const nextRound = async () => {
+    await sleep(5);
+    while (ModelProcessManager._timeout != null) await sleep(2);
+  };
+  /** an answer creating a Model with n Val attributes (a0, a1...) set to their index + 1: [lines, id, ids] */
+  function modelWith(n) {
+    const id = newId();
+    const ids = [];
+    const lines = [`_w(${id},"Model");`];
+    for (let i = 0; i < n; i++) {
+      ids.push(newId());
+      lines.push(`_w(${ids[i]},"Val");`, `FSo[${ids[i]}].set(${i + 1});`);
+    }
+    lines.push(`FSo[${id}].set_attr({`, ...ids.map((sid, i) => `"a${i}":FSo[${sid}],`), '});');
+    return [lines, id, ids];
+  }
+
+  it('are not listed one by one for the round of the processes (an entry of a Map per model of the answer)', async () => {
+    await nextRound();
+    const [lines, id] = modelWith(500);
+    apply(...lines);
+    assert.ok(ModelProcessManager._modlist.size <= 1, `${ModelProcessManager._modlist.size} models listed`);
+    const model = FileSystem._models.get(id);
+    assert.equal(model.a499.get(), 500);
+    assert.equal(model.has_been_modified(), true);
+    assert.equal(model.a7.has_been_modified(), true);
+    await nextRound();
+    assert.equal(ModelProcessManager._modlist.size, 0);
+    assert.equal(ModelProcessManager._modlist_unbound.length, 0);
+    // a round later (another model changes), they are no longer modified
+    const other = new Model({ v: 0 });
+    await nextRound();
+    other.v.set(1);
+    await nextRound();
+    assert.equal(model.has_been_modified(), false);
+    assert.equal(model.a7.has_been_modified(), false);
+  });
+
+  it('a process bound to one of them right after the answer is called in its round, as before', async () => {
+    await nextRound();
+    const [lines, id] = modelWith(3);
+    apply(...lines);
+    const model = FileSystem._models.get(id);
+    const calls = [];
+    // false: not called for the bind itself; the model and its values changed in this round (the answer)
+    model.bind(() => calls.push('model'), false);
+    model.a1.bind(() => calls.push('a1'), false);
+    await nextRound();
+    assert.deepEqual(calls.sort(), ['a1', 'model']);
+    await nextRound();
+    assert.equal(calls.length, 2);
+  });
+
+  it('the processes bound before the answer are called for what it changes and for what it adds', async () => {
+    await nextRound();
+    const [lines, id, ids] = modelWith(2);
+    apply(...lines);
+    const model = FileSystem._models.get(id);
+    await nextRound();
+    await nextRound();
+    const calls = [];
+    model.bind(() => calls.push(`model ${model.has_been_directly_modified()} ${model._attribute_names.join(',')}`), false);
+    model.a0.bind(() => calls.push(`a0 ${model.a0.get()}`), false);
+    model.a1.bind(() => calls.push('a1'), false);
+    // a value changed, and a new model added to an existing one, in two answers of the same round
+    apply(`FSo[${ids[0]}].set(41);`);
+    const added = newId();
+    apply(`_w(${added},"Val");`, `FSo[${added}].set(7);`, `FSo[${id}].set_attr({"a0":FSo[${ids[0]}],"a1":FSo[${ids[1]}],"more":FSo[${added}],});`);
+    // the same value again, and the added one changed twice: one call per process and round
+    apply(`FSo[${ids[0]}].set(42);`, `FSo[${added}].set(8);`, `FSo[${added}].set(9);`);
+    await nextRound();
+    assert.deepEqual(calls.sort(), ['a0 42', 'model true a0,a1,more']);
+    assert.equal(model.more.get(), 9);
+    calls.length = 0;
+    // the added value changes in a later round: the process of its parent is called (not a direct change)
+    apply(`FSo[${added}].set(10);`);
+    await nextRound();
+    assert.deepEqual(calls, ['model false a0,a1,more']);
+  });
+
+  it('a local change of a model the answer of this round created is sent, and calls its processes', async () => {
+    await nextRound();
+    const [lines, id] = modelWith(1);
+    apply(...lines);
+    const model = FileSystem._models.get(id);
+    let calls = 0;
+    model.a0.bind(() => calls++, false);
+    FileSystem._objects_to_send.clear();
+    model.a0.set(77);
+    assert.equal(FileSystem._objects_to_send.has(model.a0.model_id), true);
+    FileSystem._objects_to_send.clear();
+    await nextRound();
+    assert.equal(calls, 1);
   });
 });

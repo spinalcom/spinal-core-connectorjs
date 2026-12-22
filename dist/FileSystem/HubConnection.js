@@ -625,6 +625,10 @@ class HubConnection {
         if (tracked !== undefined)
             tracked.rebase = true;
     }
+    /** false when onRemoteChange has nothing to do, whatever the model: none is tracked, none is held */
+    watchesRemoteChanges() {
+        return this.tracked.size > 0 || this.held.size > 0;
+    }
     /** called by FileSystem._get_chan_data once a changed model is written to the hub */
     onWritten(model) {
         const tracked = this.tracked.get(model);

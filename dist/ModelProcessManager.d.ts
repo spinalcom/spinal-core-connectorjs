@@ -10,6 +10,7 @@ import type { Process } from './Processes/Process';
 export declare class ModelProcessManager {
     static _counter: number;
     static _modlist: Map<number, Model>;
+    static _modlist_unbound: Model[];
     static _n_processes: Map<number, Process>;
     static _cur_mid: number;
     static _cur_process_id: number;

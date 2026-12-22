@@ -806,6 +806,9 @@ class FileSystem {
             }
         };
         FileSystem._sig_server = false;
+        // no connection follows a model (none changed here lately, none waiting for the state of the hub): the models of
+        // the answer are not shown to each of them (see signal_change). Nothing starts being followed while it is applied
+        FileSystem._hubs_watch = FileSystem._any_hub_watches();
         try {
             if (typeof responseText === 'string') {
                 // FSo[id] of a model not in memory: a stand-in (see _stand_in)
@@ -910,6 +913,7 @@ class FileSystem {
         finally {
             // otherwise no local change would be sent anymore
             FileSystem._sig_server = true;
+            FileSystem._hubs_watch = true;
             if (order !== undefined)
                 order.endPush();
         }
@@ -1246,12 +1250,15 @@ class FileSystem {
             FileSystem._sig_server = before;
         }
     }
-    /**
-     * send changes of m to instances.
-     * @static
-     * @param {Model} m
-     * @memberof FileSystem
-     */
+    static _any_hub_watches() {
+        for (const k in FileSystem._insts) {
+            const hub = FileSystem._insts[k]._hub;
+            // (a connection that does not say is taken as following some)
+            if (hub && (hub.watchesRemoteChanges === undefined || hub.watchesRemoteChanges()))
+                return true;
+        }
+        return false;
+    }
     static signal_change(m) {
         var _a;
         if (FileSystem._sig_server) {
@@ -1263,7 +1270,7 @@ class FileSystem {
             FileSystem._objects_to_send.set(m.model_id, m);
             this._have_model_changed_debounced();
         }
-        else if (FileSystem.replay_window > 0) {
+        else if (FileSystem.replay_window > 0 && FileSystem._hubs_watch) {
             // a change the hub sent
             for (const k in FileSystem._insts) {
                 const hub = FileSystem._insts[k]._hub;
@@ -2029,6 +2036,14 @@ FileSystem.onConnectionError = FileSystem._onConnectionError;
 FileSystem.onConnectionStateChange = FileSystem._onConnectionStateChange;
 /** new models nested in one another written by one call (see set_server_id_if_necessary) */
 FileSystem.max_write_depth = 200;
+/**
+ * send changes of m to instances.
+ * @static
+ * @param {Model} m
+ * @memberof FileSystem
+ */
+/** false while an answer of the hub is applied and no connection follows a model: see _eval_hub_answer */
+FileSystem._hubs_watch = true;
 FileSystem._fallback_classes = new Map();
 function share_command(server_id, share_type, targetName, file_name) {
     return `h ${server_id} ${share_type} ${encodeURI(targetName)} ${encodeURI(file_name)} `;

@@ -168,6 +168,8 @@ export declare class HubConnection {
     onBeforeChange(model: Model): void;
     /** called by FileSystem.signal_change for a change the hub sent */
     onRemoteChange(model: Model): void;
+    /** false when onRemoteChange has nothing to do, whatever the model: none is tracked, none is held */
+    watchesRemoteChanges(): boolean;
     /** called by FileSystem._get_chan_data once a changed model is written to the hub */
     onWritten(model: Model): void;
     /** models changed shortly before a restart of the hub wait for its state */

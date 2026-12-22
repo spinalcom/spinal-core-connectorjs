@@ -179,6 +179,18 @@ class ModelProcessManager {
                 });
             }
         }
+        const unbound = ModelProcessManager._modlist_unbound;
+        if (unbound.length > 0) {
+            ModelProcessManager._modlist_unbound = [];
+            for (let i = 0; i < unbound.length; i++) {
+                const bound = unbound[i]._processes;
+                // (no process, nearly always)
+                for (let j = 0; j < bound.length; j++) {
+                    if (!processes.has(bound[j].process_id))
+                        processes.set(bound[j].process_id, { value: bound[j], force: false });
+                }
+            }
+        }
         for (const [id, process] of ModelProcessManager._n_processes) {
             processes.set(id, {
                 value: process,
@@ -223,6 +235,9 @@ exports.ModelProcessManager = ModelProcessManager;
 ModelProcessManager._counter = 0;
 // changed models (current round)
 ModelProcessManager._modlist = new Map();
+// changed in this round too, by an answer of the hub, with no process bound when they changed (see
+// Model._signal_change): their processes are read when the round runs, as for the ones of _modlist
+ModelProcessManager._modlist_unbound = [];
 // new processes (that will need a first onchange call in "force" mode)
 ModelProcessManager._n_processes = new Map();
 // current model id (used to create new ids)
