@@ -41,6 +41,7 @@ import type { SpinalStoreCallBackSucess } from './interfaces/SpinalStoreCallBack
 import { ModelProcessManager } from './ModelProcessManager';
 import type { Model } from './Models/Model';
 import { sendXhr } from './Utils/sendXhr';
+import { parseHubUrl } from './Utils/parseHubUrl';
 
 export class spinalCore {
   public static _def: ISpinalModel = ModelProcessManager._def;
@@ -57,7 +58,7 @@ export class spinalCore {
     options: URL | string,
     accessToken?: string
   ): FileSystem {
-    const parsedOpt = typeof options === 'string' ? new URL(options) : options;
+    const parsedOpt = typeof options === 'string' ? parseHubUrl(options) : options;
     if (parsedOpt.pathname.slice(-1)[0] !== '/') {
       parsedOpt.pathname += '/';
     }
@@ -86,7 +87,7 @@ export class spinalCore {
     sessionId: number,
     accessToken?: string
   ): FileSystem {
-    const parsedOpt = typeof options === 'string' ? new URL(options) : options;
+    const parsedOpt = typeof options === 'string' ? parseHubUrl(options) : options;
     if (parsedOpt.pathname.slice(-1)[0] !== '/') {
       parsedOpt.pathname += '/';
     }

@@ -24,6 +24,7 @@
 
 import { sendXhr } from './Utils/sendXhr';
 import { FileSystem } from './FileSystem/FileSystem';
+import { parseHubUrl } from './Utils/parseHubUrl';
 
 /** the values of a command, encoded for the old GET route (fallback only) */
 function query(params: { [key: string]: string | number }): string {
@@ -139,7 +140,7 @@ export class SpinalUserManager {
       // sendXhr sends to the origin of the page, and so does the connection unless its url_com is absolute
       return !FileSystem._connector_in_url();
     try {
-      const url = typeof options === 'string' ? new URL(options) : options;
+      const url = typeof options === 'string' ? parseHubUrl(options) : options;
       return fs._url === url.hostname && portOf(fs._port, fs._protocol || 'http:') === portOf(url.port, url.protocol);
     } catch (e) {
       return false;

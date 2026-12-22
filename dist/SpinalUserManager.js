@@ -26,6 +26,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.SpinalUserManager = void 0;
 const sendXhr_1 = require("./Utils/sendXhr");
 const FileSystem_1 = require("./FileSystem/FileSystem");
+const parseHubUrl_1 = require("./Utils/parseHubUrl");
 /** the values of a command, encoded for the old GET route (fallback only) */
 function query(params) {
     return Object.keys(params)
@@ -115,7 +116,7 @@ class SpinalUserManager {
             // sendXhr sends to the origin of the page, and so does the connection unless its url_com is absolute
             return !FileSystem_1.FileSystem._connector_in_url();
         try {
-            const url = typeof options === 'string' ? new URL(options) : options;
+            const url = typeof options === 'string' ? (0, parseHubUrl_1.parseHubUrl)(options) : options;
             return fs._url === url.hostname && portOf(fs._port, fs._protocol || 'http:') === portOf(url.port, url.protocol);
         }
         catch (e) {

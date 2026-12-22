@@ -25,9 +25,10 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.sendXhr = sendXhr;
 const FileSystem_1 = require("../FileSystem/FileSystem");
+const parseHubUrl_1 = require("./parseHubUrl");
 function sendXhr(options, command, httpMethod, header, body) {
     let path = '';
-    const parsedOpt = typeof options === 'string' ? new URL(options) : options;
+    const parsedOpt = typeof options === 'string' ? (0, parseHubUrl_1.parseHubUrl)(options) : options;
     const url = parsedOpt.hostname;
     const port = parsedOpt.port;
     if (FileSystem_1.FileSystem.CONNECTOR_TYPE === 'Node' || FileSystem_1.FileSystem.is_cordova) {
