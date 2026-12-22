@@ -882,6 +882,9 @@ export declare class FileSystem {
      * @param {Model} m
      * @memberof FileSystem
      */
+    /** false while an answer of the hub is applied and no connection follows a model: see _eval_hub_answer */
+    private static _hubs_watch;
+    private static _any_hub_watches;
     static signal_change(m: Model): void;
     /**
      * called by the models before a local change : the connection keeps the

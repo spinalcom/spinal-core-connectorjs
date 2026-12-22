@@ -39,6 +39,9 @@ export class ModelProcessManager {
   public static _counter: number = 0;
   // changed models (current round)
   public static _modlist: Map<number, Model> = new Map();
+  // changed in this round too, by an answer of the hub, with no process bound when they changed (see
+  // Model._signal_change): their processes are read when the round runs, as for the ones of _modlist
+  public static _modlist_unbound: Model[] = [];
   // new processes (that will need a first onchange call in "force" mode)
   public static _n_processes: Map<number, Process> = new Map();
   // current model id (used to create new ids)
@@ -249,6 +252,17 @@ export class ModelProcessManager {
           value: process,
           force: false,
         });
+      }
+    }
+    const unbound = ModelProcessManager._modlist_unbound;
+    if (unbound.length > 0) {
+      ModelProcessManager._modlist_unbound = [];
+      for (let i = 0; i < unbound.length; i++) {
+        const bound = unbound[i]._processes;
+        // (no process, nearly always)
+        for (let j = 0; j < bound.length; j++) {
+          if (!processes.has(bound[j].process_id)) processes.set(bound[j].process_id, { value: bound[j], force: false });
+        }
       }
     }
     for (const [id, process] of ModelProcessManager._n_processes) {

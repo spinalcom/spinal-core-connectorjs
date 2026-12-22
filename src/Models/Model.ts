@@ -655,6 +655,18 @@ export class Model {
     if (change_level === 2 && this._server_id != null) {
       FileSystem.signal_change(this);
     }
+    // while an answer of the hub is applied: a model already marked as changed itself in this round (the answer just
+    // created it, or changed it before) has nothing more to tell its parents, and no process to call. It is only
+    // noted, for a process bound to it before the round runs. An answer of 900,000 new models put each of them in
+    // _modlist (45 MB) through the walk below, for nothing: no process is bound to a model that did not exist
+    if (
+      !FileSystem._sig_server &&
+      this._date_last_modification === ModelProcessManager._counter + 2 &&
+      this._processes.length === 0
+    ) {
+      ModelProcessManager._modlist_unbound.push(this);
+      return ModelProcessManager._need_sync_processes();
+    }
     // this, then its parents, theirs... in the order of a recursive walk, without recursion: a chain of 10,000 models
     // and more overflowed the stack, the change was dropped half-way (bug hunt 2026-12-19, round 13). A class that
     // redefines _signal_change has it called, as before
