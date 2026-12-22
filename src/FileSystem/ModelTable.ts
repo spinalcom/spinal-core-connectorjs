@@ -34,10 +34,17 @@ const SHARD_BITS = 6;
  * @class ModelTable
  */
 export class ModelTable {
-  /** ids below 2^34 of one group (id / 2^34), keyed by (id mod 2^34) / 16 : a Smi, not a boxed number */
+  /**
+   * ids of one group (id / 2^32), keyed by (id mod 2^32) / 4 : a Smi, not a boxed number. The hubs now count their
+   * ids by 4 (before, they were addresses, multiples of 16): keyed by id / 16, three ids out of four gave a fraction,
+   * a boxed number per entry (41 bytes per model instead of 29, reads 2 times slower)
+   */
   private _groups: Map<number, Map<number, Model>[]> = new Map();
+  // the two groups used last: the ids of a hub whose ids are addresses spread over a few groups
   private _last_high: number = NaN;
   private _last_group: Map<number, Model>[] | undefined = undefined;
+  private _other_high: number = NaN;
+  private _other_group: Map<number, Model>[] | undefined = undefined;
   /**
    * set while an answer of the hub in JavaScript is evaluated: what FSo[id] gives for a model not in memory (a
    * stand-in, see FileSystem._stand_in), instead of undefined
@@ -49,14 +56,14 @@ export class ModelTable {
     const high = Math.floor(sid / LOW_SPAN);
     const group = this._group(high, false);
     if (group === undefined) return undefined;
-    const key = (sid - high * LOW_SPAN) / 16;
+    const key = (sid - high * LOW_SPAN) / ID_STEP;
     return group[shardOf(key)].get(key);
   }
 
   public set(server_id: number, model: Model): void {
     const sid = +server_id;
     const high = Math.floor(sid / LOW_SPAN);
-    const key = (sid - high * LOW_SPAN) / 16;
+    const key = (sid - high * LOW_SPAN) / ID_STEP;
     this._group(high, true)[shardOf(key)].set(key, model);
   }
 
@@ -65,7 +72,7 @@ export class ModelTable {
     const high = Math.floor(sid / LOW_SPAN);
     const group = this._group(high, false);
     if (group === undefined) return false;
-    const key = (sid - high * LOW_SPAN) / 16;
+    const key = (sid - high * LOW_SPAN) / ID_STEP;
     return group[shardOf(key)].has(key);
   }
 
@@ -74,7 +81,7 @@ export class ModelTable {
     const high = Math.floor(sid / LOW_SPAN);
     const group = this._group(high, false);
     if (group === undefined) return false;
-    const key = (sid - high * LOW_SPAN) / 16;
+    const key = (sid - high * LOW_SPAN) / ID_STEP;
     return group[shardOf(key)].delete(key);
   }
 
@@ -89,7 +96,7 @@ export class ModelTable {
   public forEach(callback: (model: Model, server_id: number) => void): void {
     this._groups.forEach((group, high) => {
       for (const shard of group) {
-        shard.forEach((model, key) => callback(model, high * LOW_SPAN + key * 16));
+        shard.forEach((model, key) => callback(model, high * LOW_SPAN + key * ID_STEP));
       }
     });
   }
@@ -158,23 +165,30 @@ export class ModelTable {
 
   private _group(high: number, create: boolean): Map<number, Model>[] | undefined {
     if (high === this._last_high) return this._last_group;
-    let group = this._groups.get(high);
-    if (group === undefined) {
-      if (!create) return undefined;
-      group = [];
-      for (let i = 0; i < 1 << SHARD_BITS; i++) group.push(new Map());
-      this._groups.set(high, group);
+    let group: Map<number, Model>[] | undefined;
+    if (high === this._other_high) group = this._other_group;
+    else {
+      group = this._groups.get(high);
+      if (group === undefined) {
+        if (!create) return undefined;
+        group = [];
+        for (let i = 0; i < 1 << SHARD_BITS; i++) group.push(new Map());
+        this._groups.set(high, group);
+      }
     }
+    this._other_high = this._last_high;
+    this._other_group = this._last_group;
     this._last_high = high;
     this._last_group = group;
     return group;
   }
 }
 
-const LOW_SPAN = 17179869184; // 2^34
+const LOW_SPAN = 4294967296; // 2^32
+const ID_STEP = 4;
 
 /**
- * the ids of the hub are addresses, multiples of 16 : hashed, so that no
+ * the ids of the hub are counted by 4, or addresses, multiples of 16 : hashed, so that no
  * pattern of them fills one Map
  */
 function shardOf(key: number): number {

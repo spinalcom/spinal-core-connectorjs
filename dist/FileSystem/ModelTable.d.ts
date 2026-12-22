@@ -7,10 +7,16 @@ import type { Model } from '../Models/Model';
  * @class ModelTable
  */
 export declare class ModelTable {
-    /** ids below 2^34 of one group (id / 2^34), keyed by (id mod 2^34) / 16 : a Smi, not a boxed number */
+    /**
+     * ids of one group (id / 2^32), keyed by (id mod 2^32) / 4 : a Smi, not a boxed number. The hubs now count their
+     * ids by 4 (before, they were addresses, multiples of 16): keyed by id / 16, three ids out of four gave a fraction,
+     * a boxed number per entry (41 bytes per model instead of 29, reads 2 times slower)
+     */
     private _groups;
     private _last_high;
     private _last_group;
+    private _other_high;
+    private _other_group;
     /**
      * set while an answer of the hub in JavaScript is evaluated: what FSo[id] gives for a model not in memory (a
      * stand-in, see FileSystem._stand_in), instead of undefined

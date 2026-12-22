@@ -95,8 +95,10 @@ describe('the models of the hub in memory', () => {
     for (const stride of [16, 256, 65536, 2 ** 32]) {
       const table = new (require('../dist/FileSystem/ModelTable').ModelTable)();
       for (let i = 0; i < 6400; i++) table.set(0x7f0000000000 + stride * i, null);
-      const sizes = [...table._groups.values()].flatMap((group) => group.map((shard) => shard.size));
-      assert.ok(Math.max(...sizes) < 200, `stride ${stride}: ${Math.max(...sizes)} ids in one Map, 100 expected`);
+      // (a loop: with a stride of 2^32 each id has its group of 64 Maps, too many sizes for the arguments of Math.max)
+      let most = 0;
+      for (const group of table._groups.values()) for (const shard of group) most = Math.max(most, shard.size);
+      assert.ok(most < 200, `stride ${stride}: ${most} ids in one Map, 100 expected`);
     }
   });
 
