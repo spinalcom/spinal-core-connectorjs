@@ -311,3 +311,21 @@ describe('add_attr of a name the model has', () => {
     assert.deepEqual(m.get(), { size: 3 });
   });
 });
+
+describe('has_been_directly_modified', () => {
+  it('is true for a model changed after one of its children in the same round', async () => {
+    const m = new Model({ x: 1 });
+    const seen = [];
+    m.bind(() => seen.push(m.has_been_directly_modified()), false);
+    await nextRound();
+    m.x.set(2);
+    m.add_attr('y', 3);
+    await nextRound();
+    m.x.set(4);
+    await nextRound();
+    m.add_attr('z', 3);
+    m.x.set(5);
+    await nextRound();
+    assert.deepEqual(seen, [true, false, true]);
+  });
+});
