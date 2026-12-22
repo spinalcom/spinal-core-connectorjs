@@ -104,17 +104,38 @@ function hubList(n) {
 }
 
 describe('what the program asks the hub leaves after the current task', () => {
+  // long delays, so that the tests do not depend on the speed of the machine (the default 20 ms passed while a
+  // loaded machine ran the other test files)
+  async function withSendDelay(ms, f) {
+    const saved = [FileSystem.send_delay, FileSystem.send_max_delay];
+    FileSystem.send_delay = ms;
+    FileSystem.send_max_delay = 0;
+    try {
+      await f();
+    } finally {
+      [FileSystem.send_delay, FileSystem.send_max_delay] = saved;
+    }
+  }
+  const afterTask = async () => {
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  const until = async (condition, ms) => {
+    const end = Date.now() + ms;
+    while (!condition() && Date.now() < end) await sleep(5);
+    return condition();
+  };
+
   it('a load leaves without waiting send_delay (20 ms per load, for a program loading one model after the other)', async () => {
     await counting(async (fs, sent) => {
-      const started = Date.now();
-      const id = 0x7f4b00000010;
-      void fs.load_ptr(id).catch(() => undefined);
-      assert.equal(sent.length, 0, 'not inside the call');
-      await new Promise((resolve) => setImmediate(resolve));
-      await new Promise((resolve) => setImmediate(resolve));
-      assert.equal(sent.length, 1);
-      assert.match(sent[0].data, new RegExp(`^l \\d+ ${id} $`));
-      assert.ok(sent[0].at - started < 15, `left after ${sent[0].at - started} ms`);
+      await withSendDelay(2000, async () => {
+        const id = 0x7f4b00000010;
+        void fs.load_ptr(id).catch(() => undefined);
+        assert.equal(sent.length, 0, 'not inside the call');
+        await afterTask();
+        assert.equal(sent.length, 1, 'left after the task, without waiting send_delay');
+        assert.match(sent[0].data, new RegExp(`^l \\d+ ${id} $`));
+      });
     });
   });
 
@@ -134,25 +155,25 @@ describe('what the program asks the hub leaves after the current task', () => {
 
   it('a command that asks nothing (send) still waits send_delay, and send_asks_now false gives the loads the same wait', async () => {
     await counting(async (fs, sent) => {
-      const started = Date.now();
-      fs.send('E ');
-      await sleep(5);
-      assert.equal(sent.length, 0);
-      await sleep(40);
-      assert.equal(sent.length, 1);
-      assert.ok(sent[0].at - started >= 19, `left after ${sent[0].at - started} ms`);
-      FileSystem.send_asks_now = false;
-      try {
-        const again = Date.now();
-        void fs.load_ptr(0x7f4b00003000).catch(() => undefined);
-        await sleep(5);
-        assert.equal(sent.length, 1);
-        await sleep(40);
-        assert.equal(sent.length, 2);
-        assert.ok(sent[1].at - again >= 19);
-      } finally {
-        FileSystem.send_asks_now = true;
-      }
+      await withSendDelay(300, async () => {
+        const started = Date.now();
+        fs.send('E ');
+        await afterTask();
+        assert.equal(sent.length, 0, 'not after the task');
+        assert.equal(await until(() => sent.length === 1, 5000), true);
+        assert.ok(sent[0].at - started >= 295, `left after ${sent[0].at - started} ms`);
+        FileSystem.send_asks_now = false;
+        try {
+          const again = Date.now();
+          void fs.load_ptr(0x7f4b00003000).catch(() => undefined);
+          await afterTask();
+          assert.equal(sent.length, 1, 'not after the task');
+          assert.equal(await until(() => sent.length === 2, 5000), true);
+          assert.ok(sent[1].at - again >= 295, `left after ${sent[1].at - again} ms`);
+        } finally {
+          FileSystem.send_asks_now = true;
+        }
+      });
     });
   });
 });
