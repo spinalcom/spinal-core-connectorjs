@@ -52,6 +52,8 @@ export declare class HubConnection {
     private answeredAt;
     private droppedSessionAnsweredAt;
     private readonly recentChanges;
+    private forgotAt;
+    private forgotBefore;
     private readonly localChanges;
     private tick;
     private check;
@@ -157,6 +159,11 @@ export declare class HubConnection {
     private sessionKnown;
     /** called by FileSystem.signal_change for every local change */
     onLocalChange(model: Model): void;
+    /**
+     * the changes older than the replay window are forgotten, in one pass over the recent ones, at most every
+     * FORGET_INTERVAL and only once the hub answered since the last pass (nothing got older than the window otherwise)
+     */
+    private forgetOldChanges;
     /** called by FileSystem.before_change before a local change of a model of the hub */
     onBeforeChange(model: Model): void;
     /** called by FileSystem.signal_change for a change the hub sent */
