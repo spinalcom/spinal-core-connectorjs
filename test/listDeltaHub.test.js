@@ -30,6 +30,7 @@
 //
 //   SPINALHUB_BIN=/path/to/spinalhub npm test
 //   SPINAL_OLD_CONNECTOR=/path/to/an/older/connector: a program with that connector follows the same list
+//   SPINALHUB_NO_LIST_DELTA=1: the hub is started with --no-list-delta (a wrapper named as the binary)
 
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
@@ -42,8 +43,9 @@ const { Hub, skip, skipBefore, sleep, freePort } = require('./realHub');
 
 const oldConnector = process.env.SPINAL_OLD_CONNECTOR;
 const hasOld = oldConnector && fs.existsSync(oldConnector);
-/** the hub follows the versions of the lists (from the name of its binary) */
-const follows = skip === false && skipBefore('4.6.15') === false;
+/** the hub follows the versions of the lists (from the name of its binary; SPINALHUB_NO_LIST_DELTA=1: a hub started
+ * with --no-list-delta) */
+const follows = skip === false && skipBefore('4.6.15') === false && !process.env.SPINALHUB_NO_LIST_DELTA;
 /** the hub appends to a list and removes from it (list-ops, 4.5.0): pushes at once are all kept */
 const merges = skip === false && skipBefore('4.5.0') === false;
 
@@ -373,8 +375,8 @@ describe('list changes as such, with a real hub', { skip, timeout: 600000 }, () 
     }
     const end = await other.ask('state');
     const json = await writer.ask('state');
-    assert.ok(before.stats.wholes >= 1);
     if (follows) {
+      assert.ok(before.stats.wholes >= 1);
       assert.equal(end.stats.wholes, middle.stats.wholes, 'changes at an index whatever the format of the writer');
       assert.ok(end.stats.splices >= middle.stats.splices + 4 * 4 + 4);
       assert.equal(end.stats.asked, 0);

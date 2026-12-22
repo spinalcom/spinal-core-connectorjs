@@ -271,6 +271,30 @@ always:
 FileSystem.merge_ops = false;
 ```
 
+### Changes of a list as such (2.8.4 alpha, SpinalHub 4.6.15 alpha)
+
+A list still travelled whole in two cases: to the programs following it (one item pushed to a list of 100,000 items
+sent the 100,000 ids to each of them, and each put the 100,000 items in place again), and from the program for any
+change that is not a `push` or a `remove`. With a hub that counts the changes of its lists (`list-delta`), a program
+receives what changed (the items put in and taken out, and where), and sends its own changes the same way: `insert`,
+`unshift`, `splice`, `pop`, `shift`, an item replaced (`set_or_push`), as well as `push` and `remove`. Measured on a list of 100,000 items with a program following it: 79 bytes received per change instead of
+680 KB, an `insert` in the middle sent in 71 bytes instead of 595 KB, 12 ms of CPU for the program that makes it
+instead of 144 ms, 29 ms until the other program sees it instead of 192 ms.
+
+Nothing to change in a program: same `Lst`, same `bind` callbacks, same order of the items. Each list keeps the
+version the hub gave it; a change that does not fit that version (one was missed, the hub started again, the list was
+changed here meanwhile) is never applied: the program asks the hub for the whole list. A change at an index made on a
+list another program changed in the meantime is refused by the hub, and the list is then written whole as before (the
+last one to write wins); pushes and removes merge as they did. More than 64 changes at an index waiting for one
+request, a `set` of the list or a long list emptied write it whole.
+
+With an older hub (the feature is not announced) everything goes as before; older connectors on the same hub get
+whole lists as before, and follow the same lists. To do without:
+
+```js
+FileSystem.list_delta = false;
+```
+
 ## Graph search on the hub
 
 A hub naming `graph-search` in its `PowerBy` header (SpinalHub 4.6.6 alpha and later) walks the graph of a
