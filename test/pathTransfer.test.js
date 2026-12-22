@@ -297,6 +297,20 @@ describe('files of the Path models', { skip, timeout: 240000 }, () => {
     return p;
   }
 
+  /**
+   * After a new session: waits for what the hub still has to send it. A hub before 4.4.0 gives the new session,
+   * within its period of 500 ms, what the session before wrote last; it has no order of changes, so that state
+   * replaces a change the program made meanwhile (here: the directory the next test adds a file to, 1 run in 20).
+   * The push is seen by the channel of the session being asked again (measured: 40 to 450 ms after the session
+   * opened, 800 ms once); none comes when the period ended before the session opened: 2 s are waited at most.
+   */
+  async function hubPushedToNewSession() {
+    const session = String(conn._session_num);
+    const polls = () =>
+      proxy.requests.filter((r) => r.method === 'GET' && !/[?&]u=/.test(r.url) && (r.session === session || r.url.includes(`s=${session}`))).length;
+    return until(() => polls() >= 2, 2000);
+  }
+
   before(async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'spinalhub-files-'));
     const [port, binaryPort, proxyPort] = await freePorts(3);
@@ -404,6 +418,8 @@ describe('files of the Path models', { skip, timeout: 240000 }, () => {
     assert.ok(got.equals(data));
     assert.equal(conn.getConnectionStatus().sessionsOpened, opened + 1);
     assert.notEqual(conn._session_num, old);
+    // the next test starts from a connection the hub is done with
+    await hubPushedToNewSession();
   });
 
   it('says the upload is not finished when the hub has no file yet', async () => {
