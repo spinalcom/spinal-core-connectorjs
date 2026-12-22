@@ -33,6 +33,15 @@ import { Model } from './Model';
 import { ModelArrays } from './ModelArrays';
 
 /**
+ * The lists that hold one of their items more than once, with the number of times they hold each item (extra: the
+ * holds past the first of each). Kept only while there is such an item. A list the hub sends again with its items
+ * moved (another program removed the first one) holds each item twice for a moment, as they are put in place one by
+ * one: to know whether the item a place loses is still held, the whole list was searched, for each item (a list of
+ * 40,000 items sent again shifted by one took 1.9 s; and every later removal searched the list, for ever).
+ */
+const heldTwice = new WeakMap<Model, { counts: Map<Model, number>; extra: number }>();
+
+/**
  * Bese representation of an Array
  * @export
  * @class Lst
@@ -166,12 +175,71 @@ export class Lst<T extends Model = any> extends Model {
       value = ModelProcessManager.conv(value);
     }
 
-    if (!ModelArrays.hasParent(value, this)) ModelArrays.addParent(value, this);
-    else this._holds_twice = true;
+    const again = ModelArrays.hasParent(value, this);
+    if (!again) ModelArrays.addParent(value, this);
+    if (again || this._holds_twice === true) this._hold(value, again);
 
     this[this.length++] = value;
     this._merge_op('A', value);
     this._signal_change();
+  }
+
+  /**
+   * item is about to take a place in the list (the places are still as they were); again: the list was a parent of
+   * it already. Keeps the count of the items held twice (heldTwice) up to date, and makes it at the first item held
+   * twice.
+   */
+  private _hold(item: Model, again: boolean): void {
+    let twice = heldTwice.get(this);
+    if (twice === undefined) {
+      // (no item held twice so far. Not a parent yet: nothing to count)
+      this._holds_twice = true;
+      if (!again) return;
+      const counts = new Map<Model, number>();
+      let extra = 0;
+      for (let i = 0; i < this.length; i++) {
+        const held: Model = this[i];
+        if (held == null) continue;
+        const n = (counts.get(held) || 0) + 1;
+        counts.set(held, n);
+        if (n > 1) extra++;
+      }
+      twice = { counts, extra };
+    }
+    const n = (twice.counts.get(item) || 0) + 1;
+    twice.counts.set(item, n);
+    if (n > 1) twice.extra++;
+    // (none held twice: the list holds item by an attribute. No count kept: the items are searched when one goes)
+    if (twice.extra > 0) heldTwice.set(this, twice);
+  }
+
+  /**
+   * see Model._unlink. With the count of the items held twice, an item leaving its place (name: its index) is known
+   * to be held elsewhere without searching the list.
+   */
+  protected _unlink(item: Model, name: string): void {
+    const twice = this._holds_twice === true ? heldTwice.get(this) : undefined;
+    if (twice === undefined) return super._unlink(item, name);
+    // an attribute of the list (a name, or an index left in its names by a version before 2.8.1), not an item
+    const attribute = this._attribute_names.length > 0 && this._attribute_names.indexOf(name) >= 0;
+    const n = twice.counts.get(item);
+    if (attribute) {
+      if (n !== undefined) return;
+    } else if (n === undefined) {
+      // not counted (put in the list by another way than its methods): searched, as without the count
+      return super._unlink(item, name);
+    } else if (n > 1) {
+      twice.counts.set(item, n - 1);
+      if (--twice.extra === 0) {
+        // no item is held twice any more
+        heldTwice.delete(this);
+        if (this._attribute_names.length === 0) this._holds_twice = false;
+      }
+      return;
+    } else twice.counts.delete(item);
+    // no longer an item: an attribute still?
+    if (this._attribute_names.length > 0 && super._holds_also(item, name)) return;
+    if (ModelArrays.removeParent(item, this) && item._par === undefined) item.destructor();
   }
 
   /** a push or a remove made here (not one the hub sends) */
@@ -225,8 +293,9 @@ export class Lst<T extends Model = any> extends Model {
       if (!(value instanceof b)) value = new b(value);
     } else value = ModelProcessManager.conv(value);
 
-    if (!ModelArrays.hasParent(value, this)) ModelArrays.addParent(value, this);
-    else this._holds_twice = true;
+    const again = ModelArrays.hasParent(value, this);
+    if (!again) ModelArrays.addParent(value, this);
+    if (again || this._holds_twice === true) this._hold(value, again);
     this._merge_off();
 
     if (this.length) {
@@ -495,6 +564,8 @@ export class Lst<T extends Model = any> extends Model {
   public set_or_push(index: number, val: T | ReturnType<T['get']>): void {
     if (index < this.length) {
       this._merge_off();
+      // (the item it has: nothing to do, as mod_attr finds out; a list the hub sends again has most of its items)
+      if (this[index] === val) return;
       return this.mod_attr(index.toString(), val);
     }
     if (index === this.length) {
@@ -516,9 +587,11 @@ export class Lst<T extends Model = any> extends Model {
     if (old === instanceOfModel) return;
     FileSystem.before_change(this);
     const model: Model = ModelProcessManager.conv(instanceOfModel);
+    const again = ModelArrays.hasParent(model, this);
+    if (!again) ModelArrays.addParent(model, this);
+    // (before model takes the place: old is counted in it)
+    if (again || this._holds_twice === true) this._hold(model, again);
     this[index] = model;
-    if (ModelArrays.hasParent(model, this)) this._holds_twice = true;
-    else ModelArrays.addParent(model, this);
     if (old instanceof Model && old !== model) this._unlink(old, String(index));
     this._signal_change();
   }
