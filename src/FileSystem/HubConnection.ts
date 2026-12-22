@@ -263,6 +263,13 @@ export class HubConnection {
     // at the end of the batch : the changes made before it leaves are in it,
     // the ones made after are protected when the answer is applied
     let protectFrom = this.resyncing ? this.tick : undefined;
+    // changes still waiting when a batch leaves while resyncing (the batch the hub did not answer before it restarted
+    // goes first, and no change is written with it): they are not in it either. Without this, the loads of the
+    // batch put the state of the hub over them, and the next batch sent that state as theirs: a change made while
+    // the hub was away was lost, when a batch was on its way as the hub stopped
+    if (protectFrom !== undefined && FileSystem._objects_to_send.size > 0) {
+      for (const model of FileSystem._objects_to_send.values()) this.localChanges.set(model, ++this.tick);
+    }
     FileSystem._sending_data = true;
     const session = fs._session_num;
     // the first batch starts with the "U user password S n" opening the session

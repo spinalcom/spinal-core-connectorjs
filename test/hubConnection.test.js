@@ -384,6 +384,35 @@ describe('connection through restarts of the hub', { skip, timeout: 180000 }, ()
     assert.equal(wrong.length, 0, `${wrong.length}/${written.size} models differ between the program, its memory and the hub`);
   });
 
+  it('loses none of the changes made while the hub is away, when a batch was on its way as it stopped', async () => {
+    const sessions = conn.getConnectionStatus().sessionsOpened;
+    await flushed();
+    // every model is in the last dump of the hub (one every 2 s)
+    await sleep(2500);
+    const [a, b, c, d] = [nodes[10], nodes[11], nodes[12], nodes[13]].map((node) => node.value);
+    const hubProcess = hub.proc;
+    // the hub stops answering: the batch of a change leaves and gets no answer
+    hubProcess.kill('SIGSTOP');
+    a.set(2000031);
+    FileSystem._send_chan();
+    assert.ok(await until(() => FileSystem._sending_data, 2000), 'the batch left');
+    await sleep(100);
+    // changed while the batch is on its way, then while the hub is away
+    b.set(2000032);
+    c.set(2000033);
+    await hub.stop('SIGKILL');
+    await sleep(300);
+    c.set(2000034);
+    d.set(2000035);
+    await sleep(300);
+    await hub.start();
+    assert.ok(await reconnected(sessions + 1));
+    await flushed();
+    const onHub = await other.read([a, b, c, d].map((value) => value._server_id));
+    assert.deepEqual([a, b, c, d].map((value) => value.get()), [2000031, 2000032, 2000034, 2000035], 'in the program');
+    assert.deepEqual([a, b, c, d].map((value) => onHub.get(value._server_id)), ['2000031', '2000032', '2000034', '2000035'], 'on the hub');
+  });
+
   it('never gave up', () => {
     assert.deepEqual(exits, []);
   });
