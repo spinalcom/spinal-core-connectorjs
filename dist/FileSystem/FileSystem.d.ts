@@ -197,6 +197,14 @@ export declare class FileSystem {
      */
     static send_max_delay: number;
     /**
+     * a load leaves once the current task of the program ended (the ones asked in the same task still leave in one
+     * request). false: they wait send_delay, as the changes do (as before 2.5.39)
+     * @static
+     * @type {boolean}
+     * @memberof FileSystem
+     */
+    static send_asks_now: boolean;
+    /**
      * in a browser, the tab asks before it closes (or reloads, or leaves the page) while a change is not saved
      * on the hub yet : a changed model not sent, a batch of changes not answered, a file being uploaded. The
      * browser shows its own message. false : never ask
@@ -582,9 +590,20 @@ export declare class FileSystem {
      * explicitly send a command
      * @private
      * @param {string} data
+     * @param {boolean} [asks=false] the command asks the hub for something the program waits for (a load): the
+     * request leaves after the current task instead of send_delay later
      * @memberof FileSystem
      */
-    send(data: string): void;
+    send(data: string, asks?: boolean): void;
+    private static _sends_after_task;
+    /**
+     * the request planned by _send_data_to_hub_debounced leaves once the current task of the program ended: what it
+     * asks and changes in this task still leaves in one request, and a load no longer waits send_delay (20 ms each,
+     * for a program that loads one model after the other). Not when send_asks_now is false.
+     * @static
+     * @memberof FileSystem
+     */
+    static _send_after_task(): void;
     /**
      * debounced function to send data to the server
      * @private

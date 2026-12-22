@@ -238,7 +238,7 @@ class FileSystem {
         if (typeof callback === 'undefined') {
             return new Promise((resolve, reject) => {
                 FileSystem._send_chan();
-                this.send(`L ${FileSystem._nb_callbacks} ${encodeURI(path)} `);
+                this.send(`L ${FileSystem._nb_callbacks} ${encodeURI(path)} `, true);
                 FileSystem._callbacks[FileSystem._nb_callbacks] = (model, isError) => {
                     if (!model || isError)
                         reject(new Error('Error Load'));
@@ -248,7 +248,7 @@ class FileSystem {
             });
         }
         FileSystem._send_chan();
-        this.send(`L ${FileSystem._nb_callbacks} ${encodeURI(path)} `);
+        this.send(`L ${FileSystem._nb_callbacks} ${encodeURI(path)} `, true);
         FileSystem._callbacks[FileSystem._nb_callbacks] = callback;
         FileSystem._nb_callbacks++;
     }
@@ -261,7 +261,7 @@ class FileSystem {
      */
     load_type(type, callback) {
         FileSystem._send_chan();
-        this.send(`R 0 ${type} `);
+        this.send(`R 0 ${type} `, true);
         FileSystem._type_callbacks.push([type, callback]);
     }
     async load_or_make_dirProm(dir) {
@@ -337,7 +337,7 @@ class FileSystem {
             }
             return new Promise((resolve, reject) => {
                 FileSystem._send_chan();
-                this.send(`l ${FileSystem._nb_callbacks} ${ptr} `);
+                this.send(`l ${FileSystem._nb_callbacks} ${ptr} `, true);
                 FileSystem._callbacks[FileSystem._nb_callbacks] = (model, isError) => {
                     if (!model || isError)
                         reject(new Error('Error Load ptr'));
@@ -353,7 +353,7 @@ class FileSystem {
         }
         else {
             FileSystem._send_chan();
-            this.send(`l ${FileSystem._nb_callbacks} ${ptr} `);
+            this.send(`l ${FileSystem._nb_callbacks} ${ptr} `, true);
             FileSystem._callbacks[FileSystem._nb_callbacks] = callback;
             FileSystem._nb_callbacks++;
         }
@@ -362,7 +362,7 @@ class FileSystem {
         if (typeof callback === 'undefined') {
             return new Promise((resolve, reject) => {
                 FileSystem._send_chan();
-                this.send(`r ${ptr} ${FileSystem._nb_callbacks} `);
+                this.send(`r ${ptr} ${FileSystem._nb_callbacks} `, true);
                 FileSystem._callbacks[FileSystem._nb_callbacks] = (model) => {
                     if (!model)
                         reject(new Error('Error load_right'));
@@ -372,7 +372,7 @@ class FileSystem {
             });
         }
         FileSystem._send_chan();
-        this.send(`r ${ptr} ${FileSystem._nb_callbacks} `);
+        this.send(`r ${ptr} ${FileSystem._nb_callbacks} `, true);
         FileSystem._callbacks[FileSystem._nb_callbacks] = callback;
         FileSystem._nb_callbacks++;
     }
@@ -419,9 +419,11 @@ class FileSystem {
      * explicitly send a command
      * @private
      * @param {string} data
+     * @param {boolean} [asks=false] the command asks the hub for something the program waits for (a load): the
+     * request leaves after the current task instead of send_delay later
      * @memberof FileSystem
      */
-    send(data) {
+    send(data, asks = false) {
         // while the hub does not answer, what is asked waits behind the last state
         // of the models changed meanwhile (see HubConnection.defer)
         if (this._hub && this._hub.isDeferring())
@@ -429,6 +431,27 @@ class FileSystem {
         else
             this._data_to_send += data;
         FileSystem._send_data_to_hub_debounced();
+        if (asks)
+            FileSystem._send_after_task();
+    }
+    /**
+     * the request planned by _send_data_to_hub_debounced leaves once the current task of the program ended: what it
+     * asks and changes in this task still leaves in one request, and a load no longer waits send_delay (20 ms each,
+     * for a program that loads one model after the other). Not when send_asks_now is false.
+     * @static
+     * @memberof FileSystem
+     */
+    static _send_after_task() {
+        if (FileSystem._sends_after_task || !FileSystem.send_asks_now)
+            return;
+        FileSystem._sends_after_task = true;
+        soon(() => {
+            FileSystem._sends_after_task = false;
+            // a program that put its own function in place of the debounce (no flush) keeps its delay
+            const planned = FileSystem._send_data_to_hub_debounced;
+            if (planned && typeof planned.flush === 'function')
+                planned.flush();
+        });
     }
     /**
      * debounced function to send data to the server
@@ -1306,6 +1329,14 @@ FileSystem.send_delay = 20;
  */
 FileSystem.send_max_delay = 100;
 /**
+ * a load leaves once the current task of the program ended (the ones asked in the same task still leave in one
+ * request). false: they wait send_delay, as the changes do (as before 2.5.39)
+ * @static
+ * @type {boolean}
+ * @memberof FileSystem
+ */
+FileSystem.send_asks_now = true;
+/**
  * in a browser, the tab asks before it closes (or reloads, or leaves the page) while a change is not saved
  * on the hub yet : a changed model not sent, a batch of changes not answered, a file being uploaded. The
  * browser shows its own message. false : never ask
@@ -1483,6 +1514,7 @@ FileSystem.CONNECTOR = `spinal-core-connectorjs/${(0, connectorVersion_1.connect
  * @memberof FileSystem
  */
 FileSystem._callback_wait_timeout = 30000;
+FileSystem._sends_after_task = false;
 /**
  * to be redefined to change the handling of a connection that gave up :
  * called only when the connection cannot be kept anymore (auto_reconnect off,

@@ -79,6 +79,7 @@ FileSystem.change_delay = 250;          // ms without a new change before the ch
 FileSystem.change_max_delay = 1000;     // ms a change waits at most while changes keep coming, 0: no limit (as before 2.5.38)
 FileSystem.send_delay = 20;             // ms without a new command (a load, changes) before the request leaves
 FileSystem.send_max_delay = 100;        // ms a command waits at most while commands keep coming, 0: no limit (as before 2.5.38)
+FileSystem.send_asks_now = true;        // a load leaves after the current task; false: after send_delay (as before 2.5.39)
 ```
 
 ## Sending the changes
@@ -96,6 +97,11 @@ change : an attribute, a list item or a pointer lost, or the new value).
   stopped first). The request then leaves `send_delay` (20 ms) after the last command queued (a load, changes), at
   the latest `send_max_delay` (100 ms) after the first. Nothing leaves in the middle of a task of the program: what
   it changes without giving the hand back (no `await`, no timer) always leaves together.
+- What the program asks the hub and waits for (`load`, `load_ptr`, `load_type`, `load_right`) does not wait
+  `send_delay`: the request leaves once the current task of the program ended, with the changes made before it. The
+  loads asked in the same task still leave in one request. A program loading one model after the other waited 20 ms
+  per load (measured with a hub on the same machine: 23 ms per load, about 2 ms since 2.5.39).
+  `FileSystem.send_asks_now = false` gives the former wait back.
 - A request aims at `max_batch_size` characters : the changed models left wait
   for the next one, and the new models of a container are created first, the
   container being written once they all have their id. A single value or list
