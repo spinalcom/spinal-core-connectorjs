@@ -269,3 +269,12 @@ export declare class HubConnection {
      */
     private postWithCopies;
 }
+/**
+ * the body of an error answer as text. With a binary or JSON answer asked (responseType arraybuffer) it comes as
+ * bytes: a Buffer in Node, whose String() is its text, but an ArrayBuffer in a browser, whose String() is
+ * "[object ArrayBuffer]": the 500 of the hub was taken for the error of a proxy (the batch sent again for ever
+ * instead of dropped), and the reason of a 400 was not logged
+ */
+export declare function errorText(data: unknown): string;
+export declare function classify(error: any): 'unreachable' | 'rejected' | 'malformed' | 'too_large' | 'hub_error' | 'http';
+export declare function describe(error: any): string;

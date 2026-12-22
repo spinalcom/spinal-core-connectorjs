@@ -24,6 +24,9 @@
  */
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.HubConnection = void 0;
+exports.errorText = errorText;
+exports.classify = classify;
+exports.describe = describe;
 const getUrlPath_1 = require("../Utils/getUrlPath");
 const waitTimeout_1 = require("../Utils/waitTimeout");
 const FileSystem_1 = require("./FileSystem");
@@ -1643,12 +1646,37 @@ function isOpenSession(session) {
 function exactBuffer(view) {
     return view.buffer.slice(view.byteOffset, view.byteOffset + view.byteLength);
 }
+/**
+ * the body of an error answer as text. With a binary or JSON answer asked (responseType arraybuffer) it comes as
+ * bytes: a Buffer in Node, whose String() is its text, but an ArrayBuffer in a browser, whose String() is
+ * "[object ArrayBuffer]": the 500 of the hub was taken for the error of a proxy (the batch sent again for ever
+ * instead of dropped), and the reason of a 400 was not logged
+ */
+function errorText(data) {
+    if (data == null)
+        return '';
+    if (typeof data === 'string')
+        return data;
+    try {
+        const kind = Object.prototype.toString.call(data);
+        if (kind === '[object ArrayBuffer]' || kind === '[object SharedArrayBuffer]') {
+            return new TextDecoder().decode(new Uint8Array(data));
+        }
+        if (ArrayBuffer.isView(data)) {
+            return new TextDecoder().decode(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
+        }
+    }
+    catch (error) {
+        // no TextDecoder, bytes that are no text: as before
+    }
+    return String(data);
+}
 function classify(error) {
     var _a;
     const status = (_a = error === null || error === void 0 ? void 0 : error.response) === null || _a === void 0 ? void 0 : _a.status;
     if (!status)
         return 'unreachable';
-    const data = String(error.response.data);
+    const data = errorText(error.response.data);
     if (status === 401 || status === 403)
         return 'rejected';
     // the hub answers the long poll of an unknown session with a 500 wrapping a 401
@@ -1696,7 +1724,7 @@ function describe(error) {
     const status = (_a = error === null || error === void 0 ? void 0 : error.response) === null || _a === void 0 ? void 0 : _a.status;
     if (status) {
         // the reason the hub gives for a malformed request, not the html page of a proxy
-        const data = String(error.response.data);
+        const data = errorText(error.response.data);
         return status === 400 && data.length < 200 && !/</.test(data) ? `HTTP 400 ${data}` : `HTTP ${status}`;
     }
     if (isTimeout(error))
