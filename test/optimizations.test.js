@@ -669,6 +669,39 @@ describe('the states kept of a model changed in the replay window', () => {
       assert.equal(v.get(), 5.5);
     }));
 
+  it('a text written at each cycle keeps its last 64 states as numbers too (kept as texts: a comparison of texts per state, at each write)', () =>
+    withConnection(async (fs, hub) => {
+      const [v, hubSends] = hubValue(fs, 'Str', "dUriC('start')");
+      hub.answeredAt = Date.now();
+      for (let c = 1; c <= 100; c++) {
+        v.set(`text ${c}`);
+        written(hub, v);
+      }
+      const known = hub.tracked.get(v).known;
+      assert.equal(known.length, 64);
+      assert.equal(known.every((state) => Number.isSafeInteger(state)), true);
+      assert.equal(new Set(known).size, 64, 'a state per text');
+      // the hub lost the last change and has one of the 64: sent again; an older text is a change of another program
+      v.set('last');
+      written(hub, v);
+      restart(hub);
+      hubSends("dUriC('text 90')");
+      assert.equal(v.get(), 'last');
+      assert.equal(FileSystem._objects_to_send.has(v.model_id), true);
+      written(hub, v);
+      restart(hub);
+      hubSends("dUriC('text 5')");
+      assert.equal(v.get(), 'text 5');
+      // texts that differ by their case, a space, their length, an accent: each its own state
+      const texts = ['', ' ', 'a', 'A', 'a ', 'ab', 'ba', 'é', 'e', '0', 'false', 'undefined'];
+      const [w] = hubValue(fs, 'Str', "dUriC('first')");
+      for (const text of texts) {
+        w.set(text);
+        written(hub, w);
+      }
+      assert.equal(new Set(hub.tracked.get(w).known).size, texts.length + 1);
+    }));
+
   it('the first change of a typed array does not copy it', () =>
     withConnection(async (fs, hub) => {
       const id = newHubId();
