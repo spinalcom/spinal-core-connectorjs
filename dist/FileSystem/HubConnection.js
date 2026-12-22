@@ -37,6 +37,8 @@ const MAX_HTTP_ERRORS = 3;
 const MAX_HTTP_ERRORS_MS = 5 * 60000;
 // a long outage logs once every LOG_INTERVAL ms
 const LOG_INTERVAL = 30000;
+// the recent changes older than the replay window are forgotten at most every FORGET_INTERVAL ms
+const FORGET_INTERVAL = 1000;
 /**
  * The life of the connection of a FileSystem to the hub : sending the queued
  * commands, the long poll of the changes, and what happens when the hub stops
@@ -99,8 +101,11 @@ class HubConnection {
         // last answer of the hub, and the last one of the session it dropped
         this.answeredAt = 0;
         this.droppedSessionAnsweredAt = 0;
-        // the models changed locally, oldest first, with the date of their change
+        // the models changed locally, with the date of their last change (in no order, see onLocalChange)
         this.recentChanges = new Map();
+        // forgetOldChanges: its last pass, and the date it forgot the changes before
+        this.forgotAt = 0;
+        this.forgotBefore = -Infinity;
         // the models changed locally while resyncing, with the tick of their change
         this.localChanges = new Map();
         this.tick = 0;
@@ -442,20 +447,33 @@ class HubConnection {
         if (this.deferring)
             this.probeIfWaiting();
         if (FileSystem_1.FileSystem.replay_window > 0) {
-            // moved to the end : the map stays sorted by date
-            this.recentChanges.delete(model);
-            this.recentChanges.set(model, Date.now());
-            // counted from the last answer of the hub : while it does not answer, the
-            // changes made just before it stopped are kept for the replay
-            const keepFrom = this.answeredAt - FileSystem_1.FileSystem.replay_window;
-            for (const [oldest, at] of this.recentChanges) {
-                if (at >= keepFrom)
-                    break;
-                this.recentChanges.delete(oldest);
-            }
+            // the date in place. The model was moved to the end at each change (delete then set) and the old ones dropped
+            // from the start: a Map keeps the place of a deleted entry until it is rebuilt, so a program changing the same
+            // models again within the window walked the deleted entries of the earlier changes at each change (100,000
+            // values written again: 85 µs per set(), 8.5 s for the cycle)
+            const now = Date.now();
+            this.recentChanges.set(model, now);
+            this.forgetOldChanges(now);
         }
         if (this.resyncing)
             this.localChanges.set(model, ++this.tick);
+    }
+    /**
+     * the changes older than the replay window are forgotten, in one pass over the recent ones, at most every
+     * FORGET_INTERVAL and only once the hub answered since the last pass (nothing got older than the window otherwise)
+     */
+    forgetOldChanges(now) {
+        // counted from the last answer of the hub : while it does not answer, the
+        // changes made just before it stopped are kept for the replay
+        const keepFrom = this.answeredAt - FileSystem_1.FileSystem.replay_window;
+        if (keepFrom <= this.forgotBefore || now - this.forgotAt < FORGET_INTERVAL)
+            return;
+        this.forgotAt = now;
+        this.forgotBefore = keepFrom;
+        for (const [model, at] of this.recentChanges) {
+            if (at < keepFrom)
+                this.recentChanges.delete(model);
+        }
     }
     applyResponse(responseText, protectFrom) {
         // the models changed locally after the batch left : the answer brings
