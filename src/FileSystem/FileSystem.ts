@@ -1037,27 +1037,45 @@ export class FileSystem {
         return Promise.resolve(<T>loaded);
       }
       return new Promise((resolve, reject): void => {
-        FileSystem._send_chan();
-        this.send(`l ${FileSystem._nb_callbacks} ${ptr} `, true);
-        FileSystem._callbacks[FileSystem._nb_callbacks] = (
-          model: T,
-          isError: boolean
-        ): void => {
+        this._load_ptr_once(ptr, (model: T, isError?: boolean | string): void => {
           if (!model || isError) reject(new Error('Error Load ptr'));
           resolve(model);
-        };
-        FileSystem._nb_callbacks++;
+        });
       });
     }
     if (!ptr) soon((): void => callback(undefined));
     else if (typeof FileSystem._models.get(ptr) !== 'undefined') {
       soon((): void => callback(<T>FileSystem._models.get(ptr)));
-    } else {
-      FileSystem._send_chan();
-      this.send(`l ${FileSystem._nb_callbacks} ${ptr} `, true);
-      FileSystem._callbacks[FileSystem._nb_callbacks] = callback;
-      FileSystem._nb_callbacks++;
+    } else this._load_ptr_once(ptr, callback);
+  }
+
+  /** the loads by pointer the hub has not answered yet, by id, with the callbacks waiting for each */
+  private _loads_in_flight?: Map<number, SpinalLoadCallBack<any>[]>;
+
+  /**
+   * asks the hub for the model of a pointer, once: a model asked again before the hub answered waits for the same
+   * answer (each load_ptr sent its own command, the hub answered each)
+   */
+  private _load_ptr_once(ptr: number, callback: SpinalLoadCallBack<any>): void {
+    if (this._loads_in_flight === undefined) this._loads_in_flight = new Map();
+    const loads = this._loads_in_flight;
+    const waiting = loads.get(ptr);
+    if (waiting !== undefined) {
+      waiting.push(callback);
+      return;
     }
+    const callbacks = [callback];
+    loads.set(ptr, callbacks);
+    const nb = FileSystem._nb_callbacks++;
+    FileSystem._callbacks[nb] = (model: Model, isError?: boolean | string): void => {
+      // before the callbacks: one of them may ask for the model again (the hub did not give it)
+      loads.delete(ptr);
+      if (callbacks.length === 1) return callback(model, isError);
+      // an error of one of them does not keep the others waiting
+      for (const waiter of callbacks) FileSystem._safely((): void => waiter(model, isError));
+    };
+    FileSystem._send_chan();
+    this.send(`l ${nb} ${ptr} `, true);
   }
 
   public load_right(ptr: number): Promise<RightsItem>;

@@ -28,7 +28,7 @@
 const { describe, it, after } = require('node:test');
 const assert = require('node:assert/strict');
 const C = require('..');
-const { FileSystem } = C;
+const { FileSystem, Model } = C;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 after(() => FileSystem._objects_to_send.clear());
@@ -128,6 +128,88 @@ describe('what the program asks the hub leaves after the current task', () => {
       } finally {
         FileSystem.send_asks_now = true;
       }
+    });
+  });
+});
+
+describe('a model asked by its pointer again before the hub answered', () => {
+  const commands = (sent) => sent.map((r) => r.data).join('').match(/l \d+ \d+ /g) || [];
+  const flushed = () => new Promise((resolve) => setImmediate(() => setImmediate(resolve)));
+  const answered = (sent, i) => Number(/l (\d+) /.exec(sent[i].data)[1]);
+
+  it('is asked once, every caller gets the answer (a command per call before)', async () => {
+    await counting(async (fs, sent) => {
+      const id = 0x7f4d00000010;
+      const got = [];
+      const first = fs.load_ptr(id);
+      fs.load_ptr(id, (model, error) => got.push(['callback', model, error]));
+      const third = fs.load_ptr(id);
+      await flushed();
+      const second = fs.load_ptr(id); // in another task, still not answered
+      await flushed();
+      await sleep(40);
+      assert.deepEqual(commands(sent).length, 1, sent.map((r) => r.data).join(''));
+      const nb = answered(sent, 0);
+      // the hub answers
+      const model = new Model({ v: 1 });
+      FileSystem._callbacks[nb](model, false);
+      assert.equal(await first, model);
+      assert.equal(await second, model);
+      assert.equal(await third, model);
+      assert.deepEqual(got, [['callback', model, false]]);
+      // not in memory (this test has no hub): asked again, with a new command
+      void fs.load_ptr(id).catch(() => undefined);
+      await flushed();
+      await sleep(40);
+      assert.equal(commands(sent).length, 2);
+      FileSystem._callbacks[answered(sent, 1)](undefined, true);
+    });
+  });
+
+  it('a load the hub refuses fails for every caller, and a callback that throws does not keep the others waiting', async () => {
+    await counting(async (fs, sent) => {
+      const id = 0x7f4d00000020;
+      const got = [];
+      const first = fs.load_ptr(id);
+      fs.load_ptr(id, () => {
+        throw new Error('a callback of the program that throws');
+      });
+      fs.load_ptr(id, (model, error) => got.push([model, error]));
+      const last = fs.load_ptr(id);
+      await flushed();
+      await sleep(40);
+      assert.equal(commands(sent).length, 1);
+      const error = console.error;
+      const logged = [];
+      console.error = (...args) => logged.push(args);
+      try {
+        FileSystem._callbacks[answered(sent, 0)](undefined, true);
+      } finally {
+        console.error = error;
+      }
+      await assert.rejects(first, /Error Load ptr/);
+      await assert.rejects(last, /Error Load ptr/);
+      assert.deepEqual(got, [[undefined, true]]);
+      assert.equal(logged.length, 1);
+    });
+  });
+
+  it('two models asked together, and the same model asked through two connections, keep a command each', async () => {
+    await counting(async (fs, sent) => {
+      await counting(async (other, sentByOther) => {
+        const a = 0x7f4d00000030;
+        const b = 0x7f4d00000040;
+        void fs.load_ptr(a).catch(() => undefined);
+        void fs.load_ptr(b).catch(() => undefined);
+        void other.load_ptr(a).catch(() => undefined);
+        await flushed();
+        await sleep(40);
+        assert.equal(commands(sent).length, 2);
+        assert.equal(commands(sentByOther).length, 1);
+        for (const data of commands(sent).concat(commands(sentByOther))) {
+          FileSystem._callbacks[Number(/l (\d+) /.exec(data)[1])](undefined, true);
+        }
+      });
     });
   });
 });
