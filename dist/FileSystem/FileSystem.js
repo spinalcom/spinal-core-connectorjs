@@ -39,7 +39,7 @@ const HubAnswer_1 = require("./HubAnswer");
 const HubCommands_1 = require("./HubCommands");
 const axios_1 = __importDefault(require("axios"));
 const SpinalEventEmitter_1 = require("../Utils/SpinalEventEmitter");
-const debounce = require("lodash.debounce");
+const debounced_1 = require("../Utils/debounced");
 var EventConnectorJS;
 (function (EventConnectorJS) {
     EventConnectorJS["SEND_RESPONSE_END"] = "spinalhub:send:response:end";
@@ -1563,6 +1563,42 @@ FileSystem.resync_hash_branch = 32;
  */
 FileSystem.replay_window = 10000;
 /**
+ * ms without a new change after which the changed models are sent: the changes of a burst leave together
+ * @static
+ * @type {number}
+ * @default 250
+ * @memberof FileSystem
+ */
+FileSystem.change_delay = 250;
+/**
+ * ms a change waits at most before it is sent, while changes keep coming less than change_delay apart (without
+ * it a program changing a model more often than every change_delay, and loading nothing, sent nothing until it
+ * paused, and lost it all when it stopped first). 0: no limit, as before
+ * @static
+ * @type {number}
+ * @default 1000
+ * @memberof FileSystem
+ */
+FileSystem.change_max_delay = 1000;
+/**
+ * ms without a new command (a load, changes to send) after which the request leaves: the commands of a burst
+ * leave in one request
+ * @static
+ * @type {number}
+ * @default 20
+ * @memberof FileSystem
+ */
+FileSystem.send_delay = 20;
+/**
+ * ms a command waits at most before its request leaves, while commands keep coming less than send_delay apart.
+ * 0: no limit, as before
+ * @static
+ * @type {number}
+ * @default 100
+ * @memberof FileSystem
+ */
+FileSystem.send_max_delay = 100;
+/**
  * in a browser, the tab asks before it closes (or reloads, or leaves the page) while a change is not saved
  * on the hub yet : a changed model not sent, a batch of changes not answered, a file being uploaded. The
  * browser shows its own message. false : never ask
@@ -1699,13 +1735,13 @@ FileSystem._sending_data = false;
  * @static
  * @memberof FileSystem
  */
-FileSystem._have_model_changed_debounced = debounce(FileSystem._model_changed_func, 250, { leading: false });
+FileSystem._have_model_changed_debounced = (0, debounced_1.debounced)(FileSystem._model_changed_func, () => FileSystem.change_delay, () => FileSystem.change_max_delay);
 /**
  * debounce from send
  * @static
  * @memberof FileSystem
  */
-FileSystem._send_data_to_hub_debounced = debounce(FileSystem._send_data_to_hub_func, 20, { leading: false });
+FileSystem._send_data_to_hub_debounced = (0, debounced_1.debounced)(FileSystem._send_data_to_hub_func, () => FileSystem.send_delay, () => FileSystem.send_max_delay);
 /**
  * number of changed models a request sends at most ; the size (max_batch_size) usually comes first
  * @static

@@ -74,6 +74,10 @@ FileSystem.reconnect_max_delay = 10000; // longest wait between two attempts to 
 FileSystem.resync_batch_size = 1000;    // models loaded back per request after the hub restarted
 FileSystem.replay_window = 10000;       // ms of local changes sent again after the hub restarted, 0 disables it
 FileSystem.max_batch_size = 1000000;    // characters a request sending data aims at, the changes left wait for the next one
+FileSystem.change_delay = 250;          // ms without a new change before the changed models are sent
+FileSystem.change_max_delay = 1000;     // ms a change waits at most while changes keep coming, 0: no limit (as before 2.7.7)
+FileSystem.send_delay = 20;             // ms without a new command (a load, changes) before the request leaves
+FileSystem.send_max_delay = 100;        // ms a command waits at most while commands keep coming, 0: no limit (as before 2.7.7)
 ```
 
 ## Files (Path models)
@@ -141,6 +145,12 @@ whose creation was still in flight carried its temporary id, which the hub
 only knows in the request that created it (hubs before 4.2.13 dropped such a
 change : an attribute, a list item or a pointer lost, or the new value).
 
+- The changed models leave `change_delay` (250 ms) after the last change, so that the changes of a burst leave in
+  one request, and at the latest `change_max_delay` (1 s) after the first of them: until 2.7.6 a program changing a
+  model more often than every 250 ms, and loading nothing, sent nothing until it paused (and lost it all when it
+  stopped first). The request then leaves `send_delay` (20 ms) after the last command queued (a load, changes), at
+  the latest `send_max_delay` (100 ms) after the first. Nothing leaves in the middle of a task of the program: what
+  it changes without giving the hand back (no `await`, no timer) always leaves together.
 - A request aims at `max_batch_size` characters : the changed models left wait
   for the next one, and the new models of a container are created first, the
   container being written once they all have their id. A single value or list

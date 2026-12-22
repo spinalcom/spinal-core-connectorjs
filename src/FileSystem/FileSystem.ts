@@ -47,14 +47,9 @@ import { CommandWriter, type RequestFormat } from './HubCommands';
 
 import axios, { AxiosInstance } from 'axios';
 import { SpinalEventEmitter } from '../Utils/SpinalEventEmitter';
-import debounce = require('lodash.debounce');
+import { debounced, type IDebounced } from '../Utils/debounced';
 
-/** what lodash.debounce gives back, written here so that the type files of the connector need no lodash types */
-export interface IDebounced<F extends (...args: any[]) => any> {
-  (...args: Parameters<F>): ReturnType<F> | undefined;
-  cancel(): void;
-  flush(): ReturnType<F> | undefined;
-}
+export type { IDebounced };
 
 enum EventConnectorJS {
   SEND_RESPONSE_END = 'spinalhub:send:response:end',
@@ -291,6 +286,42 @@ export class FileSystem {
    */
   public static replay_window: number = 10000;
   /**
+   * ms without a new change after which the changed models are sent: the changes of a burst leave together
+   * @static
+   * @type {number}
+   * @default 250
+   * @memberof FileSystem
+   */
+  public static change_delay: number = 250;
+  /**
+   * ms a change waits at most before it is sent, while changes keep coming less than change_delay apart (without
+   * it a program changing a model more often than every change_delay, and loading nothing, sent nothing until it
+   * paused, and lost it all when it stopped first). 0: no limit, as before
+   * @static
+   * @type {number}
+   * @default 1000
+   * @memberof FileSystem
+   */
+  public static change_max_delay: number = 1000;
+  /**
+   * ms without a new command (a load, changes to send) after which the request leaves: the commands of a burst
+   * leave in one request
+   * @static
+   * @type {number}
+   * @default 20
+   * @memberof FileSystem
+   */
+  public static send_delay: number = 20;
+  /**
+   * ms a command waits at most before its request leaves, while commands keep coming less than send_delay apart.
+   * 0: no limit, as before
+   * @static
+   * @type {number}
+   * @default 100
+   * @memberof FileSystem
+   */
+  public static send_max_delay: number = 100;
+  /**
    * in a browser, the tab asks before it closes (or reloads, or leaves the page) while a change is not saved
    * on the hub yet : a changed model not sent, a batch of changes not answered, a file being uploaded. The
    * browser shows its own message. false : never ask
@@ -490,20 +521,20 @@ export class FileSystem {
    * @static
    * @memberof FileSystem
    */
-  static _have_model_changed_debounced: IDebounced<typeof FileSystem._model_changed_func> = debounce(
+  static _have_model_changed_debounced: IDebounced<typeof FileSystem._model_changed_func> = debounced(
     FileSystem._model_changed_func,
-    250,
-    { leading: false }
+    (): number => FileSystem.change_delay,
+    (): number => FileSystem.change_max_delay
   );
   /**
    * debounce from send
    * @static
    * @memberof FileSystem
    */
-  static _send_data_to_hub_debounced: IDebounced<typeof FileSystem._send_data_to_hub_func> = debounce(
+  static _send_data_to_hub_debounced: IDebounced<typeof FileSystem._send_data_to_hub_func> = debounced(
     FileSystem._send_data_to_hub_func,
-    20,
-    { leading: false }
+    (): number => FileSystem.send_delay,
+    (): number => FileSystem.send_max_delay
   );
   /**
    * number of changed models a request sends at most ; the size (max_batch_size) usually comes first

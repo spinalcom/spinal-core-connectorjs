@@ -11,12 +11,8 @@ import { ModelTable } from './ModelTable';
 import { type AnswerFormat, type HubAnswer } from './HubAnswer';
 import { type RequestFormat } from './HubCommands';
 import { AxiosInstance } from 'axios';
-/** what lodash.debounce gives back, written here so that the type files of the connector need no lodash types */
-export interface IDebounced<F extends (...args: any[]) => any> {
-    (...args: Parameters<F>): ReturnType<F> | undefined;
-    cancel(): void;
-    flush(): ReturnType<F> | undefined;
-}
+import { type IDebounced } from '../Utils/debounced';
+export type { IDebounced };
 /**
  * intance of the connection to an server
  * @export
@@ -243,6 +239,42 @@ export declare class FileSystem {
      * @memberof FileSystem
      */
     static replay_window: number;
+    /**
+     * ms without a new change after which the changed models are sent: the changes of a burst leave together
+     * @static
+     * @type {number}
+     * @default 250
+     * @memberof FileSystem
+     */
+    static change_delay: number;
+    /**
+     * ms a change waits at most before it is sent, while changes keep coming less than change_delay apart (without
+     * it a program changing a model more often than every change_delay, and loading nothing, sent nothing until it
+     * paused, and lost it all when it stopped first). 0: no limit, as before
+     * @static
+     * @type {number}
+     * @default 1000
+     * @memberof FileSystem
+     */
+    static change_max_delay: number;
+    /**
+     * ms without a new command (a load, changes to send) after which the request leaves: the commands of a burst
+     * leave in one request
+     * @static
+     * @type {number}
+     * @default 20
+     * @memberof FileSystem
+     */
+    static send_delay: number;
+    /**
+     * ms a command waits at most before its request leaves, while commands keep coming less than send_delay apart.
+     * 0: no limit, as before
+     * @static
+     * @type {number}
+     * @default 100
+     * @memberof FileSystem
+     */
+    static send_max_delay: number;
     /**
      * in a browser, the tab asks before it closes (or reloads, or leaves the page) while a change is not saved
      * on the hub yet : a changed model not sent, a batch of changes not answered, a file being uploaded. The
