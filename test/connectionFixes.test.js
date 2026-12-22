@@ -1,0 +1,226 @@
+/*
+ * Copyright 2026 SpinalCom - www.spinalcom.com
+ *
+ * This file is part of SpinalCore.
+ *
+ * Please read all of the following terms and conditions
+ * of the Software license Agreement ("Agreement")
+ * carefully.
+ *
+ * This Agreement is a legally binding contract between
+ * the Licensee (as defined below) and SpinalCom that
+ * sets forth the terms and conditions that govern your
+ * use of the Program. By installing and/or using the
+ * Program, you agree to abide by all the terms and
+ * conditions stated or referenced herein.
+ *
+ * If you do not agree to abide by these terms and
+ * conditions, do not demonstrate your acceptance and do
+ * not install or use the Program.
+ * You should have received a copy of the license along
+ * with this file. If not, see
+ * <http://resources.spinalcom.com/licenses.pdf>.
+ */
+
+// The connection without a hub: the errors found by the review of 2026-12-22 (changes written again and again within
+// the replay window, changes never sent while they keep coming, error answers read as bytes, callbacks kept for ever,
+// the exit code of a program that gives up). Runs the built dist.
+
+const { describe, it, after, mock } = require('node:test');
+const assert = require('node:assert/strict');
+const { execFileSync, spawnSync } = require('child_process');
+const path = require('path');
+const C = require('..');
+const { FileSystem, Model, Val } = C;
+const HC = require('../dist/FileSystem/HubConnection');
+const { debounced } = require('../dist/Utils/debounced');
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+after(() => FileSystem._objects_to_send.clear());
+
+// applies answers of the hub, without one
+const applier = Object.create(FileSystem.prototype);
+const apply = (...lines) =>
+  applier.send_data_eval(`var FSo=FileSystem._objects,dUriC=decodeURIComponent;\n${lines.join('\n')}\n`);
+// ids like the ones of the hub: multiples of 16 above 2^32
+let lastId = 0x7f4a00000000;
+const newId = () => (lastId += 16);
+
+/** n Val the hub knows */
+function hubVals(n) {
+  const ids = [];
+  const lines = [];
+  for (let i = 0; i < n; i++) {
+    ids.push(newId());
+    lines.push(`_w(${ids[i]},"Val");`);
+  }
+  apply(...lines);
+  return ids.map((id) => FileSystem._models.get(id));
+}
+
+/** registers inst as a connection of the program (a small number, as the real ones: for...in is slow on a sparse object) */
+function register(inst) {
+  let k = 0;
+  while (FileSystem._insts[k] !== undefined) k++;
+  FileSystem._insts[k] = inst;
+  return k;
+}
+
+/** runs f with a connection that sends nothing: its hooks (the changes it tracks for the replay) are live */
+async function withConnection(f) {
+  const fs = Object.create(FileSystem.prototype);
+  Object.assign(fs, { _protocol: 'http:', _url: '127.0.0.1', _port: 1, _home_dir: '/', _session_num: 1234, _data_to_send: '', _num_inst: 0 });
+  fs._hub_version = [4, 2, 18];
+  fs._hub_features = [];
+  fs._hub = new HC.HubConnection(fs, 'u', 'p');
+  const saved = [FileSystem._have_model_changed_debounced, FileSystem._send_data_to_hub_debounced];
+  const quiet = Object.assign(() => undefined, { cancel() {}, flush() {} });
+  FileSystem._have_model_changed_debounced = quiet;
+  FileSystem._send_data_to_hub_debounced = quiet;
+  const k = register(fs);
+  try {
+    await f(fs);
+  } finally {
+    delete FileSystem._insts[k];
+    [FileSystem._have_model_changed_debounced, FileSystem._send_data_to_hub_debounced] = saved;
+    FileSystem._objects_to_send.clear();
+  }
+}
+
+describe('the delays before the changes are sent', () => {
+  // the mocked clock jumps to the end of a tick before it runs the timers due: small steps
+  const advance = (ms) => {
+    for (let t = 0; t < ms; t += 10) mock.timers.tick(Math.min(10, ms - t));
+  };
+  it('debounced: runs once the calls stop, and at the latest maxWait after the first; from a timer only', () => {
+    mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 5000 });
+    try {
+      const runs = [];
+      let [wait, maxWait] = [250, 1000];
+      const d = debounced(() => runs.push(Date.now() - 5000), () => wait, () => maxWait);
+      for (let t = 0; t < 3000; t += 100) {
+        d();
+        advance(100);
+      }
+      assert.deepEqual(runs, [1000, 2000, 3000]);
+      advance(1000);
+      assert.equal(runs.length, 3);
+      // no limit: only once the calls stopped
+      maxWait = 0;
+      runs.length = 0;
+      for (let t = 0; t < 3000; t += 100) {
+        d();
+        advance(100);
+      }
+      assert.equal(runs.length, 0);
+      advance(250);
+      assert.deepEqual(runs, [4000 + 2900 + 250]);
+      // one call: after wait; never inside the call
+      runs.length = 0;
+      maxWait = 1000;
+      d();
+      assert.equal(runs.length, 0);
+      advance(249);
+      assert.equal(runs.length, 0);
+      advance(1);
+      assert.equal(runs.length, 1);
+      // a task longer than maxWait: nothing runs inside the calls
+      runs.length = 0;
+      d();
+      mock.timers.setTime(Date.now() + 5000);
+      d();
+      d();
+      assert.equal(runs.length, 0);
+      mock.timers.tick(1);
+      assert.equal(runs.length, 1);
+      // cancel and flush
+      d();
+      d.cancel();
+      advance(2000);
+      assert.equal(runs.length, 1);
+      assert.equal(d.flush(), undefined);
+      d();
+      d.flush();
+      assert.equal(runs.length, 2);
+      advance(2000);
+      assert.equal(runs.length, 2);
+      // the delays are read at each call
+      wait = 10;
+      d();
+      advance(10);
+      assert.equal(runs.length, 3);
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
+  it('changes every 100 ms for 3 s are sent about every second (nothing left before they stopped)', () => {
+    const [v] = hubVals(1);
+    const sendChan = FileSystem._send_chan;
+    const sent = [];
+    mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 });
+    FileSystem._send_chan = () => sent.push(Date.now());
+    try {
+      assert.equal(FileSystem.change_delay, 250);
+      assert.equal(FileSystem.change_max_delay, 1000);
+      for (let t = 0; t < 3000; t += 100) {
+        v.set(t + 1);
+        advance(100);
+      }
+      assert.deepEqual(sent, [1000, 2000, 3000]);
+      // the options of the program: no limit, as before
+      FileSystem.change_max_delay = 0;
+      sent.length = 0;
+      for (let t = 0; t < 3000; t += 100) {
+        v.set(-t - 1);
+        advance(100);
+      }
+      assert.deepEqual(sent, []);
+      advance(150);
+      assert.deepEqual(sent, [6150]);
+      // a shorter wait
+      FileSystem.change_delay = 4;
+      sent.length = 0;
+      v.set(0.5);
+      advance(4);
+      assert.equal(sent.length, 1);
+    } finally {
+      FileSystem.change_delay = 250;
+      FileSystem.change_max_delay = 1000;
+      FileSystem._send_chan = sendChan;
+      FileSystem._have_model_changed_debounced.cancel();
+      mock.timers.reset();
+      FileSystem._objects_to_send.clear();
+    }
+  });
+
+  it('commands every 10 ms leave about every 100 ms (the request waited for a pause of 20 ms)', async () => {
+    // an instance that counts the requests
+    let requests = 0;
+    const inst = {
+      _hub: { acceptsChanges: () => false, isDeferring: () => true, isClosed: () => false },
+      _send_data_to_hub_instance: () => {
+        requests++;
+        return Promise.resolve();
+      },
+    };
+    const fs = Object.create(FileSystem.prototype);
+    fs._data_to_send = '';
+    const k = register(inst);
+    mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 });
+    try {
+      assert.equal(FileSystem.send_delay, 20);
+      assert.equal(FileSystem.send_max_delay, 100);
+      for (let t = 0; t < 500; t += 10) {
+        fs.send('E ');
+        advance(10);
+        await Promise.resolve();
+      }
+      assert.equal(requests, 5);
+    } finally {
+      FileSystem._send_data_to_hub_debounced.cancel();
+      mock.timers.reset();
+      delete FileSystem._insts[k];
+    }
+  });
+});
