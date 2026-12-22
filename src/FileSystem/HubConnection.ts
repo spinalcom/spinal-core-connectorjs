@@ -670,6 +670,11 @@ export class HubConnection {
   onWritten(model: Model): void {
     const tracked = this.tracked.get(model);
     if (tracked !== undefined) addKnown(tracked, fingerprintOf(model));
+    // changed again while it waits for the state of the hub (a model changed shortly before a restart): the state
+    // it has now is the one to compare with the one of the hub, and to send again if the hub lost it. The one it
+    // had when the session was opened stayed: the state of the hub, coming after the answer of this batch, was a
+    // state this program wrote, so the older one was put back and sent, the last change lost here and on the hub
+    if (this.held.size > 0 && this.held.has(model)) this.held.set(model, snapshot(model));
   }
 
   /** models changed shortly before a restart of the hub wait for its state */
