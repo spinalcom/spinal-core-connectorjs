@@ -1745,8 +1745,10 @@ const ARGUMENTS = {
 function failLoads(batch) {
     for (const nb of loadCallbacks(batch)) {
         const callback = FileSystem_1.FileSystem._callbacks[nb];
-        if (typeof callback === 'function')
-            safely(() => callback(undefined, true), 'a load callback');
+        if (typeof callback !== 'function')
+            continue;
+        delete FileSystem_1.FileSystem._callbacks[nb];
+        safely(() => callback(undefined, true), 'a load callback');
     }
 }
 /** the callbacks of the loads of a batch : L n path, l n id, r id n */
