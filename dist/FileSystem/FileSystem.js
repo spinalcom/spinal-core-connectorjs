@@ -124,6 +124,25 @@ class FileSystem {
         const session = this._session_num;
         return this._hub_list_delta() && session != null && session !== -1 && session !== -2 ? session : undefined;
     }
+    /**
+     * the hub knows the nodes of a graph as models (SpinalHub 4.7.0 alpha, 'graph-node') and this program loaded the
+     * graph entry point: the session asks for their operations (X-Spinal-Lists: nodes). Only with binary answers
+     */
+    _hub_graph_nodes() {
+        const features = this._hub_features;
+        return (FileSystem._graph !== undefined &&
+            FileSystem.answer_format === 'binary' &&
+            features != null &&
+            features.includes('graph-node'));
+    }
+    /**
+     * what the versions of the nodes the hub gives are tied to, as for the lists: the session. Undefined: no version
+     * is kept (no session, or the session does not ask for the nodes)
+     */
+    _node_epoch() {
+        const session = this._session_num;
+        return this._hub_graph_nodes() && session != null && session !== -1 && session !== -2 ? session : undefined;
+    }
     /** the hub answers the load if different (H) with the branches it has the same */
     _hub_has_resync_hashes() {
         return this._hub_features.includes('resync-hashes');
@@ -658,7 +677,7 @@ class FileSystem {
     _write_waiting_shares(changes) {
         if (this._waiting_shares.length === 0)
             return changes;
-        const out = changes || { cre: '', mod: '', later: [], taken: [], registered: [] };
+        const out = changes || { cre: '', mod: '', later: [], taken: [], registered: [], graph: FileSystem._batch_graph() };
         for (const share of this._waiting_shares) {
             FileSystem.set_server_id_if_necessary(out, share.model);
             this._data_to_send += share_command(share.model._server_id, share.share_type, share.targetName, share.file_name);
@@ -838,6 +857,10 @@ class FileSystem {
         // connector sent, the last one of each list (applied once the answer is)
         const epoch = this._list_epoch();
         let acks;
+        // the nodes of a graph (operations 26 to 30): handed to the graph entry point when the program loaded it, read
+        // over otherwise; the answers to the commands K, in order (applied once the answer is, as for the lists)
+        const graph = FileSystem._graph;
+        let nodeAcks;
         FileSystem._sig_server = false;
         // no connection follows a model (none changed here lately, none waiting for the state of the hub): the models of
         // the answer are not shown to each of them (see signal_change). Nothing starts being followed while it is applied
@@ -951,6 +974,21 @@ class FileSystem {
                         acks.set(id, version);
                     },
                 };
+                if (graph !== undefined) {
+                    target.node = (id, version, info, element, contexts, parents, relations) => {
+                        if (sent !== undefined)
+                            sent.push(id);
+                        graph.node(this, id, version, info, element, contexts, parents, relations);
+                    };
+                    target.nodeOp = (id, version, changes) => graph.nodeOp(this, id, version, changes);
+                    target.nodeChildren = (cb, status, node, total, offset, children, staticIds) => graph.nodeChildren(this, cb, status, node, total, offset, children, staticIds);
+                    target.nodeIds = (cb, status, ids) => graph.nodeIds(this, cb, status, ids);
+                    target.nodeAck = (id, status, done, nodes) => {
+                        if (nodeAcks === undefined)
+                            nodeAcks = [];
+                        nodeAcks.push([id, status, done, nodes]);
+                    };
+                }
                 const missing = responseText.format === 'binary' ? (0, HubAnswer_1.applyBinary)(responseText.data, target) : (0, HubAnswer_1.applyJson)(responseText.data, target);
                 if (missing > 0)
                     console.warn(`[hub] an answer of the hub changed ${missing} models not in memory (skipped)`);
@@ -975,6 +1013,10 @@ class FileSystem {
                 FileSystem._objects_to_send.set(list.model_id, list);
                 FileSystem._send_data_to_hub_debounced();
             });
+        }
+        if (graph !== undefined && nodeAcks !== undefined) {
+            const answers = nodeAcks;
+            FileSystem._safely(() => graph.acks(this, answers));
         }
         // before the callbacks : the program holds none of their arrays yet
         for (let i = 0; i < fresh.length; i++)
@@ -1507,7 +1549,14 @@ class FileSystem {
      */
     /** what a batch holds so far (see _out_rollback) */
     static _out_mark(out) {
-        return { cre: out.cre.length, mod: out.mod.length, registered: out.registered.length, later: out.later.length, w: out.w !== undefined ? out.w.mark() : undefined, };
+        return {
+            cre: out.cre.length,
+            mod: out.mod.length,
+            registered: out.registered.length,
+            later: out.later.length,
+            w: out.w !== undefined ? out.w.mark() : undefined,
+            nodeOps: out.nodeOps !== undefined ? out.nodeOps.length : 0,
+        };
     }
     /** takes back what was written in a batch since mark: its new models forget their temporary id */
     static _out_rollback(out, mark) {
@@ -1527,10 +1576,48 @@ class FileSystem {
         out.depth = 0;
         if (out.w !== undefined && mark.w !== undefined)
             out.w.rollback(mark.w);
+        // the commands K written since (the nodes of a graph): they do not leave
+        if (out.nodeOps !== undefined && out.nodeOps.length > mark.nodeOps) {
+            const ops = out.nodeOps.splice(mark.nodeOps);
+            if (FileSystem._graph !== undefined)
+                FileSystem._graph.dropped(ops);
+        }
+    }
+    /**
+     * IFsData.graph of a batch written now: set when the graph entry point is loaded and every hub taking the batch
+     * gives this session the operations of the nodes
+     */
+    static _batch_graph() {
+        if (FileSystem._graph === undefined)
+            return undefined;
+        let epoch;
+        let takers = 0;
+        for (const k in FileSystem._insts) {
+            const inst = FileSystem._insts[k];
+            if (!inst._hub || !inst._hub.acceptsChanges())
+                continue;
+            if (!inst._hub_graph_nodes())
+                return undefined;
+            // (the versions of the nodes are those of one hub, in one session: the first one)
+            if (takers++ === 0)
+                epoch = inst._node_epoch();
+        }
+        return takers > 0 ? { epoch } : undefined;
     }
     static _get_chan_data(budget, writer) {
         var _a;
-        const out = { cre: '', mod: '', budget, later: [], taken: [], registered: [], w: writer, deferred: [], depth: 0 };
+        const out = {
+            cre: '',
+            mod: '',
+            budget,
+            later: [],
+            taken: [],
+            registered: [],
+            w: writer,
+            deferred: [],
+            depth: 0,
+            graph: FileSystem._batch_graph(),
+        };
         let nb_model = 0;
         for (const [id, model] of FileSystem._objects_to_send) {
             if (nb_model >= FileSystem.send_model_limit || FileSystem._written_size(out) >= budget)
@@ -2076,6 +2163,12 @@ FileSystem.max_batch_size = 1000000;
  * @memberof FileSystem
  */
 FileSystem.CONNECTOR = `spinal-core-connectorjs/${(0, connectorVersion_1.connectorVersion)()}`;
+/**
+ * The nodes of a graph as models of the hub: filled by the graph entry point (spinal-core-connectorjs/graph) when a
+ * program loads it, undefined otherwise. Nothing of the core loads that entry point.
+ * @static
+ */
+FileSystem._graph = undefined;
 /**
  * max time (ms) send_data_eval waits for a referenced server_id to
  * materialise before giving up, so a never-arriving object can neither leak

@@ -24,11 +24,100 @@
  */
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.CommandWriter = void 0;
+exports.encodeName = encodeName;
+exports.nodeCommandText = nodeCommandText;
+exports.parseNodeCommand = parseNodeCommand;
 exports.encodeValue = encodeValue;
 exports.binaryToText = binaryToText;
 const CODE = { s: 1, S: 2, U: 3, E: 4, l: 5, L: 6, r: 7, R: 8, T: 9, h: 10, N: 11, Z: 30 };
 // arguments of the text commands, in order : n a number, s a word (as for the hub)
-const ARGS = { F: 'nns', V: 'ns', W: 'ns', Q: 'nns', G: 'nns', C: 'ns', N: 'ns', L: 'ns', U: 'ns', R: 'ns', T: 'ns', l: 'nn', r: 'nn', h: 'nnss', H: 'nns', s: 's', S: 'n', Z: 'n', E: '' };
+const ARGS = { F: 'nns', V: 'ns', W: 'ns', Q: 'nns', G: 'nns', C: 'ns', N: 'ns', L: 'ns', U: 'ns', R: 'ns', T: 'ns', l: 'nn', r: 'nn', h: 'nnss', H: 'nns', s: 's', S: 'n', Z: 'n', K: 'ns', M: 'nns', J: 'nns', E: '' };
+// the binary kind of each change of K, and its fields: r a relation, i one id, n ids
+const NODE_KINDS = {
+    i: [1, 'i'], e: [2, 'i'], a: [3, 'rin'], x: [4, 'rn'], r: [5, 'r'], m: [6, 'ri'], c: [7, 'n'], d: [8, 'n'], C: [9, 'rn'], D: [10, 'rn'], g: [11, ''],
+};
+const NODE_LETTERS = ' ieaxrmcdCDg';
+/** a relation name or a static id in a text command: URL-encoded (a half of a surrogate pair as U+FFFD) */
+function encodeName(name) {
+    try {
+        return encodeURIComponent(name);
+    }
+    catch (error) {
+        return encodeURIComponent(wellFormed(name));
+    }
+}
+/** the change of a K as in the text: "a,<relation>,<context>,<child>,..." */
+function nodeCommandText(change) {
+    const def = NODE_KINDS[change.kind];
+    if (def === undefined)
+        throw new Error(`unknown change ${change.kind} of a node`);
+    let text = change.kind;
+    for (let i = 0; i < def[1].length; i++) {
+        const field = def[1].charAt(i);
+        if (field === 'r')
+            text += ',' + encodeName(change.relation || '');
+        else if (field === 'i')
+            text += ',' + (change.id || 0);
+        else if (change.ids && change.ids.length > 0)
+            text += ',' + change.ids.join(',');
+    }
+    return text;
+}
+/** the change of a K read from its text */
+function parseNodeCommand(text) {
+    const parts = text.split(',');
+    const def = NODE_KINDS[parts[0]];
+    if (def === undefined)
+        throw new Error('bad change in command K');
+    const change = { kind: parts[0] };
+    let at = 1;
+    const id = () => {
+        const word = parts[at++];
+        if (word === undefined || !/^\d{1,15}$/.test(word))
+            throw new Error('not a number in command K');
+        return Number(word);
+    };
+    for (let i = 0; i < def[1].length; i++) {
+        const field = def[1].charAt(i);
+        if (field === 'r') {
+            if (parts[at] === undefined)
+                throw new Error('no relation in command K');
+            change.relation = decodeURIComponent(parts[at++]);
+        }
+        else if (field === 'i')
+            change.id = id();
+        else {
+            change.ids = [];
+            while (at < parts.length)
+                change.ids.push(id());
+        }
+    }
+    if (at < parts.length)
+        throw new Error('bad change in command K');
+    return change;
+}
+/** K node change in binary: 31 node kind and the fields of the kind */
+function nodeCommandBytes(out, node, change) {
+    const def = NODE_KINDS[change.kind];
+    if (def === undefined)
+        throw new Error(`unknown change ${change.kind} of a node`);
+    out.u8(31);
+    out.uv(node);
+    out.u8(def[0]);
+    for (let i = 0; i < def[1].length; i++) {
+        const field = def[1].charAt(i);
+        if (field === 'r')
+            out.str(change.relation || '');
+        else if (field === 'i')
+            out.uv(change.id || 0);
+        else {
+            const ids = change.ids || [];
+            out.uv(ids.length);
+            for (let k = 0; k < ids.length; k++)
+                out.uv(ids[k]);
+        }
+    }
+}
 /**
  * encodeURI, which throws on half of a surrogate pair (an emoji cut in two) : the half is sent as U+FFFD.
  * A throw here stopped every change after it, for good. The text of a Str in a request.
@@ -358,6 +447,18 @@ class CommandWriter {
         this.mod.str(text);
     }
     /**
+     * K node change: a change of the links of a node of a graph (docs/feature-graph-node.md of SpinalHub). A batch sent
+     * again another way carries it again as it is: the hub does not make a numbered request twice, and refuses a child
+     * that is already there
+     */
+    nodeChange(node, change) {
+        if (this.format === 'json') {
+            const text = nodeCommandText(change);
+            return this.json(this.modJ, ['K', node, text], 16 + text.length);
+        }
+        nodeCommandBytes(this.mod, node, change);
+    }
+    /**
      * The body of a request : the session, the creations, the changes, then the text commands of the program (send(),
      * the loads of a resync), and the end. Undefined when a command of the program is not well formed (a load of
      * "12abc"...) : the request goes in text, and the hub refuses it as before.
@@ -461,6 +562,36 @@ function binaryCommand(out, cmd) {
             out.f64(Number(p.slice(0, k)));
             out.str(decodeURIComponent(p.slice(k + 1)));
         }
+        return;
+    }
+    if (letter === 'K') {
+        // a change of the links of a node (SpinalHub docs/feature-graph-node.md): 31 node kind fields
+        nodeCommandBytes(out, cmd[1], parseNodeCommand(String(cmd[2])));
+        return;
+    }
+    if (letter === 'M') {
+        // the children of a node by page: 32 cb node relation offset limit flags, the relation URL-encoded in the text
+        const parts = String(cmd[3]).split(',');
+        if (parts.length !== 4 || !parts.slice(1).every((part) => /^\d{1,15}$/.test(part)))
+            throw new Error('bad arguments in command M');
+        out.u8(32);
+        out.uv(cmd[1]);
+        out.uv(cmd[2]);
+        out.str(decodeURIComponent(parts[0]));
+        out.uv(Number(parts[1]));
+        out.uv(Number(parts[2]));
+        out.uv(Number(parts[3]));
+        return;
+    }
+    if (letter === 'J') {
+        // the nodes of static ids: 33 cb flags n id x n, the ids URL-encoded in the text
+        const ids = String(cmd[3]).split(',');
+        out.u8(33);
+        out.uv(cmd[1]);
+        out.uv(cmd[2]);
+        out.uv(ids.length);
+        for (const id of ids)
+            out.str(decodeURIComponent(id));
         return;
     }
     if (letter === 'F') {
@@ -689,6 +820,28 @@ function binaryToText(data, fallbacks) {
                     text += `,${uv()}`;
                 if (!fallbacks)
                     out.push(`D ${id} ${text} `);
+                break;
+            }
+            case 31: {
+                // a change of the links of a node (CommandWriter.nodeChange): as it is, also in a batch sent again
+                const kind = NODE_LETTERS.charAt(data[pos++]);
+                const def = NODE_KINDS[kind];
+                if (def === undefined)
+                    throw new Error('binaryToText: unknown change of a node');
+                const change = { kind: kind };
+                for (let i = 0; i < def[1].length; i++) {
+                    const field = def[1].charAt(i);
+                    if (field === 'r')
+                        change.relation = str();
+                    else if (field === 'i')
+                        change.id = uv();
+                    else {
+                        change.ids = [];
+                        for (let n = uv(); n > 0; n--)
+                            change.ids.push(uv());
+                    }
+                }
+                out.push(`K ${id} ${nodeCommandText(change)} `);
                 break;
             }
             default:

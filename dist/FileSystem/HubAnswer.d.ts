@@ -48,6 +48,21 @@ export interface AnswerTarget {
      * at version; undefined: it is not, the hub sends its list
      */
     listAck?(id: number, version: number | undefined): void;
+    /**
+     * The node of a graph as one model of the hub (SpinalHub 4.7.0 alpha, docs/feature-graph-node.md of SpinalHub),
+     * operations 26 to 30. Only a program that loaded the graph entry point (spinal-core-connectorjs/graph) has these:
+     * without them the operations are read over.
+     * node: the whole node id, which is at version (parents: one entry per link, in order).
+     */
+    node?(id: number, version: number, info: number, element: number, contexts: number[], parents: NodeParent[], relations: NodeRelation[]): void;
+    /** the changes of one command, made on version - 1 of the node id, which is then at version */
+    nodeOp?(id: number, version: number, changes: NodeChange[]): void;
+    /** the answer to M: a page of the children of a node (staticIds: null when not asked) */
+    nodeChildren?(cb: number, status: number, node: number, total: number, offset: number, children: number[], staticIds: string[] | null): void;
+    /** the answer to J: for each static id asked, the nodes that have it */
+    nodeIds?(cb: number, status: number, ids: number[][]): void;
+    /** the answer to a K on the node id: nodes holds (node, step) pairs flat, step 0: not the node of the hub anymore */
+    nodeAck?(id: number, status: number, done: number, nodes: number[]): void;
     /** load if different (H): the branches of the load cb whose hash the hub has the same (SpinalHub 4.4.0) */
     same?(cb: number, ids: number[]): void;
     /** load if different (H): the chunks [list, start, count] of the load cb the hub has the same (SpinalHub 4.5.0) */
@@ -65,6 +80,34 @@ export interface AnswerTarget {
      * and the reason of a failure (found_data, SpinalHub 4.6.6 alpha with graph-search-data)
      */
     found?(cb: number, status: number, truncated: boolean, visited: number, ids: number[], meta: FoundMeta[] | null, extra?: FoundData): void;
+}
+/** a parent link of a node: the relation of the parent node id that holds the node */
+export interface NodeParent {
+    relation: string;
+    id: number;
+}
+/** a relation of a whole node (operation 26): children when it is listed, staticIds (info.id of each) when given */
+export interface NodeRelation {
+    name: string;
+    contexts: number[];
+    count: number;
+    children?: number[];
+    staticIds?: string[];
+}
+/**
+ * a change of a node (operation 27). kind 1 children appended (count: the children after it, flags bit 0: the
+ * relation is listed after it), 2 children removed, 3 relation removed, 4 relation made, 5 / 6 parent added / removed,
+ * 7 / 8 context added / removed, 9 / 10 context added to / removed from a relation, 11 the element, 12 info, 13 every
+ * parent removed, 14 every relation removed. id: the parent, the context, the element or info
+ */
+export interface NodeChange {
+    kind: number;
+    relation?: string;
+    count?: number;
+    flags?: number;
+    ids?: number[];
+    staticIds?: string[];
+    id?: number;
 }
 /** what a node query adds to the answer of a graph search */
 export interface FoundData {

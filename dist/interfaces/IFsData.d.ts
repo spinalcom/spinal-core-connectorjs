@@ -29,4 +29,16 @@ export interface IFsData {
     deferred?: Model[];
     /** new models nested in one another being written */
     depth?: number;
+    /**
+     * the commands K written in this batch (the nodes of a graph, spinal-core-connectorjs/graph), in order: given back
+     * to FileSystem._graph with the answer of the request, or when the batch is dropped
+     */
+    nodeOps?: unknown[];
+    /**
+     * set when every hub taking the batch knows the nodes of a graph as models and gives this session their operations
+     * (FileSystem._hub_graph_nodes): the commands K can be written; epoch: what the versions of the nodes are tied to
+     */
+    graph?: {
+        epoch: unknown;
+    };
 }

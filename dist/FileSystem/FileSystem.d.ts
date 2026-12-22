@@ -8,11 +8,39 @@ import type { Path } from './Models/Path';
 import type { RightsItem } from './Models/RightsItem';
 import { HubConnection } from './HubConnection';
 import { ModelTable } from './ModelTable';
-import { type AnswerFormat, type FoundData, type FoundMeta, type HubAnswer } from './HubAnswer';
+import { type AnswerFormat, type FoundData, type FoundMeta, type HubAnswer, type NodeChange, type NodeParent, type NodeRelation } from './HubAnswer';
 import { type RequestFormat } from './HubCommands';
 import { AxiosInstance } from 'axios';
 import { type IDebounced } from '../Utils/debounced';
 export type { IDebounced };
+/**
+ * What the graph entry point (spinal-core-connectorjs/graph) gives the core when a program loads it, in
+ * FileSystem._graph: the nodes of a graph as models of the hub (SpinalHub 4.7.0 alpha, docs/feature-graph-node.md of
+ * SpinalHub). The core reads the operations 26 to 30 and writes the commands K, M and J; everything else is there.
+ * Without it the core asks the hub for none of it.
+ */
+export interface GraphHooks {
+    /** operation 26: the whole node id of the hub, at version */
+    node(fs: FileSystem, id: number, version: number, info: number, element: number, contexts: number[], parents: NodeParent[], relations: NodeRelation[]): void;
+    /** operation 27: the changes of one command, made on version - 1 of the node id */
+    nodeOp(fs: FileSystem, id: number, version: number, changes: NodeChange[]): void;
+    /** operation 28: the answer to M */
+    nodeChildren(fs: FileSystem, cb: number, status: number, node: number, total: number, offset: number, children: number[], staticIds: string[] | null): void;
+    /** operation 29: the answer to J */
+    nodeIds(fs: FileSystem, cb: number, status: number, ids: number[][]): void;
+    /**
+     * once an answer is applied: its node_acks (operation 30) in order, each [id, status, done, nodes] with nodes the
+     * (node, step) pairs flat
+     */
+    acks(fs: FileSystem, acks: [id: number, status: number, done: number, nodes: number[]][]): void;
+    /** the request that carried these commands (IFsData.nodeOps, as written) was answered, its answer applied */
+    answered(fs: FileSystem, ops: unknown[]): void;
+    /**
+     * these commands were written and do not leave, or their batch is dropped (the hub refused it): the new models of
+     * the batch have forgotten their temporary id by then
+     */
+    dropped(ops: unknown[]): void;
+}
 /**
  * intance of the connection to an server
  * @export
@@ -568,6 +596,22 @@ export declare class FileSystem {
      * after a restart of the hub). Undefined: no version is kept
      */
     _list_epoch(): unknown;
+    /**
+     * The nodes of a graph as models of the hub: filled by the graph entry point (spinal-core-connectorjs/graph) when a
+     * program loads it, undefined otherwise. Nothing of the core loads that entry point.
+     * @static
+     */
+    static _graph: GraphHooks | undefined;
+    /**
+     * the hub knows the nodes of a graph as models (SpinalHub 4.7.0 alpha, 'graph-node') and this program loaded the
+     * graph entry point: the session asks for their operations (X-Spinal-Lists: nodes). Only with binary answers
+     */
+    _hub_graph_nodes(): boolean;
+    /**
+     * what the versions of the nodes the hub gives are tied to, as for the lists: the session. Undefined: no version
+     * is kept (no session, or the session does not ask for the nodes)
+     */
+    _node_epoch(): unknown;
     /** the hub answers the load if different (H) with the branches it has the same */
     _hub_has_resync_hashes(): boolean;
     /**
@@ -1034,6 +1078,11 @@ export declare class FileSystem {
     private static _out_mark;
     /** takes back what was written in a batch since mark: its new models forget their temporary id */
     private static _out_rollback;
+    /**
+     * IFsData.graph of a batch written now: set when the graph entry point is loaded and every hub taking the batch
+     * gives this session the operations of the nodes
+     */
+    private static _batch_graph;
     private static _get_chan_data;
     /**
      * @private

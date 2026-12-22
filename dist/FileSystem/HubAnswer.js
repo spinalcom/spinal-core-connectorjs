@@ -208,6 +208,20 @@ function applyBinary(data, target) {
         return data.subarray(pos - n, pos);
     };
     const str = () => utf8(bytes());
+    // a number of items of at least size bytes each: not more than the answer holds
+    const count = (size) => {
+        const n = uv();
+        if (n > (end - pos) / size)
+            fail('list past the end');
+        return n;
+    };
+    // n:uv id:uv×n
+    const uvs = () => {
+        const ids = [];
+        for (let n = count(1); n > 0; n--)
+            ids.push(uv());
+        return ids;
+    };
     // the name of an attribute: the models of an answer have the same few names, each is decoded once (TextDecoder
     // costs about 85 ns per call, whatever the length) and its string shared. Found by its bytes: a hash, then the
     // bytes compared with the ones of the first time (kept by their place in the answer)
@@ -643,6 +657,136 @@ function applyBinary(data, target) {
                     extra.data = data;
                 if (target.found)
                     target.found(cb, status, (flags & 1) !== 0, visited, ids, meta, extra);
+                break;
+            }
+            case 26: {
+                // the whole node (docs/feature-graph-node.md of SpinalHub)
+                const id = uv();
+                const version = uv();
+                const info = uv();
+                const element = uv();
+                const contexts = uvs();
+                const parents = [];
+                for (let groups = count(2); groups > 0; groups--) {
+                    const relation = str();
+                    for (let n = count(1); n > 0; n--)
+                        parents.push({ relation, id: uv() });
+                }
+                const relations = [];
+                for (let nr = count(4); nr > 0; nr--) {
+                    const relation = { name: str(), contexts: uvs(), count: uv() };
+                    const listed = u8();
+                    if (listed & 1) {
+                        if (relation.count > end - pos)
+                            fail('list past the end');
+                        const children = (relation.children = []);
+                        for (let i = 0; i < relation.count; i++)
+                            children.push(uv());
+                    }
+                    if (listed & 2) {
+                        if (relation.count > end - pos)
+                            fail('list past the end');
+                        const texts = (relation.staticIds = []);
+                        for (let i = 0; i < relation.count; i++)
+                            texts.push(str());
+                    }
+                    relations.push(relation);
+                }
+                if (target.node)
+                    apply(() => target.node(id, version, info, element, contexts, parents, relations));
+                break;
+            }
+            case 27: {
+                const id = uv();
+                const version = uv();
+                const changes = [];
+                for (let n = count(1); n > 0; n--) {
+                    const kind = u8();
+                    const change = { kind };
+                    switch (kind) {
+                        case 1: {
+                            change.relation = str();
+                            change.count = uv();
+                            const flags = (change.flags = u8());
+                            const ids = (change.ids = uvs());
+                            if (flags & 2) {
+                                const texts = (change.staticIds = []);
+                                for (let i = 0; i < ids.length; i++)
+                                    texts.push(str());
+                            }
+                            break;
+                        }
+                        case 2:
+                            change.relation = str();
+                            change.count = uv();
+                            change.ids = uvs();
+                            break;
+                        case 3:
+                        case 4:
+                            change.relation = str();
+                            break;
+                        case 5:
+                        case 6:
+                        case 9:
+                        case 10:
+                            change.relation = str();
+                            change.id = uv();
+                            break;
+                        case 7:
+                        case 8:
+                        case 11:
+                        case 12:
+                            change.id = uv();
+                            break;
+                        case 13:
+                        case 14:
+                            break;
+                        default:
+                            fail(`unknown change ${kind} of a node`);
+                    }
+                    changes.push(change);
+                }
+                if (target.nodeOp)
+                    apply(() => target.nodeOp(id, version, changes));
+                break;
+            }
+            case 28: {
+                const cb = uv();
+                const status = u8();
+                const node = uv();
+                const total = uv();
+                const offset = uv();
+                const flags = u8();
+                const children = uvs();
+                let texts = null;
+                if (flags & 1) {
+                    texts = [];
+                    for (let i = 0; i < children.length; i++)
+                        texts.push(str());
+                }
+                if (target.nodeChildren)
+                    apply(() => target.nodeChildren(cb, status, node, total, offset, children, texts));
+                break;
+            }
+            case 29: {
+                const cb = uv();
+                const status = u8();
+                const ids = [];
+                for (let n = count(1); n > 0; n--)
+                    ids.push(uvs());
+                if (target.nodeIds)
+                    apply(() => target.nodeIds(cb, status, ids));
+                break;
+            }
+            case 30: {
+                const id = uv();
+                const status = u8();
+                const done = uv();
+                const nodes = [];
+                for (let n = count(2); n > 0; n--)
+                    nodes.push(uv(), uv());
+                if (target.nodeAck)
+                    apply(() => target.nodeAck(id, status, done, nodes));
                 break;
             }
             default:

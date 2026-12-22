@@ -112,6 +112,8 @@ interface Unanswered {
   // the loads of the resync it carried after the batch, and the tick protected from its answer
   loads?: string;
   protectFrom?: number;
+  // the commands K it carries (the nodes of a graph, FileSystem._graph), as written: answered or dropped with it
+  nodeOps?: unknown[];
 }
 
 /**
@@ -335,6 +337,24 @@ export class HubConnection {
     if (FileSystem._objects_to_send.size > 0) FileSystem._send_data_to_hub_debounced();
   }
 
+  /** after the answer to a batch: its commands K (the nodes of a graph) are answered, with or without a node_ack */
+  private nodesAnswered(attempt: Unanswered): void {
+    const ops = attempt.nodeOps;
+    const graph = FileSystem._graph;
+    if (ops === undefined || ops.length === 0 || graph === undefined) return;
+    attempt.nodeOps = undefined;
+    safely(() => graph.answered(this.fs, ops), 'the answer to the changes of nodes');
+  }
+
+  /** the commands K of a batch that is dropped: told to the graph entry point, once its new models forgot their id */
+  private nodesDropped(attempt: Unanswered): void {
+    const ops = attempt.nodeOps;
+    const graph = FileSystem._graph;
+    if (ops === undefined || ops.length === 0 || graph === undefined) return;
+    attempt.nodeOps = undefined;
+    safely(() => graph.dropped(ops), 'dropping the changes of nodes');
+  }
+
   /** true while the hub does not answer : see defer */
   isDeferring(): boolean {
     return this.deferring;
@@ -526,6 +546,10 @@ export class HubConnection {
       request,
       loads,
       protectFrom,
+      nodeOps:
+        (resent && resent.nodeOps) || (changes && changes.nodeOps)
+          ? ((resent && resent.nodeOps) || []).concat((changes && changes.nodeOps) || [])
+          : undefined,
     };
     // the pushes of these models wait for this answer (4.4.0)
     this.order.sending(attempt.taken);
@@ -552,6 +576,7 @@ export class HubConnection {
     this.onHubAnswered();
     this.applyResponse(responseText, protectFrom);
     this.listsAnswered(attempt.writer);
+    this.nodesAnswered(attempt);
     this.order.requestAnswered(attempt.taken, (model, calls) =>
       FileSystem._apply_from_hub(() =>
         calls.forEach(([method, args]) => {
@@ -849,6 +874,7 @@ export class HubConnection {
         console.error('[hub] a batch the hub refused cannot be sent again: its changes are dropped', readError);
         for (const model of attempt.registered) forget(model);
         attempt.registered = [];
+        this.nodesDropped(attempt);
       }
       attempt.batch = text + attempt.batch;
       attempt.written = text.length;
@@ -955,6 +981,7 @@ export class HubConnection {
     );
     failLoads(attempt.batch);
     for (const model of attempt.registered) forget(model);
+    this.nodesDropped(attempt);
   }
 
   /** dropBatch, for the commands of the program in a refused batch : the changes are sent again alone */
@@ -1438,8 +1465,11 @@ export class HubConnection {
       // the last long poll answer received (H01-4): in the URL, a header would need a CORS preflight
       if (method === 'get' && this.nextPollAck !== undefined) params.push(`ack=${this.nextPollAck}`);
       // the changes of the lists as such, with their versions (list-delta, SpinalHub 4.6.15 alpha)
-      const listDelta = fs._hub_list_delta();
-      if (inUrl && listDelta) params.push('lists=delta');
+      // and the nodes of a graph as models of the hub (SpinalHub 4.7.0 alpha), once the graph entry point is loaded:
+      // a list of words
+      const lists = [fs._hub_list_delta() ? 'delta' : '', fs._hub_graph_nodes() ? 'nodes' : ''].filter(Boolean).join(',');
+      const listDelta = lists.length > 0;
+      if (inUrl && listDelta) params.push(`lists=${lists}`);
       const url = getUrlPath(
         fs._protocol,
         fs._url,
@@ -1447,7 +1477,7 @@ export class HubConnection {
         params.length ? `${query}${query ? '&' : '?'}${params.join('&')}` : query
       );
       const askHeaders: { [name: string]: string } = asks && !inUrl ? { 'X-Spinal-Answer': format } : {};
-      if (listDelta && !inUrl) askHeaders['X-Spinal-Lists'] = 'delta';
+      if (listDelta && !inUrl) askHeaders['X-Spinal-Lists'] = lists;
       const config = {
         timeout,
         signal: controller?.signal,
@@ -2008,7 +2038,7 @@ function kb(length: number): string {
 
 // number of arguments of each command, in their order in the body
 const ARGUMENTS: { [command: string]: number } = {
-  C: 2, N: 2, L: 2, U: 2, R: 2, T: 2, l: 2, r: 2, h: 4, s: 1, S: 1, E: 0,
+  C: 2, N: 2, L: 2, U: 2, R: 2, T: 2, l: 2, r: 2, h: 4, s: 1, S: 1, E: 0, K: 2, M: 3, J: 3,
 };
 
 /** the loads of a batch the hub refused fail */
@@ -2031,7 +2061,8 @@ function loadCallbacks(batch: string): number[] {
       i++;
       continue;
     }
-    if (word === 'L' || word === 'l') callbacks.push(Number(words[i + 1]));
+    // (M, J: the children of a node of a graph, the nodes of static ids)
+    if (word === 'L' || word === 'l' || word === 'M' || word === 'J') callbacks.push(Number(words[i + 1]));
     else if (word === 'r') callbacks.push(Number(words[i + 2]));
     i += 1 + ARGUMENTS[word];
   }

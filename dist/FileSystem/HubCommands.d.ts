@@ -8,6 +8,25 @@
 /** what the connector writes its requests in, when the hub reads it */
 export type RequestFormat = 'binary' | 'json' | 'text';
 /**
+ * A change of the links of a node of a graph (K, SpinalHub 4.7.0 alpha, docs/feature-graph-node.md of SpinalHub):
+ * i info is the model id, e the element is the model id (0: none), a the children ids appended to relation (in the
+ * context id when not 0), x the children ids taken out of relation, r relation removed, m relation made (in the
+ * context id when not 0), c / d the contexts ids added to / removed from the node, C / D the contexts ids added to /
+ * removed from relation, g the node out of the graph. An id: a server id, or the temporary id of a model of the request
+ */
+export interface NodeCommand {
+    kind: 'i' | 'e' | 'a' | 'x' | 'r' | 'm' | 'c' | 'd' | 'C' | 'D' | 'g';
+    relation?: string;
+    id?: number;
+    ids?: number[];
+}
+/** a relation name or a static id in a text command: URL-encoded (a half of a surrogate pair as U+FFFD) */
+export declare function encodeName(name: string): string;
+/** the change of a K as in the text: "a,<relation>,<context>,<child>,..." */
+export declare function nodeCommandText(change: NodeCommand): string;
+/** the change of a K read from its text */
+export declare function parseNodeCommand(text: string): NodeCommand;
+/**
  * encodeURI, which throws on half of a surrogate pair (an emoji cut in two) : the half is sent as U+FFFD.
  * A throw here stopped every change after it, for good. The text of a Str in a request.
  */
@@ -77,6 +96,12 @@ export declare class CommandWriter {
     add(id: number, n: number, value: number): void;
     /** C id text, the data as in the text (typed arrays, other models) */
     raw(id: number, text: string): void;
+    /**
+     * K node change: a change of the links of a node of a graph (docs/feature-graph-node.md of SpinalHub). A batch sent
+     * again another way carries it again as it is: the hub does not make a numbered request twice, and refuses a child
+     * that is already there
+     */
+    nodeChange(node: number, change: NodeCommand): void;
     /**
      * The body of a request : the session, the creations, the changes, then the text commands of the program (send(),
      * the loads of a resync), and the end. Undefined when a command of the program is not well formed (a load of

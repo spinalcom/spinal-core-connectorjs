@@ -73,6 +73,37 @@ export interface AnswerTarget {
    * at version; undefined: it is not, the hub sends its list
    */
   listAck?(id: number, version: number | undefined): void;
+  /**
+   * The node of a graph as one model of the hub (SpinalHub 4.7.0 alpha, docs/feature-graph-node.md of SpinalHub),
+   * operations 26 to 30. Only a program that loaded the graph entry point (spinal-core-connectorjs/graph) has these:
+   * without them the operations are read over.
+   * node: the whole node id, which is at version (parents: one entry per link, in order).
+   */
+  node?(
+    id: number,
+    version: number,
+    info: number,
+    element: number,
+    contexts: number[],
+    parents: NodeParent[],
+    relations: NodeRelation[]
+  ): void;
+  /** the changes of one command, made on version - 1 of the node id, which is then at version */
+  nodeOp?(id: number, version: number, changes: NodeChange[]): void;
+  /** the answer to M: a page of the children of a node (staticIds: null when not asked) */
+  nodeChildren?(
+    cb: number,
+    status: number,
+    node: number,
+    total: number,
+    offset: number,
+    children: number[],
+    staticIds: string[] | null
+  ): void;
+  /** the answer to J: for each static id asked, the nodes that have it */
+  nodeIds?(cb: number, status: number, ids: number[][]): void;
+  /** the answer to a K on the node id: nodes holds (node, step) pairs flat, step 0: not the node of the hub anymore */
+  nodeAck?(id: number, status: number, done: number, nodes: number[]): void;
   /** load if different (H): the branches of the load cb whose hash the hub has the same (SpinalHub 4.4.0) */
   same?(cb: number, ids: number[]): void;
   /** load if different (H): the chunks [list, start, count] of the load cb the hub has the same (SpinalHub 4.5.0) */
@@ -98,6 +129,37 @@ export interface AnswerTarget {
     meta: FoundMeta[] | null,
     extra?: FoundData
   ): void;
+}
+
+/** a parent link of a node: the relation of the parent node id that holds the node */
+export interface NodeParent {
+  relation: string;
+  id: number;
+}
+
+/** a relation of a whole node (operation 26): children when it is listed, staticIds (info.id of each) when given */
+export interface NodeRelation {
+  name: string;
+  contexts: number[];
+  count: number;
+  children?: number[];
+  staticIds?: string[];
+}
+
+/**
+ * a change of a node (operation 27). kind 1 children appended (count: the children after it, flags bit 0: the
+ * relation is listed after it), 2 children removed, 3 relation removed, 4 relation made, 5 / 6 parent added / removed,
+ * 7 / 8 context added / removed, 9 / 10 context added to / removed from a relation, 11 the element, 12 info, 13 every
+ * parent removed, 14 every relation removed. id: the parent, the context, the element or info
+ */
+export interface NodeChange {
+  kind: number;
+  relation?: string;
+  count?: number;
+  flags?: number;
+  ids?: number[];
+  staticIds?: string[];
+  id?: number;
 }
 
 /** what a node query adds to the answer of a graph search */
@@ -281,6 +343,18 @@ export function applyBinary(data: Uint8Array, target: AnswerTarget): number {
     return data.subarray(pos - n, pos);
   };
   const str = (): string => utf8(bytes());
+  // a number of items of at least size bytes each: not more than the answer holds
+  const count = (size: number): number => {
+    const n = uv();
+    if (n > (end - pos) / size) fail('list past the end');
+    return n;
+  };
+  // n:uv id:uv×n
+  const uvs = (): number[] => {
+    const ids: number[] = [];
+    for (let n = count(1); n > 0; n--) ids.push(uv());
+    return ids;
+  };
   // the name of an attribute: the models of an answer have the same few names, each is decoded once (TextDecoder
   // costs about 85 ns per call, whatever the length) and its string shared. Found by its bytes: a hash, then the
   // bytes compared with the ones of the first time (kept by their place in the answer)
@@ -648,6 +722,122 @@ export function applyBinary(data: Uint8Array, target: AnswerTarget): number {
         if (total !== undefined) extra.total = total;
         if (data !== undefined) extra.data = data;
         if (target.found) target.found(cb, status, (flags & 1) !== 0, visited, ids, meta, extra);
+        break;
+      }
+      case 26: {
+        // the whole node (docs/feature-graph-node.md of SpinalHub)
+        const id = uv();
+        const version = uv();
+        const info = uv();
+        const element = uv();
+        const contexts = uvs();
+        const parents: NodeParent[] = [];
+        for (let groups = count(2); groups > 0; groups--) {
+          const relation = str();
+          for (let n = count(1); n > 0; n--) parents.push({ relation, id: uv() });
+        }
+        const relations: NodeRelation[] = [];
+        for (let nr = count(4); nr > 0; nr--) {
+          const relation: NodeRelation = { name: str(), contexts: uvs(), count: uv() };
+          const listed = u8();
+          if (listed & 1) {
+            if (relation.count > end - pos) fail('list past the end');
+            const children: number[] = (relation.children = []);
+            for (let i = 0; i < relation.count; i++) children.push(uv());
+          }
+          if (listed & 2) {
+            if (relation.count > end - pos) fail('list past the end');
+            const texts: string[] = (relation.staticIds = []);
+            for (let i = 0; i < relation.count; i++) texts.push(str());
+          }
+          relations.push(relation);
+        }
+        if (target.node) apply(() => target.node!(id, version, info, element, contexts, parents, relations));
+        break;
+      }
+      case 27: {
+        const id = uv();
+        const version = uv();
+        const changes: NodeChange[] = [];
+        for (let n = count(1); n > 0; n--) {
+          const kind = u8();
+          const change: NodeChange = { kind };
+          switch (kind) {
+            case 1: {
+              change.relation = str();
+              change.count = uv();
+              const flags = (change.flags = u8());
+              const ids = (change.ids = uvs());
+              if (flags & 2) {
+                const texts: string[] = (change.staticIds = []);
+                for (let i = 0; i < ids.length; i++) texts.push(str());
+              }
+              break;
+            }
+            case 2:
+              change.relation = str();
+              change.count = uv();
+              change.ids = uvs();
+              break;
+            case 3:
+            case 4:
+              change.relation = str();
+              break;
+            case 5:
+            case 6:
+            case 9:
+            case 10:
+              change.relation = str();
+              change.id = uv();
+              break;
+            case 7:
+            case 8:
+            case 11:
+            case 12:
+              change.id = uv();
+              break;
+            case 13:
+            case 14:
+              break;
+            default:
+              fail(`unknown change ${kind} of a node`);
+          }
+          changes.push(change);
+        }
+        if (target.nodeOp) apply(() => target.nodeOp!(id, version, changes));
+        break;
+      }
+      case 28: {
+        const cb = uv();
+        const status = u8();
+        const node = uv();
+        const total = uv();
+        const offset = uv();
+        const flags = u8();
+        const children = uvs();
+        let texts: string[] | null = null;
+        if (flags & 1) {
+          texts = [];
+          for (let i = 0; i < children.length; i++) texts.push(str());
+        }
+        if (target.nodeChildren) apply(() => target.nodeChildren!(cb, status, node, total, offset, children, texts));
+        break;
+      }
+      case 29: {
+        const cb = uv();
+        const status = u8();
+        const ids: number[][] = [];
+        for (let n = count(1); n > 0; n--) ids.push(uvs());
+        if (target.nodeIds) apply(() => target.nodeIds!(cb, status, ids));
+        break;
+      }
+      case 30: {
+        const id = uv();
+        const status = u8();
+        const done = uv();
+        const nodes: number[] = [];
+        for (let n = count(2); n > 0; n--) nodes.push(uv(), uv());
+        if (target.nodeAck) apply(() => target.nodeAck!(id, status, done, nodes));
         break;
       }
       default:

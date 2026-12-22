@@ -23,7 +23,7 @@
  * <http://resources.spinalcom.com/licenses.pdf>.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.BranchWalk = exports.sameHash = void 0;
+exports.BranchWalk = exports.Record = exports.sameHash = void 0;
 exports.murmur3_x86_128 = murmur3_x86_128;
 exports.hashHex = hashHex;
 exports.ownHash = ownHash;
@@ -215,11 +215,19 @@ class Record {
             this.u32(h[i]);
     }
 }
+exports.Record = Record;
 const OPAQUE = 0;
 /** the kind of a model and its children (in order), as the hub reads it; OPAQUE when its id stands for it */
 function kindOf(model, children) {
     if ((model.constructor && model.constructor._constructorName) === 'User')
         return OPAQUE;
+    // a node of a graph as one model of the hub (SpinalHub 4.7.0 alpha, spinal-core-connectorjs/graph): its links are
+    // its value, info its one child
+    if (typeof model._node_record === 'function') {
+        if (model.info != null)
+            children.push(model.info);
+        return 0x4e; // N
+    }
     if ('_data' in model) {
         const v = model._data;
         if (typeof v === 'number')
@@ -267,6 +275,10 @@ function writeValue(rec, kind, model) {
             rec.u32(model._attribute_names.length);
             for (const name of model._attribute_names)
                 rec.text(name);
+            break;
+        case 0x4e:
+            // the element, the contexts, the parents and the relations, written by the node (GraphNode._node_record)
+            model._node_record(rec);
             break;
     }
 }

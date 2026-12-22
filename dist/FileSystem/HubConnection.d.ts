@@ -114,6 +114,10 @@ export declare class HubConnection {
      * hub, a list the hub has no more) is at none; its changes at an index the hub did not confirm go again, whole
      */
     private listsAnswered;
+    /** after the answer to a batch: its commands K (the nodes of a graph) are answered, with or without a node_ack */
+    private nodesAnswered;
+    /** the commands K of a batch that is dropped: told to the graph entry point, once its new models forgot their id */
+    private nodesDropped;
     /** true while the hub does not answer : see defer */
     isDeferring(): boolean;
     /** changes left and not answered yet, or a batch of changes the hub did not answer waits to be sent again */

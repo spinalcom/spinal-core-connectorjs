@@ -108,7 +108,7 @@ export function hashHex(h: Hash): string {
 export const sameHash = (a: Hash, b: Hash): boolean => a[0] === b[0] && a[1] === b[1] && a[2] === b[2] && a[3] === b[3];
 
 /** a growing little-endian buffer for the records */
-class Record {
+export class Record {
   bytes = new Uint8Array(256);
   view = new DataView(this.bytes.buffer);
   len = 0;
@@ -169,6 +169,12 @@ const OPAQUE = 0;
 /** the kind of a model and its children (in order), as the hub reads it; OPAQUE when its id stands for it */
 function kindOf(model: any, children: any[]): number {
   if ((model.constructor && model.constructor._constructorName) === 'User') return OPAQUE;
+  // a node of a graph as one model of the hub (SpinalHub 4.7.0 alpha, spinal-core-connectorjs/graph): its links are
+  // its value, info its one child
+  if (typeof model._node_record === 'function') {
+    if (model.info != null) children.push(model.info);
+    return 0x4e; // N
+  }
   if ('_data' in model) {
     const v = model._data;
     if (typeof v === 'number') return 0x56; // V
@@ -209,6 +215,10 @@ function writeValue(rec: Record, kind: number, model: any): void {
     case 0x41:
       rec.u32(model._attribute_names.length);
       for (const name of model._attribute_names) rec.text(name);
+      break;
+    case 0x4e:
+      // the element, the contexts, the parents and the relations, written by the node (GraphNode._node_record)
+      model._node_record(rec);
       break;
   }
 }

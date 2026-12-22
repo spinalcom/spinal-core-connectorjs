@@ -12,6 +12,19 @@ export declare function murmur3_x86_128(bytes: Uint8Array, len: number, out?: Ha
 /** 32 hex digits: h1 to h4, 8 digits each (as the hub reads it) */
 export declare function hashHex(h: Hash): string;
 export declare const sameHash: (a: Hash, b: Hash) => boolean;
+/** a growing little-endian buffer for the records */
+export declare class Record {
+    bytes: Uint8Array<ArrayBuffer>;
+    view: DataView<ArrayBuffer>;
+    len: number;
+    private room;
+    u8(v: number): void;
+    u32(v: number): void;
+    u64(v: number): void;
+    f64(v: number): void;
+    text(s: string): void;
+    hash(h: Hash): void;
+}
 /**
  * A branch the resync sends a hash for: the models walked in it are models[index, end). A chunk (SpinalHub 4.5.0,
  * "resync-chunks"): items [start, start + count) of the list models[list], the models walked for them; its hash is in
