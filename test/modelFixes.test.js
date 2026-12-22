@@ -417,3 +417,12 @@ describe('bind of a list of models', () => {
     assert.equal(single, 1);
   });
 });
+
+describe('spinalCore.version', () => {
+  it('is the version of the package (it said 2.5.22)', () => {
+    const version = require(path.join(__dirname, '..', 'package.json')).version;
+    assert.equal(spinalCore.version, version);
+    assert.equal(ModelProcessManager.spinal.version, version);
+    assert.equal(FileSystem.CONNECTOR, `spinal-core-connectorjs/${version}`);
+  });
+});
