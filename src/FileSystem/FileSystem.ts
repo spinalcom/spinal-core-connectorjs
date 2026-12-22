@@ -1084,7 +1084,9 @@ export class FileSystem {
    * Node query (a hub naming graph-search-data, SpinalHub 4.6.6 alpha): data (the item of each node found, as the
    * API v2 node reads of spinal-organ-api-server give it: info, attributes, element, parentDynamicId; in items), filter
    * (the API v2 filter: { 'info.key' | 'attributes.category.label' | 'dynamicId': value or { eq, ne, gt, gte, lt, lte,
-   * exists } }), offset (matches skipped), count (walk on past the page to count the matches: matched). Rejects with
+   * exists } }), offset (matches skipped), count (walk on past the page to count the matches: matched, total). With a
+   * hub naming graph-search-links: perParent (a node once per link at maxDepth: the API's grouped reads), parents (the
+   * parents of the root), relationTypes, data.relation (relationType and relationName in each item). Rejects with
    * code 'failed' when the hub met a node the API's code could not read (an HTTP 500 there).
    *
    * Rejects with a GraphSearchError: code 'unsupported' when the hub does not name graph-search in PowerBy (an older
@@ -1115,6 +1117,16 @@ export class FileSystem {
       throw new GraphSearchError(
         'unsupported',
         `find_nodes: the hub (SpinalHub ${version}) has no node query (data, filter, offset, count): it needs a hub naming "graph-search-data" in PowerBy (SpinalHub 4.6.6 alpha)`
+      );
+    }
+    const links =
+      LINK_KEYS.some((k) => (query as any)[k] !== undefined) ||
+      (query.data !== undefined && query.data !== true && (query.data as IFindData).relation !== undefined);
+    if (links && !this._hub_has('graph-search-links')) {
+      const version = this._hub_version ? this._hub_version.join('.') : 'unknown';
+      throw new GraphSearchError(
+        'unsupported',
+        `find_nodes: the hub (SpinalHub ${version}) has no perParent, parents, relationTypes nor data.relation: it needs a hub naming "graph-search-links" in PowerBy (SpinalHub 4.6.6 alpha)`
       );
     }
     const rootId = hubId(root);
@@ -1167,6 +1179,7 @@ export class FileSystem {
     if (answer.meta !== null) res.meta = answer.meta;
     if (answer.extra !== undefined) {
       res.matched = answer.extra.matched;
+      if (answer.extra.total !== undefined) res.total = answer.extra.total;
       if (answer.extra.data !== undefined) res.items = answer.extra.data;
     }
     return res;
@@ -2251,7 +2264,9 @@ function hubId(m: Model | number): number | undefined {
 }
 
 /** the fields of a query that make it a node query (graph-search-data) */
-const NODE_QUERY_KEYS = ['data', 'filter', 'offset', 'count'];
+const NODE_QUERY_KEYS = ['data', 'filter', 'offset', 'count', 'minDepth', 'perParent', 'parents', 'relationTypes'];
+/** the fields of a node query that need graph-search-links (with data.relation) */
+const LINK_KEYS = ['perParent', 'parents', 'relationTypes'];
 
 /**
  * the data of each node found (SpinalHub docs/feature-graph-search.md, "Node query"): the API v2 node reads of
@@ -2269,6 +2284,9 @@ export interface IFindData {
   element?: boolean | string;
   /** parentDynamicId: the node the walk came from (the root has none) */
   parent?: boolean;
+  /** relationType and relationName: the relation the node was reached by (graph-search-links: what the API's grouped
+   * reads group the items by; not part of the API's item) */
+  relation?: boolean;
 }
 
 /** the item of a node found by a node query: INodeItem of the API v2 */
@@ -2278,6 +2296,10 @@ export interface IFoundItem {
   info?: { [key: string]: any };
   attributes?: { [category: string]: { [label: string]: any } };
   element?: any;
+  /** data.relation: the type of the relation ('PtrLst', 'LstPtr', 'Ref'...) */
+  relationType?: string;
+  /** data.relation: the name of the relation */
+  relationName?: string;
 }
 
 /** the query of FileSystem.find_nodes (SpinalHub docs/feature-graph-search.md) */
@@ -2307,8 +2329,20 @@ export interface IFindQuery {
   filter?: { [field: string]: string | number | boolean | { [op: string]: string | number | boolean } } | string;
   /** node query: matches skipped (after the filters) before the first one answered */
   offset?: number;
-  /** node query: walk on past the page to count every match (matched) */
+  /** node query: walk on past the page to count every match (matched), and the nodes found before the filter (total) */
   count?: boolean;
+  /** node query: the nodes nearer than this (the root is 0) are walked, never matched */
+  minDepth?: number;
+  /** node query (graph-search-links): the nodes at maxDepth are listed once per link that reaches them from the depth
+   * above, each with that parent (and relation), not once: as the API's reads that do not deduplicate (grouped
+   * children and parents, a group's items, the room and equipment lists). Needs maxDepth, except with parents */
+  perParent?: boolean;
+  /** node query (graph-search-links): the parents of the root (depth 1) instead of its children; each parent once,
+   * every link with perParent */
+  parents?: boolean;
+  /** node query (graph-search-links): follow only the relations of these types ('PtrLst', 'LstPtr', 'Ref',
+   * 'LstPtrLst'; with parents, the pointedType of each link) */
+  relationTypes?: string[];
 }
 
 /** the options of one FileSystem.find_nodes */
@@ -2330,6 +2364,8 @@ export interface IFindResult {
   matched?: number;
   /** node query with data: one item per id */
   items?: IFoundItem[];
+  /** node query with count: the nodes found before the filter (the length of the API's list before filterNodes) */
+  total?: number;
 }
 
 interface IFoundAnswer {

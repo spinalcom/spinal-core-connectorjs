@@ -56,6 +56,8 @@ export interface AnswerTarget {
 export interface FoundData {
     /** the matches met by the walk, those skipped by offset included (all of them with count, unless truncated) */
     matched: number;
+    /** with count: the nodes found before the filter (graph-search-links) */
+    total?: number;
     /** one item per id, when data was asked */
     data?: any[];
     /** why the query failed (status 1 or 4), '' otherwise */

@@ -190,4 +190,4 @@ function walk(root, q) {
   return { nodes: found, truncated: false };
 }
 
-module.exports = { twin, toModels, walk, all };
+module.exports = { Node, twin, toModels, walk, all };

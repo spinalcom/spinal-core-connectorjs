@@ -459,7 +459,9 @@ class FileSystem {
      * Node query (a hub naming graph-search-data, SpinalHub 4.6.6 alpha): data (the item of each node found, as the
      * API v2 node reads of spinal-organ-api-server give it: info, attributes, element, parentDynamicId; in items), filter
      * (the API v2 filter: { 'info.key' | 'attributes.category.label' | 'dynamicId': value or { eq, ne, gt, gte, lt, lte,
-     * exists } }), offset (matches skipped), count (walk on past the page to count the matches: matched). Rejects with
+     * exists } }), offset (matches skipped), count (walk on past the page to count the matches: matched, total). With a
+     * hub naming graph-search-links: perParent (a node once per link at maxDepth: the API's grouped reads), parents (the
+     * parents of the root), relationTypes, data.relation (relationType and relationName in each item). Rejects with
      * code 'failed' when the hub met a node the API's code could not read (an HTTP 500 there).
      *
      * Rejects with a GraphSearchError: code 'unsupported' when the hub does not name graph-search in PowerBy (an older
@@ -485,6 +487,12 @@ class FileSystem {
         if (nodeQuery && !this._hub_has('graph-search-data')) {
             const version = this._hub_version ? this._hub_version.join('.') : 'unknown';
             throw new GraphSearchError('unsupported', `find_nodes: the hub (SpinalHub ${version}) has no node query (data, filter, offset, count): it needs a hub naming "graph-search-data" in PowerBy (SpinalHub 4.6.6 alpha)`);
+        }
+        const links = LINK_KEYS.some((k) => query[k] !== undefined) ||
+            (query.data !== undefined && query.data !== true && query.data.relation !== undefined);
+        if (links && !this._hub_has('graph-search-links')) {
+            const version = this._hub_version ? this._hub_version.join('.') : 'unknown';
+            throw new GraphSearchError('unsupported', `find_nodes: the hub (SpinalHub ${version}) has no perParent, parents, relationTypes nor data.relation: it needs a hub naming "graph-search-links" in PowerBy (SpinalHub 4.6.6 alpha)`);
         }
         const rootId = hubId(root);
         if (rootId === undefined)
@@ -541,6 +549,8 @@ class FileSystem {
             res.meta = answer.meta;
         if (answer.extra !== undefined) {
             res.matched = answer.extra.matched;
+            if (answer.extra.total !== undefined)
+                res.total = answer.extra.total;
             if (answer.extra.data !== undefined)
                 res.items = answer.extra.data;
         }
@@ -2044,7 +2054,9 @@ function hubId(m) {
     return typeof id === 'number' && id > 0 && id % 4 === 0 ? id : undefined;
 }
 /** the fields of a query that make it a node query (graph-search-data) */
-const NODE_QUERY_KEYS = ['data', 'filter', 'offset', 'count'];
+const NODE_QUERY_KEYS = ['data', 'filter', 'offset', 'count', 'minDepth', 'perParent', 'parents', 'relationTypes'];
+/** the fields of a node query that need graph-search-links (with data.relation) */
+const LINK_KEYS = ['perParent', 'parents', 'relationTypes'];
 /**
  * why FileSystem.find_nodes failed: code 'unsupported' (an older hub), 'refused', 'unknown', 'bad-query', 'failed' (a
  * node the API v2 code could not read, node query) or 'timeout' (no answer of the hub in time)

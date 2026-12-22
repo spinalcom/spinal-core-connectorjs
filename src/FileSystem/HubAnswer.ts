@@ -90,6 +90,8 @@ export interface AnswerTarget {
 export interface FoundData {
   /** the matches met by the walk, those skipped by offset included (all of them with count, unless truncated) */
   matched: number;
+  /** with count: the nodes found before the filter (graph-search-links) */
+  total?: number;
   /** one item per id, when data was asked */
   data?: any[];
   /** why the query failed (status 1 or 4), '' otherwise */
@@ -490,6 +492,7 @@ export function applyBinary(data: Uint8Array, target: AnswerTarget): number {
         const flags = u8();
         const visited = uv();
         const matched = uv();
+        const total = flags & 32 ? uv() : undefined;
         const ids: number[] = [];
         for (let n = uv(); n > 0; n--) ids.push(uv());
         let meta: FoundMeta[] | null = null;
@@ -513,6 +516,7 @@ export function applyBinary(data: Uint8Array, target: AnswerTarget): number {
         }
         const message = str();
         const extra: FoundData = { matched, message };
+        if (total !== undefined) extra.total = total;
         if (data !== undefined) extra.data = data;
         if (target.found) target.found(cb, status, (flags & 1) !== 0, visited, ids, meta, extra);
         break;
@@ -615,12 +619,16 @@ export function applyJson(doc: any, target: AnswerTarget): number {
     if (
       x !== undefined &&
       (x === null || typeof x !== 'object' || !isId(x.matched) || typeof x.message !== 'string' ||
-        (x.data !== undefined && !(x.data instanceof Array)))
+        (x.total !== undefined && !isId(x.total)) || (x.data !== undefined && !(x.data instanceof Array)))
     ) {
       throw new AnswerError('JSON answer: f');
     }
-    const extra: FoundData | undefined =
-      x === undefined ? undefined : x.data === undefined ? { matched: x.matched, message: x.message } : x;
+    let extra: FoundData | undefined;
+    if (x !== undefined) {
+      extra = { matched: x.matched, message: x.message };
+      if (x.total !== undefined) extra.total = x.total;
+      if (x.data !== undefined) extra.data = x.data;
+    }
     const meta = f[5] == null ? null : f[5];
     if (target.found) {
       if (extra === undefined) target.found(f[0], f[1], !!f[2], f[3], f[4], meta);

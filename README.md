@@ -302,6 +302,26 @@ On a hub without the feature a node query rejects with `unsupported` before send
 API's 400 message (`Unsupported filter field: info.x`), and `failed` its 500 (a node its code cannot read: a category
 without a name...).
 
+**Links** (a hub naming `graph-search-links`). A node can be in several groups of one group context (categories →
+groups → items): the API's grouped reads list it once per group. `perParent: true` lists the nodes at `maxDepth` once per
+link that reaches them from the depth above, each with that parent (`parentDynamicId`), and pages count the repeated
+items; `parents: true` reads the parents of the root (each once, or every link with `perParent`); `relationTypes` keeps
+the relations of those types; `data.relation` adds `relationType` and `relationName` to each item (what the grouped
+reads group by: not part of the API's item); with `count`, `total` is the number of nodes found before `filter`.
+
+```js
+// the items of a group context, once per group
+const { items, total } = await conn.find_nodes(groupContext, {
+  context: groupContext, minDepth: 3, maxDepth: 3, perParent: true, count: true,
+  data: { info: 'name', parent: true }, limit: 200,
+});
+// the parents of a node, every link with its relation (GET /api/v2/node/{id}/parent-relationships)
+await conn.find_nodes(node, { parents: true, perParent: true, relationTypes: ['PtrLst', 'LstPtr', 'Ref'],
+  data: { relation: true } });
+```
+
+Without the feature, a query using them rejects with `unsupported` before sending anything.
+
 ## Models in memory
 
 A program keeps every model it loaded from the hub. Since 2.5.27 it can keep

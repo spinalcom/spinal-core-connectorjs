@@ -99,6 +99,17 @@ describe('graph search: answers and command', () => {
     ]);
     assert.throws(() => applyJson({ v: 1, f: [[7, 0, 0, 1, [1], null, { matched: 1 }]] }, target), /JSON answer: f/);
     assert.throws(() => applyJson({ v: 1, f: [[7, 0, 0, 1, [1], null]] }, target), /JSON answer: f/);
+    // graph-search-links: with count, the total before the filter (flag 32, after matched)
+    calls.length = 0;
+    const one = JSON.stringify([{ dynamicId: 8 }]);
+    applyBinary(new Uint8Array([1, 22, ...uv(5), 0, 16 | 32, ...uv(9), ...uv(3), ...uv(300), ...uv(1), ...uv(8),
+      ...uv(one.length), ...utf8(one), 0]), target);
+    applyJson({ v: 1, f: [[6, 0, 0, 9, [8], null, { matched: 3, total: 300, data: [{ dynamicId: 8 }], message: '' }]] }, target);
+    assert.deepEqual(calls, [
+      [5, 0, false, 9, [8], null, { matched: 3, total: 300, message: '', data: [{ dynamicId: 8 }] }],
+      [6, 0, false, 9, [8], null, { matched: 3, total: 300, message: '', data: [{ dynamicId: 8 }] }],
+    ]);
+    assert.throws(() => applyJson({ v: 1, f: [[7, 0, 0, 1, [1], null, { matched: 1, total: -1, message: '' }]] }, target), /JSON answer: f/);
     let got;
     FileSystem._find_callbacks.set(78, (a) => (got = a));
     FileSystem._found(78, 0, false, 3, [4], null, { matched: 1, data: [{ dynamicId: 4 }], message: '' });
@@ -165,6 +176,27 @@ describe('graph search: answers and command', () => {
       await sleep(5);
       FileSystem._found(cbOf(conn.sent[2]), 4, false, 3, [], null, { matched: 1, message: 'a category without a name' });
       await assert.rejects(failed, (e) => e.code === 'failed' && /a category without a name$/.test(e.message));
+    }));
+
+  it('node query links: refused without graph-search-links; the fields sent; total', () =>
+    withoutChannel(async () => {
+      const data = searcher();
+      data._hub_features = ['graph-search', 'graph-search-data'];
+      for (const q of [{ perParent: true, maxDepth: 1 }, { parents: true }, { relationTypes: ['Ref'] }, { data: { relation: true } }]) {
+        await assert.rejects(data.find_nodes(8, q), (e) => e.code === 'unsupported' && /graph-search-links/.test(e.message), JSON.stringify(q));
+      }
+      await assert.rejects(searcher().find_nodes(8, { minDepth: 1 }), (e) => e.code === 'unsupported' && /graph-search-data/.test(e.message));
+      assert.equal(data.sent.length, 0);
+      const conn = searcher();
+      conn._hub_features = ['graph-search', 'graph-search-data', 'graph-search-links'];
+      const q = { minDepth: 3, maxDepth: 3, perParent: true, relationTypes: ['LstPtr'], count: true, data: { info: 'name', parent: true, relation: true } };
+      const found = conn.find_nodes(8, q);
+      await sleep(5);
+      assert.deepEqual(JSON.parse(decodeURIComponent(/^F \d+ 8 (\S+) /.exec(conn.sent[0])[1])), q);
+      const items = [{ dynamicId: 12, parentDynamicId: 20, info: { name: 'X' }, relationType: 'LstPtr', relationName: 'groupHasBIMObject' },
+        { dynamicId: 12, parentDynamicId: 24, info: { name: 'X' }, relationType: 'LstPtr', relationName: 'groupHasBIMObject' }];
+      FileSystem._found(cbOf(conn.sent[0]), 0, false, 9, [12, 12], null, { matched: 2, total: 5, data: items, message: '' });
+      assert.deepEqual(await found, { ids: [12, 12], truncated: false, visited: 9, matched: 2, total: 5, items });
     }));
 
   it('rejects with code timeout when the hub does not answer in time, and forgets the search', () =>
@@ -333,6 +365,44 @@ describe('graph search, with a real hub', { skip, timeout: 300000 }, () => {
     assert.deepEqual(f.ids, rooms.filter((n) => n.name === name).map((n) => n.model._server_id));
     assert.equal(f.items, undefined);
     await assert.rejects(conn.find_nodes(g.spatial.model, { filter: { x: 1 } }), (e) => e.code === 'bad-query' && /Unsupported filter field: x$/.test(e.message));
+  });
+
+  it('node query links: an item once per group with perParent, its relation, total (graph-search-links)', async () => {
+    // a group context: X in the three groups of two categories, Y in G1 by two relations (one not in the context)
+    const G = new (require('./graphTwin').Node)('Groupes', 'BIMObjectGroupContext');
+    G.contexts.push(G.id);
+    const NodeOf = require('./graphTwin').Node;
+    const c1 = G.add(new NodeOf('C1', 'groupingCategory'), 'hasCategory', 'Ref', G);
+    const c2 = G.add(new NodeOf('C2', 'groupingCategory'), 'hasCategory', 'Ref', G);
+    const g1 = c1.add(new NodeOf('G1', 'BIMObjectGroup'), 'hasGroup', 'Ref', G);
+    const g2 = c1.add(new NodeOf('G2', 'BIMObjectGroup'), 'hasGroup', 'Ref', G);
+    const g3 = c2.add(new NodeOf('G3', 'BIMObjectGroup'), 'hasGroup', 'Ref', G);
+    const [x, y, z] = ['X', 'Y', 'Z'].map((n) => new NodeOf(n, 'BIMObject'));
+    g1.add(x, 'groupHasBIMObject', 'LstPtr', G);
+    g1.add(y, 'groupHasBIMObject', 'LstPtr', G);
+    g2.add(x, 'groupHasBIMObject', 'LstPtr', G);
+    g2.add(z, 'groupHasBIMObject', 'LstPtr', G);
+    g3.add(x, 'groupHasBIMObject', 'PtrLst', G);
+    g1.add(y, 'alsoHas', 'Ref');
+    const root = toModels(G);
+    await new Promise((resolve, reject) => spinalCore.store(conn, root, '/__users__/admin/groups', () => resolve(), reject));
+    const startedAt = Date.now();
+    while (all(G).some((n) => !(n.model._server_id > 0)) && Date.now() - startedAt < 60000) await sleep(50);
+    while (conn._data_to_send.length || FileSystem._objects_to_send.size || FileSystem._sending_data) await sleep(50);
+    const id = (n) => n.model._server_id;
+    const q = { context: G.model, minDepth: 3, maxDepth: 3, data: { info: 'name', parent: true } };
+    const once = await conn.find_nodes(G.model, q);
+    assert.deepEqual(once.ids, [x, y, z].map(id));
+    const every = await conn.find_nodes(G.model, { ...q, perParent: true, count: true, data: { ...q.data, relation: true } });
+    assert.deepEqual(every.items.map((i) => [i.dynamicId, i.parentDynamicId, i.relationType]),
+      [[id(x), id(g1), 'LstPtr'], [id(y), id(g1), 'LstPtr'], [id(x), id(g2), 'LstPtr'], [id(z), id(g2), 'LstPtr'], [id(x), id(g3), 'PtrLst']]);
+    assert.equal(every.matched, 5);
+    assert.equal(every.total, 5);
+    const page = await conn.find_nodes(G.model, { ...q, perParent: true, offset: 2, limit: 2, filter: { 'info.name': { ne: 'Q' } } });
+    assert.deepEqual(page.ids, [id(x), id(z)]);
+    assert.equal(page.truncated, true);
+    const children = await conn.find_nodes(g1.model, { minDepth: 1, maxDepth: 1, perParent: true, relationTypes: ['Ref'], data: { info: 'name', relation: true } });
+    assert.deepEqual(children.items, [{ dynamicId: id(y), info: { name: 'Y' }, relationType: 'Ref', relationName: 'alsoHas' }]);
   });
 
   it('refuses a root the session never loaded, for a user who is not an admin', async () => {

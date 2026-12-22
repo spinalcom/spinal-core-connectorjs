@@ -462,6 +462,7 @@ function applyBinary(data, target) {
                 const flags = u8();
                 const visited = uv();
                 const matched = uv();
+                const total = flags & 32 ? uv() : undefined;
                 const ids = [];
                 for (let n = uv(); n > 0; n--)
                     ids.push(uv());
@@ -490,6 +491,8 @@ function applyBinary(data, target) {
                 }
                 const message = str();
                 const extra = { matched, message };
+                if (total !== undefined)
+                    extra.total = total;
                 if (data !== undefined)
                     extra.data = data;
                 if (target.found)
@@ -603,10 +606,17 @@ function applyJson(doc, target) {
         const x = f[6];
         if (x !== undefined &&
             (x === null || typeof x !== 'object' || !isId(x.matched) || typeof x.message !== 'string' ||
-                (x.data !== undefined && !(x.data instanceof Array)))) {
+                (x.total !== undefined && !isId(x.total)) || (x.data !== undefined && !(x.data instanceof Array)))) {
             throw new AnswerError('JSON answer: f');
         }
-        const extra = x === undefined ? undefined : x.data === undefined ? { matched: x.matched, message: x.message } : x;
+        let extra;
+        if (x !== undefined) {
+            extra = { matched: x.matched, message: x.message };
+            if (x.total !== undefined)
+                extra.total = x.total;
+            if (x.data !== undefined)
+                extra.data = x.data;
+        }
         const meta = f[5] == null ? null : f[5];
         if (target.found) {
             if (extra === undefined)
