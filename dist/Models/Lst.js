@@ -127,6 +127,9 @@ class Lst extends Model_1.Model {
      * @memberof Lst
      */
     equals(lst) {
+        // (undefined, null: it threw)
+        if (lst == null)
+            return false;
         if (lst.length !== this.length)
             return false;
         for (let i = 0; i < this.length; i++) {
