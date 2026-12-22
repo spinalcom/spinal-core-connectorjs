@@ -215,6 +215,14 @@ export declare class Lst<T extends Model = any> extends Model {
      */
     set_or_push(index: number, val: T | ReturnType<T['get']>): void;
     /**
+     * replaces the item at an index (name: the index as text), as set_or_push and set_state do: the index is not an
+     * attribute name. Model.mod_attr left it in _attribute_names of the list, one name per index ever replaced, each
+     * later replace scanning them all (a list of 40,000 items the hub sent again shifted took seconds)
+     */
+    mod_attr(name: string, instanceOfModel: any, signal_change?: boolean): void;
+    /** see Model._holds_also: the items too */
+    protected _holds_also(item: Model, except: string): boolean;
+    /**
      * @param {number} size
      * @memberof Lst
      */

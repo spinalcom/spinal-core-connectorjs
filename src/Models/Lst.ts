@@ -167,6 +167,7 @@ export class Lst<T extends Model = any> extends Model {
     }
 
     if (!ModelArrays.hasParent(value, this)) ModelArrays.addParent(value, this);
+    else this._holds_twice = true;
 
     this[this.length++] = value;
     this._merge_op('A', value);
@@ -225,6 +226,7 @@ export class Lst<T extends Model = any> extends Model {
     } else value = ModelProcessManager.conv(value);
 
     if (!ModelArrays.hasParent(value, this)) ModelArrays.addParent(value, this);
+    else this._holds_twice = true;
     this._merge_off();
 
     if (this.length) {
@@ -498,6 +500,35 @@ export class Lst<T extends Model = any> extends Model {
     if (index === this.length) {
       this.push(val);
     }
+  }
+
+  /**
+   * replaces the item at an index (name: the index as text), as set_or_push and set_state do: the index is not an
+   * attribute name. Model.mod_attr left it in _attribute_names of the list, one name per index ever replaced, each
+   * later replace scanning them all (a list of 40,000 items the hub sent again shifted took seconds)
+   */
+  public mod_attr(name: string, instanceOfModel: any, signal_change: boolean = true): void {
+    const index = Number(name);
+    if (!(Number.isInteger(index) && index >= 0 && index < this.length && String(index) === String(name))) {
+      return super.mod_attr(name, instanceOfModel, signal_change);
+    }
+    const old = this[index];
+    if (old === instanceOfModel) return;
+    FileSystem.before_change(this);
+    const model: Model = ModelProcessManager.conv(instanceOfModel);
+    this[index] = model;
+    if (ModelArrays.hasParent(model, this)) this._holds_twice = true;
+    else ModelArrays.addParent(model, this);
+    if (old instanceof Model && old !== model) this._unlink(old, String(index));
+    this._signal_change();
+  }
+
+  /** see Model._holds_also: the items too */
+  protected _holds_also(item: Model, except: string): boolean {
+    for (let i = 0; i < this.length; i++) {
+      if (this[i] === item && String(i) !== except) return true;
+    }
+    return super._holds_also(item, except);
   }
 
   /**

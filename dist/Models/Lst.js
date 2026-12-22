@@ -147,6 +147,8 @@ class Lst extends Model_1.Model {
         }
         if (!ModelArrays_1.ModelArrays.hasParent(value, this))
             ModelArrays_1.ModelArrays.addParent(value, this);
+        else
+            this._holds_twice = true;
         this[this.length++] = value;
         this._merge_op('A', value);
         this._signal_change();
@@ -207,6 +209,8 @@ class Lst extends Model_1.Model {
             value = ModelProcessManager_1.ModelProcessManager.conv(value);
         if (!ModelArrays_1.ModelArrays.hasParent(value, this))
             ModelArrays_1.ModelArrays.addParent(value, this);
+        else
+            this._holds_twice = true;
         this._merge_off();
         if (this.length) {
             for (let i = this.length - 1; i >= 0; i--) {
@@ -474,6 +478,38 @@ class Lst extends Model_1.Model {
         if (index === this.length) {
             this.push(val);
         }
+    }
+    /**
+     * replaces the item at an index (name: the index as text), as set_or_push and set_state do: the index is not an
+     * attribute name. Model.mod_attr left it in _attribute_names of the list, one name per index ever replaced, each
+     * later replace scanning them all (a list of 40,000 items the hub sent again shifted took seconds)
+     */
+    mod_attr(name, instanceOfModel, signal_change = true) {
+        const index = Number(name);
+        if (!(Number.isInteger(index) && index >= 0 && index < this.length && String(index) === String(name))) {
+            return super.mod_attr(name, instanceOfModel, signal_change);
+        }
+        const old = this[index];
+        if (old === instanceOfModel)
+            return;
+        FileSystem_1.FileSystem.before_change(this);
+        const model = ModelProcessManager_1.ModelProcessManager.conv(instanceOfModel);
+        this[index] = model;
+        if (ModelArrays_1.ModelArrays.hasParent(model, this))
+            this._holds_twice = true;
+        else
+            ModelArrays_1.ModelArrays.addParent(model, this);
+        if (old instanceof Model_1.Model && old !== model)
+            this._unlink(old, String(index));
+        this._signal_change();
+    }
+    /** see Model._holds_also: the items too */
+    _holds_also(item, except) {
+        for (let i = 0; i < this.length; i++) {
+            if (this[i] === item && String(i) !== except)
+                return true;
+        }
+        return super._holds_also(item, except);
     }
     /**
      * @param {number} size
