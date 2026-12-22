@@ -470,6 +470,10 @@ export class Model {
    */
   public equals(m: Model): boolean {
     if (this === m) return true;
+    // not a model (undefined, a value, a plain object): not equal (it threw: "reading 'length' of undefined", also
+    // from indexOf / contains / remove of a list of models given a value). By its names, not by instanceof: a model
+    // of another copy of this library is a model
+    if (m == null || !Array.isArray(m._attribute_names)) return false;
     if (this._attribute_names.length !== m._attribute_names.length)
       return false;
     // check all own attrs exist in target
