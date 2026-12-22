@@ -179,6 +179,22 @@ describe('pointers', () => {
   });
 });
 
+describe('states of a list', () => {
+  it('get_state gives every item, also one whose value is the id of a model of the state', () => {
+    const l = new Lst();
+    l.push(new Val(l.model_id));
+    l.push(new Val(7));
+    const state = l.get_state();
+    assert.equal(state.split('\n').length, 4, state);
+    // the state put back after a change
+    l[0].set(1);
+    l[1].set(2);
+    l.set_state(state);
+    assert.deepEqual(l.get(), [l.model_id, 7]);
+  });
+
+});
+
 describe('an item of a list replaced by its index', () => {
   it('leaves no attribute name on the list', () => {
     const l = new Lst([1, 2, 3]);
