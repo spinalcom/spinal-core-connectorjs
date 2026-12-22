@@ -40,3 +40,4 @@ function parseHubUrl(url) {
         throw new TypeError('Invalid hub URL (the URL is not shown: it holds the password)');
     }
 }
+//# sourceMappingURL=parseHubUrl.js.map
