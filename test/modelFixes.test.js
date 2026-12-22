@@ -101,6 +101,84 @@ describe('Lst.splice', () => {
   });
 });
 
+describe('pointers', () => {
+  it('indexOf, contains and remove of a list of pointers take the pointer asked (they took the first)', () => {
+    const [a, b, c] = [new Model({ n: 1 }), new Model({ n: 2 }), new Model({ n: 3 })];
+    const [pa, pb, pc] = [new Ptr(a), new Ptr(b), new Ptr(c)];
+    const l = new Lst([pa, pb, pc]);
+    assert.equal(l.indexOf(pc), 2);
+    assert.equal(l.indexOf(pb), 1);
+    assert.equal(l.contains(new Ptr(new Model())), false);
+    l.remove(pc);
+    assert.equal(l.length, 2);
+    assert.equal(l[0], pa);
+    assert.equal(l[1], pb);
+  });
+
+  it('two pointers are equal when they have the same target', () => {
+    const a = new Model({ n: 1 });
+    const b = new Model({ n: 1 });
+    assert.equal(new Ptr(a).equals(new Ptr(a)), true);
+    assert.equal(new Ptr(a).equals(new Ptr(b)), false);
+    assert.equal(new Ptr(1600).equals(new Ptr(1600)), true);
+    assert.equal(new Ptr(1600).equals(new Ptr(1616)), false);
+    assert.equal(new Ptr(1600).equals(1600), true);
+    assert.equal(new Ptr(1600).equals(new Model()), false);
+    assert.equal(new Ptr().equals(new Ptr()), true);
+    assert.equal(new Ptr(a).equals(new Ptr()), false);
+    // a pointer that only knows the id of its target, and one that has the model
+    const onHub = new Model({ n: 1 });
+    onHub._server_id = 3200;
+    assert.equal(new Ptr(onHub).equals(new Ptr(3200)), true);
+    assert.equal(new Ptr(3200).equals(new Ptr(onHub)), true);
+    assert.equal(new Ptr(a).equals(new Ptr(3200)), false);
+  });
+
+  it('a copy points to the same target (it pointed to nothing)', () => {
+    const a = new Model({ n: 1 });
+    const copy = new Ptr(a).deep_copy();
+    assert.ok(copy instanceof Ptr);
+    assert.equal(copy.data.model, a);
+    assert.equal(new Ptr(1600).deep_copy().data.value, 1600);
+    const holder = new Model({ p: new Ptr(a), q: new Ptr(1600) });
+    const held = holder.deep_copy();
+    assert.equal(held.p.data.model, a);
+    assert.notEqual(held.p, holder.p);
+    assert.equal(holder.equals(held), true);
+  });
+
+  it('set from a model the hub does not have to another one is a change', () => {
+    const [a, b] = [new Model({ n: 1 }), new Model({ n: 2 })];
+    const p = new Ptr(a);
+    assert.equal(p.set(b), true);
+    assert.equal(p.data.model, b);
+    assert.equal(p.set(b), false);
+    const onHub = new Model();
+    onHub._server_id = 4800;
+    assert.equal(p.set(onHub), true);
+    assert.equal(p.set(4800), false);
+    assert.equal(p.set(4816), true);
+  });
+
+  it('its state is the id of its target (it was "[object Object]")', () => {
+    const p = new Ptr(1600);
+    assert.equal(p.get_state(), `${p.model_id}\n${p.model_id} Ptr 1600`);
+    // a state taken, then put back
+    const holder = new Model({ p: new Ptr(1616), v: 1 });
+    const state = holder.get_state();
+    holder.p.set(3200);
+    holder.v.set(2);
+    holder.set_state(state);
+    assert.equal(holder.p.data.value, 1616);
+    assert.equal(holder.v.get(), 1);
+    // a pointer to a model the hub does not have yet keeps its target
+    const local = new Model({ n: 1 });
+    const q = new Ptr(local);
+    q.set_state(q.get_state());
+    assert.equal(q.data.model, local);
+  });
+});
+
 describe('an item of a list replaced by its index', () => {
   it('leaves no attribute name on the list', () => {
     const l = new Lst([1, 2, 3]);
