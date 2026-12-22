@@ -27,6 +27,7 @@ exports.spinalCore = void 0;
 const FileSystem_1 = require("./FileSystem/FileSystem");
 const ModelProcessManager_1 = require("./ModelProcessManager");
 const sendXhr_1 = require("./Utils/sendXhr");
+const parseHubUrl_1 = require("./Utils/parseHubUrl");
 class spinalCore {
     /**
      * @static
@@ -36,7 +37,7 @@ class spinalCore {
      * @memberof spinalCore
      */
     static connect(options, accessToken) {
-        const parsedOpt = typeof options === 'string' ? new URL(options) : options;
+        const parsedOpt = typeof options === 'string' ? (0, parseHubUrl_1.parseHubUrl)(options) : options;
         if (parsedOpt.pathname.slice(-1)[0] !== '/') {
             parsedOpt.pathname += '/';
         }
@@ -60,7 +61,7 @@ class spinalCore {
      * @memberof spinalCore
      */
     static connectWithSessionId(options, sessionId, accessToken) {
-        const parsedOpt = typeof options === 'string' ? new URL(options) : options;
+        const parsedOpt = typeof options === 'string' ? (0, parseHubUrl_1.parseHubUrl)(options) : options;
         if (parsedOpt.pathname.slice(-1)[0] !== '/') {
             parsedOpt.pathname += '/';
         }
