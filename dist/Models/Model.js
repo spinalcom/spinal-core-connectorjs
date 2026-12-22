@@ -167,7 +167,8 @@ class Model {
     get() {
         const res = {};
         for (const name of this._attribute_names) {
-            Object.assign(res, { [name]: this[name].get() });
+            // (Object.assign(res, { [name]: ... }) made an object per attribute: 4 to 7 times the time of the whole call)
+            res[name] = this[name].get();
         }
         return res;
     }
