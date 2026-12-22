@@ -137,6 +137,55 @@ describe('the changes kept for the replay', () => {
     }));
 });
 
+describe('a model changed shortly before a restart of the hub, then again once the hub is back', () => {
+  it('keeps its last value when the state of the hub comes after the answer of its batch (it went back to the one before)', () =>
+    withConnection(async (fs) => {
+      const hub = fs._hub;
+      const [v] = hubVals(1);
+      const answer = (value) =>
+        fs.send_data_eval(`var FSo=FileSystem._objects,dUriC=decodeURIComponent;\n_w(${v._server_id},"Val");\nFSo[${v._server_id}].set(${value});\n`);
+      const written = () => {
+        hub.onWritten(v);
+        FileSystem._objects_to_send.delete(v.model_id);
+      };
+      const log = console.log;
+      console.log = () => undefined;
+      try {
+        answer(10);
+        hub.answeredAt = Date.now();
+        // a change, written and answered, shortly before the hub restarts
+        v.set(11);
+        written();
+        // a new session: the model waits for the state of the hub, to send its change again if the hub lost it
+        hub.droppedSessionAnsweredAt = hub.answeredAt;
+        hub.holdRecentChanges();
+        assert.equal(hub.isHolding(), true);
+        hub.resyncing = true;
+        // changed again, written with the batch of the loads, which the hub answers
+        v.set(12);
+        written();
+        hub.applyResponse(null, hub.tick);
+        // the state of the hub comes after (through the long poll): the value it was just sent
+        answer(12);
+        assert.equal(hub.isHolding(), false);
+        assert.equal(v.get(), 12, 'the last value');
+        assert.equal(FileSystem._objects_to_send.has(v.model_id), false, 'nothing to send again');
+        // the same, the hub having lost everything: the last value is sent again, not the one before
+        v.set(13);
+        written();
+        hub.holdRecentChanges();
+        v.set(14);
+        written();
+        hub.applyResponse(null, hub.tick);
+        answer(10);
+        assert.equal(v.get(), 14, 'the last value, the hub lost it');
+        assert.equal(FileSystem._objects_to_send.has(v.model_id), true, 'sent again');
+      } finally {
+        console.log = log;
+      }
+    }));
+});
+
 describe('the delays before the changes are sent', () => {
   // the mocked clock jumps to the end of a tick before it runs the timers due: small steps
   const advance = (ms) => {
