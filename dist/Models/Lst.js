@@ -597,7 +597,9 @@ class Lst extends Model_1.Model {
     _get_flat_model_map(map, date) {
         map[this.model_id] = this;
         for (let i = 0; i < this.length; i++) {
-            if (!map.hasOwnProperty(this[i]))
+            // the id of the item: hasOwnProperty(this[i]) asked for its text, an item whose value was the id of a model
+            // already in the map was left out of the state
+            if (map[this[i].model_id] == null)
                 if (this[i]._date_last_modification > date)
                     this[i]._get_flat_model_map(map, date);
         }
