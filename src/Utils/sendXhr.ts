@@ -23,6 +23,7 @@
  */
 
 import { FileSystem } from '../FileSystem/FileSystem';
+import { parseHubUrl } from './parseHubUrl';
 
 export type HTTP_METHOD = 'GET' | 'POST';
 
@@ -47,7 +48,7 @@ export function sendXhr(
   body?: { [key: string]: string } | string
 ): Promise<string> {
   let path: string = '';
-  const parsedOpt = typeof options === 'string' ? new URL(options) : options;
+  const parsedOpt = typeof options === 'string' ? parseHubUrl(options) : options;
   const url = parsedOpt.hostname;
   const port = parsedOpt.port;
   if (FileSystem.CONNECTOR_TYPE === 'Node' || FileSystem.is_cordova) {
