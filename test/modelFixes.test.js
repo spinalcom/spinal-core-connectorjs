@@ -386,3 +386,34 @@ describe('copies', () => {
     assert.deepEqual(plain.get(), [{ a: 1 }]);
   });
 });
+
+describe('bind of a list of models', () => {
+  it('binds every model, with one process (only the first was bound)', async () => {
+    const [a, b, c] = [new Model({ v: 1 }), new Model({ v: 1 }), new Model({ v: 1 })];
+    let calls = 0;
+    const process = globalThis.bind([a, b, c], () => calls++);
+    await nextRound();
+    assert.equal(calls, 1, 'once at construction');
+    b.v.set(2);
+    await nextRound();
+    assert.equal(calls, 2);
+    a.v.set(2);
+    c.v.set(2);
+    await nextRound();
+    assert.equal(calls, 3, 'once per round');
+    assert.deepEqual(process._models, [a, b, c]);
+    process.destructor();
+    c.v.set(3);
+    await nextRound();
+    assert.equal(calls, 3);
+    // one model, without a first call
+    let single = 0;
+    const p = globalThis.bind(a, () => single++, false);
+    assert.ok(p);
+    await nextRound();
+    assert.equal(single, 0);
+    a.v.set(5);
+    await nextRound();
+    assert.equal(single, 1);
+  });
+});
