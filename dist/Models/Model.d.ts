@@ -39,6 +39,8 @@ export declare class Model {
     _parents: Model[];
     /** the parent, or the parents when there are several (ModelArrays.addParent) */
     _par: Model | Model[] | undefined;
+    /** set once this model holds the same child twice (two attributes, two items of a list): see _unlink */
+    _holds_twice?: boolean;
     /**
      * "date" of previous change. We start at + 2 because
      * we consider that an initialisation is a modification.
@@ -170,6 +172,15 @@ export declare class Model {
      */
     private static _check_attribute_name;
     rem_attr(name: string, signal_change?: boolean): void;
+    /**
+     * this no longer holds item under name (an attribute removed or replaced, an item of a list): item loses this
+     * parent, and is destroyed when it was its last one. Not when this still holds it elsewhere: a model held twice by
+     * the same parent lost its parent with the first of the two removed, its later changes no longer reached the
+     * binds of the parent (and its destructor ran while still held)
+     */
+    protected _unlink(item: Model, name: string): void;
+    /** true when this holds item under another name than except */
+    protected _holds_also(item: Model, except: string): boolean;
     /**
      * change attribute named nname to instanceOfModel (use references for comparison)
      * @param {string} name

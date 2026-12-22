@@ -100,3 +100,120 @@ describe('Lst.splice', () => {
     assert.deepEqual(l.get(), [5]);
   });
 });
+
+describe('an item of a list replaced by its index', () => {
+  it('leaves no attribute name on the list', () => {
+    const l = new Lst([1, 2, 3]);
+    const old = l[1];
+    const item = new Val(20);
+    l.set_or_push(1, item);
+    assert.equal(l[1], item);
+    assert.deepEqual(l.get(), [1, 20, 3]);
+    assert.equal(l._attribute_names.length, 0);
+    assert.equal(old._parents.length, 0);
+    assert.deepEqual(item._parents, [l]);
+    l.mod_attr('0', new Val(10));
+    l.set_or_push(3, 4);
+    assert.deepEqual(l.get(), [10, 20, 3, 4]);
+    assert.equal(l._attribute_names.length, 0);
+    // a list the hub sends again shifted by one: every item replaced
+    const big = new Lst();
+    const items = [];
+    for (let i = 0; i < 2000; i++) items.push(new Val(i));
+    for (let i = 0; i < 1999; i++) big.push(items[i]);
+    for (let i = 0; i < 1999; i++) big.set_or_push(i, items[i + 1]);
+    assert.equal(big._attribute_names.length, 0);
+    assert.equal(big[0], items[1]);
+    assert.equal(items[0]._parents.length, 0);
+    assert.deepEqual(items[5]._parents, [big]);
+    // a name that is no index of the list is an attribute, as before
+    l.mod_attr('label', 'x');
+    assert.deepEqual(l._attribute_names, ['label']);
+  });
+});
+
+describe('a model held twice by the same parent', () => {
+  it('keeps its parent while one of the two is left, and its destructor waits for the last', async () => {
+    const child = new Val(1);
+    let destroyed = 0;
+    child.destructor = () => destroyed++;
+    const parent = new Model();
+    parent.add_attr('a', child);
+    parent.add_attr('b', child);
+    let calls = 0;
+    parent.bind(() => calls++, false);
+    await nextRound();
+    parent.rem_attr('a');
+    assert.deepEqual(child._parents, [parent]);
+    assert.equal(destroyed, 0);
+    await nextRound();
+    calls = 0;
+    child.set(2);
+    await nextRound();
+    assert.equal(calls, 1);
+    parent.rem_attr('b');
+    assert.equal(child._parents.length, 0);
+    assert.equal(destroyed, 1);
+  });
+
+  it('in a list: pop, splice and a replaced item', () => {
+    const item = new Val(1);
+    let destroyed = 0;
+    item.destructor = () => destroyed++;
+    const l = new Lst();
+    l.push(item);
+    l.push(new Val(2));
+    l.push(item);
+    l.push(item);
+    assert.equal(l.pop(), item);
+    assert.deepEqual(item._parents, [l]);
+    l.splice(0, 1);
+    assert.deepEqual(item._parents, [l]);
+    assert.equal(destroyed, 0);
+    assert.equal(l[1], item);
+    l.set_or_push(1, new Val(3));
+    assert.equal(item._parents.length, 0);
+    assert.equal(destroyed, 1);
+    // as an attribute and as an item of the same list
+    const both = new Lst();
+    both.push(item);
+    both.add_attr('first', item);
+    both.pop();
+    assert.deepEqual(item._parents, [both]);
+    both.rem_attr('first');
+    assert.equal(item._parents.length, 0);
+  });
+});
+
+describe('add_attr of a name the model has', () => {
+  it('the new model takes the place, the name stays once and the old model is let go (the error is still logged)', () => {
+    const m = new Model({ a: 1, b: 2 });
+    const old = m.a;
+    const errors = logged(() => m.add_attr('a', 5));
+    assert.equal(errors.length, 1);
+    assert.match(errors[0], /attribute a already exists/);
+    assert.equal(m.a.get(), 5);
+    assert.deepEqual(m._attribute_names, ['a', 'b']);
+    assert.deepEqual(m.get(), { a: 5, b: 2 });
+    assert.equal(old._parents.length, 0);
+    assert.deepEqual(m.a._parents, [m]);
+    // the same model again: nothing changes
+    const same = m.a;
+    logged(() => m.add_attr('a', same));
+    assert.deepEqual(m._attribute_names, ['a', 'b']);
+    assert.deepEqual(same._parents, [m]);
+    // through the object form
+    logged(() => m.add_attr({ b: 7, c: 8 }));
+    assert.deepEqual(m._attribute_names, ['a', 'b', 'c']);
+    assert.deepEqual(m.get(), { a: 5, b: 7, c: 8 });
+  });
+
+  it('a name that is a method of the model is still taken as an attribute, as before', () => {
+    const m = new Model();
+    const errors = logged(() => m.add_attr('size', 3));
+    assert.equal(errors.length, 1);
+    assert.equal(m.size.get(), 3);
+    assert.deepEqual(m._attribute_names, ['size']);
+    assert.deepEqual(m.get(), { size: 3 });
+  });
+});
