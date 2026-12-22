@@ -27,13 +27,20 @@ exports.bind = bind;
 const Model_1 = require("../Models/Model");
 function bind(model, func, onchange_construction = true) {
     if (model instanceof Model_1.Model) {
-        model.bind(func, onchange_construction);
+        return model.bind(func, onchange_construction);
     }
-    else {
-        for (const m of model) {
-            return m.bind(func, onchange_construction);
+    // every model of the list, with one process (a return in the loop bound the first model only): func is called
+    // once per round whatever the number of models changed, and once at construction
+    let process;
+    for (const m of model) {
+        if (process === undefined) {
+            const bound = m.bind(func, onchange_construction);
+            process = typeof func === 'function' ? bound : func;
         }
+        else
+            m.bind(process, false);
     }
+    return process;
 }
 globalThis.bind = bind;
 //# sourceMappingURL=GlobalBindFunction.js.map
