@@ -283,3 +283,62 @@ describe('the models an answer of the hub creates', () => {
     assert.equal(calls, 1);
   });
 });
+
+describe('a model asked by its pointer again before the hub answered', () => {
+  const commands = (sent) => sent.map((r) => r.data).join('').match(/l \d+ \d+ /g) || [];
+  const flushed = () => new Promise((resolve) => setImmediate(() => setImmediate(resolve)));
+
+  it('is asked once, every caller gets the answer (a command per call before)', async () => {
+    await counting(async (fs, sent) => {
+      const id = 0x7f4d00000010;
+      const got = [];
+      const first = fs.load_ptr(id);
+      fs.load_ptr(id, (model, error) => got.push(['callback', model, error]));
+      const many = fs.load_ptrs([id, 0, id]);
+      await flushed();
+      const second = fs.load_ptr(id); // in another task, still not answered
+      await flushed();
+      assert.deepEqual(commands(sent).length, 1, sent.map((r) => r.data).join(''));
+      const nb = Number(/l (\d+) /.exec(sent[0].data)[1]);
+      // the hub answers
+      const model = new Model({ v: 1 });
+      FileSystem._callbacks[nb](model, false);
+      assert.equal(await first, model);
+      assert.equal(await second, model);
+      assert.deepEqual(await many, [model, undefined, model]);
+      assert.deepEqual(got, [['callback', model, false]]);
+      // not in memory (this test has no hub): asked again, with a new command
+      void fs.load_ptr(id).catch(() => undefined);
+      await flushed();
+      assert.equal(commands(sent).length, 2);
+      FileSystem._callbacks[Number(/l (\d+) /.exec(sent[1].data)[1])](undefined, true);
+    });
+  });
+
+  it('a load the hub refuses fails for every caller, and a callback that throws does not keep the others waiting', async () => {
+    await counting(async (fs, sent) => {
+      const id = 0x7f4d00000020;
+      const got = [];
+      const first = fs.load_ptr(id);
+      fs.load_ptr(id, () => {
+        throw new Error('a callback of the program that throws');
+      });
+      fs.load_ptr(id, (model, error) => got.push([model, error]));
+      const many = fs.load_ptrs([id]);
+      await flushed();
+      assert.equal(commands(sent).length, 1);
+      const error = console.error;
+      const logged = [];
+      console.error = (...args) => logged.push(args);
+      try {
+        FileSystem._callbacks[Number(/l (\d+) /.exec(sent[0].data)[1])](undefined, true);
+      } finally {
+        console.error = error;
+      }
+      await assert.rejects(first, /Error Load ptr/);
+      assert.deepEqual(await many, [undefined]);
+      assert.deepEqual(got, [[undefined, true]]);
+      assert.equal(logged.length, 1);
+    });
+  });
+});

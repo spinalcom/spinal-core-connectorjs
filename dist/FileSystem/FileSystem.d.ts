@@ -719,6 +719,13 @@ export declare class FileSystem {
      * @memberof FileSystem
      */
     load_ptr<T extends Model>(ptr: number, callback: SpinalLoadCallBack<T>): void;
+    /** the loads by pointer the hub has not answered yet, by id, with the callbacks waiting for each */
+    private _loads_in_flight?;
+    /**
+     * asks the hub for the model of a pointer, once: a model asked again before the hub answered waits for the same
+     * answer (each load_ptr sent its own command, the hub answered each)
+     */
+    private _load_ptr_once;
     /**
      * Finds the nodes under root that match query, in the memory of the hub (SpinalHub docs/feature-graph-search.md):
      * the walk of spinal-model-graph (visitChildren / visitChildrenInContext) done by the hub, which answers server ids
