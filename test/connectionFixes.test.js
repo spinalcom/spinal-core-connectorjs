@@ -474,3 +474,51 @@ if (C.TimeSeries) {
     });
   });
 }
+
+if (C.TimeSeries) {
+  describe('a time series read without a connection to a hub', () => {
+    it('is refused to its caller, for every read and every kind, with values waiting or not: no unhandled rejection', async () => {
+      assert.equal(FileSystem.get_inst(), undefined, 'no connection in this test file');
+      const unhandled = [];
+      const onUnhandled = (error) => unhandled.push(String(error && error.message));
+      process.on('unhandledRejection', onUnhandled);
+      const error = console.error;
+      console.error = () => undefined;
+      const series = [];
+      try {
+        for (const kind of ['number', 'text', 'boolean']) {
+          for (const waiting of [false, true]) {
+            const ts = new C.TimeSeries(-1, kind);
+            series.push(ts);
+            // (not awaited: it resolves once the values are queued for a hub)
+            if (waiting) void ts.insert(kind === 'text' ? 'a' : 1, 5);
+            const reads = {
+              range: () => ts.range(0, 10),
+              durations: () => ts.durations(0, 10),
+              figures: () => ts.figures(0, 10, ['count']),
+              days: () => ts.days(0, 10),
+              rangeGen: async () => {
+                for await (const value of ts.rangeGen(0, 10)) void value;
+              },
+            };
+            for (const name of Object.keys(reads)) {
+              await assert.rejects(reads[name](), /no connection to a hub/, `${name} of a ${kind} series`);
+            }
+            assert.equal(ts._pending.length, waiting ? 2 : 0, 'the values waiting are kept');
+          }
+        }
+        // the rejections not handled are told after a turn of the loop
+        await sleep(50);
+        assert.deepEqual(unhandled, []);
+      } finally {
+        process.removeListener('unhandledRejection', onUnhandled);
+        console.error = error;
+        // the retries of the values that could not be queued
+        for (const ts of series) {
+          if (ts._flushTimer !== null) clearTimeout(ts._flushTimer);
+          ts._flushTimer = null;
+        }
+      }
+    });
+  });
+}
