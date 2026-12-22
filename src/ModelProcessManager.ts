@@ -31,6 +31,7 @@ import { Model } from './Models/Model';
 import { Str } from './Models/Str';
 import { Val } from './Models/Val';
 import type { Process } from './Processes/Process';
+import { connectorVersion } from './Utils/connectorVersion';
 import { isIterable } from './Utils/isIterable';
 
 export class ModelProcessManager {
@@ -287,6 +288,6 @@ export class ModelProcessManager {
   }
 
   public static spinal: SpinalType = {
-    version: '2.5.22',
+    version: connectorVersion(),
   };
 }
