@@ -259,6 +259,49 @@ describe('binary answers', () => {
     assert.deepEqual(log.slice(2), [['tmp', 5, 48], ['callback', 3, 32, false]]);
   });
 
+  it('gives each attribute its name: the same names again, names with the same hash, long ones, more names than it keeps', () => {
+    // "Aa" and "BB" have the same hash (as "AaAa", "AaBB", "BBAa", "BBBB"); a name is decoded once per answer
+    const long = 'n'.repeat(64);
+    const longer = 'm'.repeat(65);
+    const sets = [['name', 'Aa', 'BB'], ['BB', 'name', 'Aa'], ['é', 'è', 'e\u0301', ''], ['AaAa', 'AaBB', 'BBAa', 'BBBB'],
+      [long, longer, long.slice(1) + 'x'], ['name', 'Aa', 'BB', 'é', long]];
+    // 5,000 names of their own, then the first ones again
+    const many = [];
+    for (let i = 0; i < 5000; i++) many.push(`k${i}`);
+    sets.push(many, ['k0', 'k4999', 'k4095', 'k4096', 'name', 'BB', 'Aa'], many.slice().reverse());
+    const w = writer();
+    sets.forEach((names, k) => {
+      // the type: written in place, then as the entry 0 of the name table, then by this entry
+      w.op(1).uv(16 * (k + 1));
+      if (k === 0) w.uv(0).str('Model');
+      else if (k === 1) w.uv(1).uv(0).str('Model');
+      else w.uv(2);
+    });
+    sets.forEach((names, k) => {
+      w.op(k % 2 ? 8 : 7).uv(16 * (k + 1)).uv(names.length);
+      names.forEach((name, i) => w.str(name).uv(16 * ((i % sets.length) + 1)));
+    });
+    const { models, target } = recorder();
+    assert.equal(applyBinary(w.done(), target), 0);
+    sets.forEach((names, k) => {
+      const calls = models.get(16 * (k + 1)).calls;
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0][0], 'set_attr');
+      // the names in their order, each with its model
+      assert.deepEqual(Object.keys(calls[0][1]), names);
+      names.forEach((name, i) => assert.equal(calls[0][1][name], models.get(16 * ((i % sets.length) + 1)), name));
+    });
+  });
+
+  it('refuses attributes cut in a name, after applying what comes before', () => {
+    const w = writer().op(1).uv(16).uv(0).str('Model').op(7).uv(16).uv(1).str('a').uv(16);
+    const whole = w.done();
+    const cut = Uint8Array.from([...whole, 7, 16, 2, 1, 0x61, 16, 9, 0x62, 0x62]); // a name of 9 bytes, 2 given
+    const { models, target } = recorder();
+    assert.throws(() => applyBinary(cut, target), AnswerError);
+    assert.equal(models.get(16).calls.length, 1);
+  });
+
   it('reads the format from the Content-Type', () => {
     const bin = Uint8Array.from([1, 14, 0]);
     assert.deepEqual(readAnswer('application/x-spinal-answer', bin.buffer), { format: 'binary', data: bin });

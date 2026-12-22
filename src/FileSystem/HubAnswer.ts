@@ -150,6 +150,8 @@ export function readAnswer(contentType: unknown, body: ArrayBuffer | Uint8Array 
   return text;
 }
 
+// attribute names of a binary answer kept decoded while it is applied
+const KNOWN_KEYS = 4096;
 const TWO_32 = 4294967296;
 const TWO_53 = 9007199254740992;
 // exact doubles
@@ -265,6 +267,31 @@ export function applyBinary(data: Uint8Array, target: AnswerTarget): number {
     return data.subarray(pos - n, pos);
   };
   const str = (): string => utf8(bytes());
+  // the name of an attribute: the models of an answer have the same few names, each is decoded once (TextDecoder
+  // costs about 85 ns per call, whatever the length) and its string shared. Found by its bytes: a hash, then the
+  // bytes compared with the ones of the first time (kept by their place in the answer)
+  const keys = new Map<number, { at: number; n: number; text: string }>();
+  const key = (): string => {
+    const n = uv();
+    if (n > end - pos) fail('string past the end');
+    const at = pos;
+    pos += n;
+    if (n === 0) return '';
+    if (n > 64) return utf8(data.subarray(at, pos));
+    let hash = n;
+    for (let i = at; i < pos; i++) hash = (Math.imul(hash, 31) + data[i]) | 0;
+    const known = keys.get(hash);
+    if (known !== undefined && known.n === n) {
+      let i = 0;
+      while (i < n && data[known.at + i] === data[at + i]) i++;
+      if (i === n) return known.text;
+    }
+    const text = utf8(data.subarray(at, pos));
+    // (another name with the same hash takes the place: decoded again when the first one comes back. No more than
+    // KNOWN_KEYS names: a model used as a dictionary has a name per attribute)
+    if (known !== undefined || keys.size < KNOWN_KEYS) keys.set(hash, { at, n, text });
+    return text;
+  };
   const name = (): string => {
     const k = uv();
     if (k === 0) return str();
@@ -289,22 +316,31 @@ export function applyBinary(data: Uint8Array, target: AnswerTarget): number {
   // them, their later changes were lost), callbacks (bug hunt 2026-12-19, round 13)
   let firstError: unknown;
   let errors = 0;
+  const failed = (error: unknown): void => {
+    if (error instanceof AnswerError) throw error;
+    if (errors++ === 0) firstError = error;
+  };
   const apply = (fn: () => void): void => {
     try {
       fn();
     } catch (error) {
-      if (error instanceof AnswerError) throw error;
-      if (errors++ === 0) firstError = error;
+      failed(error);
     }
   };
 
+  // the operations of the models (1 to 9, most of an answer) are applied in place, the others through apply():
+  // a function made per operation, 900,000 of them for an answer of as many models
   while (pos < end) {
     const op = u8();
     switch (op) {
       case 1: {
         const id = uv();
         const type = name();
-        apply(() => target.create(id, type));
+        try {
+          target.create(id, type);
+        } catch (error) {
+          failed(error);
+        }
         break;
       }
       case 2: {
@@ -312,64 +348,76 @@ export function applyBinary(data: Uint8Array, target: AnswerTarget): number {
         const man = sv();
         const manText = bigText;
         const exp = sv();
-        apply(() => {
+        try {
           const m = model(id);
           if (m) m.set(decimalValue(man, exp, manText));
-        });
+        } catch (error) {
+          failed(error);
+        }
         break;
       }
       case 3: {
         const id = uv();
-        apply(() => {
+        try {
           const m = model(id);
           if (m) m.set(NaN);
-        });
+        } catch (error) {
+          failed(error);
+        }
         break;
       }
       case 4:
       case 10: {
         const id = uv();
         const text = str();
-        apply(() => {
+        try {
           const m = model(id);
           if (m) m.set(text);
-        });
+        } catch (error) {
+          failed(error);
+        }
         break;
       }
       case 5: {
         const id = uv();
         const v = u8() ? 1 : 0;
-        apply(() => {
+        try {
           const m = model(id);
           if (m) m.set(v);
-        });
+        } catch (error) {
+          failed(error);
+        }
         break;
       }
       case 6: {
         const id = uv();
         const to = uv();
-        apply(() => {
+        try {
           const m = model(id);
           if (m) m.set(to);
-        });
+        } catch (error) {
+          failed(error);
+        }
         break;
       }
       case 7:
       case 8: {
         const id = uv();
         const n = uv();
-        const keys: string[] = [];
+        const attrNames: string[] = [];
         const ids: number[] = [];
         for (let i = 0; i < n; i++) {
-          keys.push(str());
+          attrNames.push(key());
           ids.push(uv());
         }
-        apply(() => {
+        try {
           const attrs: { [key: string]: any } = {};
-          for (let i = 0; i < n; i++) attrs[keys[i]] = target.model(ids[i]);
+          for (let i = 0; i < n; i++) attrs[attrNames[i]] = target.model(ids[i]);
           const m = model(id);
           if (m) m.set_attr(attrs);
-        });
+        } catch (error) {
+          failed(error);
+        }
         break;
       }
       case 9: {
@@ -378,13 +426,15 @@ export function applyBinary(data: Uint8Array, target: AnswerTarget): number {
         if (n > end - pos) fail('list past the end');
         const items: number[] = [];
         for (let i = 0; i < n; i++) items.push(uv());
-        apply(() => {
+        try {
           const m = model(id);
           if (m) {
             for (let i = 0; i < n; i++) if (items[i]) m.set_or_push(i, target.model(items[i]));
             m.trim(n);
           }
-        });
+        } catch (error) {
+          failed(error);
+        }
         break;
       }
       case 11: {
