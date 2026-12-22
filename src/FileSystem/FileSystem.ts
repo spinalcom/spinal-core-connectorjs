@@ -1316,7 +1316,9 @@ export class FileSystem {
         msg = 'Disconnected from the server, please refresh the window.';
       } else if (FileSystem.CONNECTOR_TYPE === 'Node') {
         console.error('Disconnected from the server.');
-        process.exit();
+        // a failure: code 1 (it was 0, a container that restarts on failure took it for a normal end and left the
+        // program stopped; pm2 restarts on either)
+        process.exit(1);
       } else {
         console.error('Disconnected from the server.');
       }
