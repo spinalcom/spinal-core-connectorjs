@@ -49,6 +49,8 @@ const MAX_HTTP_ERRORS = 3;
 const MAX_HTTP_ERRORS_MS = 5 * 60000;
 // a long outage logs once every LOG_INTERVAL ms
 const LOG_INTERVAL = 30000;
+// the recent changes older than the replay window are forgotten at most every FORGET_INTERVAL ms
+const FORGET_INTERVAL = 1000;
 
 type LocalState =
   | { kind: 'value'; value: any }
@@ -156,8 +158,11 @@ export class HubConnection {
   // last answer of the hub, and the last one of the session it dropped
   private answeredAt = 0;
   private droppedSessionAnsweredAt = 0;
-  // the models changed locally, oldest first, with the date of their change
+  // the models changed locally, with the date of their last change (in no order, see onLocalChange)
   private readonly recentChanges = new Map<Model, number>();
+  // forgetOldChanges: its last pass, and the date it forgot the changes before
+  private forgotAt = 0;
+  private forgotBefore = -Infinity;
   // the models changed locally while resyncing, with the tick of their change
   private readonly localChanges = new Map<Model, number>();
   private tick = 0;
@@ -592,28 +597,38 @@ export class HubConnection {
   onLocalChange(model: Model): void {
     if (this.deferring) this.probeIfWaiting();
     if (FileSystem.replay_window > 0) {
-      // moved to the end : the map stays sorted by date
-      this.recentChanges.delete(model);
-      this.recentChanges.set(model, Date.now());
-      // counted from the last answer of the hub : while it does not answer, the
-      // changes made just before it stopped are kept for the replay
-      const keepFrom = this.answeredAt - FileSystem.replay_window;
-      for (const [oldest, at] of this.recentChanges) {
-        if (at >= keepFrom) break;
-        this.recentChanges.delete(oldest);
-      }
-      for (const [oldest, tracked] of this.tracked) {
-        if (tracked.at >= keepFrom) break;
-        this.tracked.delete(oldest);
-        // still changed lately : moved to the end, with its base
-        if (this.recentChanges.has(oldest) || this.held.has(oldest)) {
-          tracked.at = Date.now();
-          this.tracked.set(oldest, tracked);
-        }
-      }
+      // the date in place. The model was moved to the end at each change (delete then set) and the old ones dropped
+      // from the start: a Map keeps the place of a deleted entry until it is rebuilt, so a program changing the same
+      // models again within the window walked the deleted entries of the earlier changes at each change (100,000
+      // values written again: 85 µs per set(), 8.5 s for the cycle)
+      const now = Date.now();
+      this.recentChanges.set(model, now);
+      this.forgetOldChanges(now);
     }
     if (this.resyncing) this.localChanges.set(model, ++this.tick);
     if (this.check) this.check.localChange(model);
+  }
+
+  /**
+   * the changes older than the replay window are forgotten, in one pass over the recent ones, at most every
+   * FORGET_INTERVAL and only once the hub answered since the last pass (nothing got older than the window otherwise)
+   */
+  private forgetOldChanges(now: number): void {
+    // counted from the last answer of the hub : while it does not answer, the
+    // changes made just before it stopped are kept for the replay
+    const keepFrom = this.answeredAt - FileSystem.replay_window;
+    if (keepFrom <= this.forgotBefore || now - this.forgotAt < FORGET_INTERVAL) return;
+    this.forgotAt = now;
+    this.forgotBefore = keepFrom;
+    for (const [model, at] of this.recentChanges) {
+      if (at < keepFrom) this.recentChanges.delete(model);
+    }
+    for (const [model, tracked] of this.tracked) {
+      if (tracked.at >= keepFrom) continue;
+      // still changed lately : kept, with its base
+      if (this.recentChanges.has(model) || this.held.has(model)) tracked.at = now;
+      else this.tracked.delete(model);
+    }
   }
 
   /** called by FileSystem.before_change before a local change of a model of the hub */

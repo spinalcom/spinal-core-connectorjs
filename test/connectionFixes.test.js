@@ -87,6 +87,56 @@ async function withConnection(f) {
   }
 }
 
+describe('the changes kept for the replay', () => {
+  it('writing the same values again within the window costs the same at each cycle (it grew: 85 µs per set() at 100,000)', () =>
+    withConnection(async (fs) => {
+      const n = 60000;
+      const vals = hubVals(n);
+      const cycle = (c) => {
+        fs._hub.answeredAt = Date.now(); // the hub answered the previous batch
+        const started = process.hrtime.bigint();
+        for (let i = 0; i < n; i++) vals[i].set(c * 1000 + i + 0.5);
+        const ms = Number(process.hrtime.bigint() - started) / 1e6;
+        FileSystem._objects_to_send.clear(); // the batch leaves
+        return ms;
+      };
+      // the first cycle also keeps the state each value had: the next ones take a third of it (they took 6 to 10 times
+      // longer, and more at each cycle)
+      const first = cycle(1);
+      const later = [cycle(2), cycle(3), cycle(4), cycle(5)];
+      assert.ok(Math.max(...later) < 3 * first, `first cycle ${first.toFixed(0)} ms, the next ones ${later.map((ms) => ms.toFixed(0)).join(', ')} ms`);
+      assert.equal(fs._hub.recentChanges.size, n);
+    }));
+
+  it('a change older than the window is forgotten once the hub answered, one made since is kept', () =>
+    withConnection(async (fs) => {
+      const hub = fs._hub;
+      const [a, b, c] = hubVals(3);
+      mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+      try {
+        hub.answeredAt = Date.now();
+        a.set(1);
+        b.set(1);
+        assert.equal(hub.recentChanges.size, 2);
+        assert.equal(hub.tracked.size, 2);
+        // the hub does not answer: nothing is forgotten, however long
+        mock.timers.tick(60000);
+        c.set(1);
+        assert.equal(hub.recentChanges.size, 3);
+        // it answers: the changes older than the window go at the next change
+        hub.answeredAt = Date.now();
+        mock.timers.tick(FileSystem.replay_window + 2000);
+        hub.answeredAt = Date.now();
+        b.set(2);
+        assert.deepEqual([...hub.recentChanges.keys()], [b]);
+        assert.deepEqual([...hub.tracked.keys()], [b]);
+        assert.equal(hub.recentChanges.get(b), Date.now());
+      } finally {
+        mock.timers.reset();
+      }
+    }));
+});
+
 describe('the delays before the changes are sent', () => {
   // the mocked clock jumps to the end of a tick before it runs the timers due: small steps
   const advance = (ms) => {
