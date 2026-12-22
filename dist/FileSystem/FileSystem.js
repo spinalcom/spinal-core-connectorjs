@@ -336,14 +336,11 @@ class FileSystem {
                 return Promise.resolve(loaded);
             }
             return new Promise((resolve, reject) => {
-                FileSystem._send_chan();
-                this.send(`l ${FileSystem._nb_callbacks} ${ptr} `, true);
-                FileSystem._callbacks[FileSystem._nb_callbacks] = (model, isError) => {
+                this._load_ptr_once(ptr, (model, isError) => {
                     if (!model || isError)
                         reject(new Error('Error Load ptr'));
                     resolve(model);
-                };
-                FileSystem._nb_callbacks++;
+                });
             });
         }
         if (!ptr)
@@ -351,12 +348,36 @@ class FileSystem {
         else if (typeof FileSystem._models.get(ptr) !== 'undefined') {
             soon(() => callback(FileSystem._models.get(ptr)));
         }
-        else {
-            FileSystem._send_chan();
-            this.send(`l ${FileSystem._nb_callbacks} ${ptr} `, true);
-            FileSystem._callbacks[FileSystem._nb_callbacks] = callback;
-            FileSystem._nb_callbacks++;
+        else
+            this._load_ptr_once(ptr, callback);
+    }
+    /**
+     * asks the hub for the model of a pointer, once: a model asked again before the hub answered waits for the same
+     * answer (each load_ptr sent its own command, the hub answered each)
+     */
+    _load_ptr_once(ptr, callback) {
+        if (this._loads_in_flight === undefined)
+            this._loads_in_flight = new Map();
+        const loads = this._loads_in_flight;
+        const waiting = loads.get(ptr);
+        if (waiting !== undefined) {
+            waiting.push(callback);
+            return;
         }
+        const callbacks = [callback];
+        loads.set(ptr, callbacks);
+        const nb = FileSystem._nb_callbacks++;
+        FileSystem._callbacks[nb] = (model, isError) => {
+            // before the callbacks: one of them may ask for the model again (the hub did not give it)
+            loads.delete(ptr);
+            if (callbacks.length === 1)
+                return callback(model, isError);
+            // an error of one of them does not keep the others waiting
+            for (const waiter of callbacks)
+                FileSystem._safely(() => waiter(model, isError));
+        };
+        FileSystem._send_chan();
+        this.send(`l ${nb} ${ptr} `, true);
     }
     load_right(ptr, callback) {
         if (typeof callback === 'undefined') {
