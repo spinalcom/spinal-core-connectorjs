@@ -78,6 +78,12 @@ function suite(kind) {
   const nodes = kind !== 'classic';
   describe(`the graph library on a real hub: ${kind}`, { skip: nodes ? skipBefore('4.7.0') : skip, timeout: 600000 }, () => {
     let dir, hub, built, read;
+    // A run can give every hub more options (HUBOPTS=--graph-native of the test scripts): the hub then keeps its nodes
+    // without this suite asking. The suites "classic" and "converted" have nothing of their own to say there: skipped,
+    // the suite "native" says it.
+    let forced = false;
+    const test = (name, fn) =>
+      it(name, (t) => (forced ? t.skip('this run starts every hub with --graph-native: see the suite "native"') : fn(t)));
     // (a hub before 4.7.0 has no such option: it lists nothing)
     const listMax = skipBefore('4.7.0') === false ? ['--graph-list-max', String(LIST_MAX)] : [];
 
@@ -86,6 +92,8 @@ function suite(kind) {
       hub = new Hub(dir, await freePort(), await freePort());
       await hub.start({}, kind === 'native' ? [...listMax, '--graph-native'] : listMax);
       built = await run(hub, 'build', { big: BIG });
+      forced = kind !== 'native' && built.layout === 'native';
+      if (forced) return;
       if (kind === 'converted') {
         await hub.stop();
         await convert(hub);
@@ -98,7 +106,7 @@ function suite(kind) {
       if (dir) fs.rmSync(dir, { recursive: true, force: true });
     });
 
-    it('a program that builds its graph right after connect() stores it in the layout of the hub', () => {
+    test('a program that builds its graph right after connect() stores it in the layout of the hub', () => {
       // (the hub is not known when the first node is made: the nodes are made classic, and become nodes of the hub
       // when they are first written to a hub that keeps its nodes)
       assert.equal(built.layoutAtFirst, 'classic');
@@ -107,7 +115,7 @@ function suite(kind) {
       assert.equal(read.layout, nodes ? 'native' : 'classic');
     });
 
-    it('another program reads the same graph with the calls of today', () => {
+    test('another program reads the same graph with the calls of today', () => {
       assert.deepEqual(read.classes, ['SpinalGraph', 'SpinalContext', 'SpinalNode']);
       assert.equal(read.spatialIsContext, true);
       assert.deepEqual(read.contexts.slice().sort(), ['groups', 'spatial']);
@@ -129,13 +137,13 @@ function suite(kind) {
       assert.equal(read.findByIdOnHub, 'group');
     });
 
-    it('the element of a node, through getElement and through the pointer', () => {
+    test('the element of a node, through getElement and through the pointer', () => {
       assert.equal(read.element, 1200);
       assert.equal(read.elementThroughPointer, 1200);
       assert.equal(read.elementPointerValue, true);
     });
 
-    it('parents, and parents within a context (the context is the parent of a node right under it)', () => {
+    test('parents, and parents within a context (the context is the parent of a node right under it)', () => {
       assert.deepEqual(read.roomParents, ['floor0', 'group']);
       assert.deepEqual(read.roomParentsHasRoom, ['floor0']);
       assert.deepEqual(read.roomParentsInSpatial, ['floor0']);
@@ -147,7 +155,7 @@ function suite(kind) {
       assert.equal(read.parentThroughPtr, 'floor0');
     });
 
-    it('contexts of a node and of a relation, by id and by node', () => {
+    test('contexts of a node and of a relation, by id and by node', () => {
       assert.equal(read.roomContextIds, 2);
       assert.deepEqual(read.roomInSpatial, [true, true, false]);
       assert.deepEqual(read.contextIdsSet, [true, false, 2, 2]);
@@ -155,7 +163,7 @@ function suite(kind) {
       assert.deepEqual(read.inContext, []);
     });
 
-    it('the type of a relation: kept by a classic hub, ignored by a hub that keeps its nodes (it answers PtrLst)', () => {
+    test('the type of a relation: kept by a classic hub, ignored by a hub that keeps its nodes (it answers PtrLst)', () => {
       if (!nodes) {
         assert.deepEqual(read.relationTypes, { hasFloor: 'LstPtr', hasBuilding: 'PtrLst' });
         assert.deepEqual(read.relationInstanceOf, { PtrLst: false, LstPtr: true, Ref: false, LstPtrLst: false });
@@ -170,12 +178,12 @@ function suite(kind) {
       assert.deepEqual(read.attributeNames, ['info']);
     });
 
-    it('the dynamic id of a relation: its model on a classic hub, 0 on a hub that keeps its nodes', () => {
+    test('the dynamic id of a relation: its model on a classic hub, 0 on a hub that keeps its nodes', () => {
       if (nodes) assert.equal(read.relationDynamicId, 0);
       else assert.ok(read.relationDynamicId > 0);
     });
 
-    it(`a relation of ${BIG} children, past what a node lists (${LIST_MAX}): count, pages, every child`, () => {
+    test(`a relation of ${BIG} children, past what a node lists (${LIST_MAX}): count, pages, every child`, () => {
       const big = read.big;
       assert.equal(big.nb, BIG);
       assert.equal(big.relationNb, BIG);
@@ -203,12 +211,12 @@ function suite(kind) {
       assert.equal(big.nothingLoadedForCount, true);
     });
 
-    it('a node by its static id: asked to the hub that keeps its nodes, through the search elsewhere', () => {
+    test('a node by its static id: asked to the hub that keeps its nodes, through the search elsewhere', () => {
       if (nodes) assert.deepEqual(read.byStaticId, [['group'], [], ['big']]);
       else assert.equal(read.byStaticIdError.code, 'unsupported');
     });
 
-    it('two programs add children to the same relation at once', async () => {
+    test('two programs add children to the same relation at once', async () => {
       const at = Date.now() + 2500;
       const total = 4 + 2 * 30;
       const [a, b] = await Promise.all([
@@ -225,7 +233,7 @@ function suite(kind) {
       assert.deepEqual([a.nb, b.nb], [total, total]);
     });
 
-    it('a child is in a relation once: refused at once in the program, by the hub between two programs', async () => {
+    test('a child is in a relation once: refused at once in the program, by the hub between two programs', async () => {
       const at = Date.now() + 2500;
       const [a, b] = await Promise.all([run(hub, 'same', { at }), run(hub, 'same', { at })]);
       for (const p of [a, b]) {
@@ -241,7 +249,7 @@ function suite(kind) {
       assert.deepEqual([a.nb, b.nb], [5, 5]);
     });
 
-    it('a connection given an existing session id gets the graph in the layout of the hub', async () => {
+    test('a connection given an existing session id gets the graph in the layout of the hub', async () => {
       const got = await run(hub, 'session');
       assert.equal(got.graph, 'SpinalGraph');
       assert.equal(got.layout, nodes ? 'native' : 'classic');
@@ -252,7 +260,7 @@ function suite(kind) {
       assert.equal(got.refused, 0);
     });
 
-    it('removals, the element as an attribute, contexts by id: read back by another program', async () => {
+    test('removals, the element as an attribute, contexts by id: read back by another program', async () => {
       const changed = await run(hub, 'change');
       assert.ok(changed.notAChild, 'removing a node that is no child is an error');
       assert.ok(changed.noRelation, 'removing from a relation that does not exist is an error');

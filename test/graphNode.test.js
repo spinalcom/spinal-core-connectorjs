@@ -662,7 +662,7 @@ describe('a node of the hub', () => {
     assert.deepEqual(node.relation('r').children, [4004]);
   });
 
-  it('a type the program has no class for becomes a class of nodes; a class of the program that is no GraphNode is left', () => {
+  it('a type the program has no class for becomes a class of nodes; a class of the program that is no node of the hub is left', () => {
     const fs = fakeFs();
     internals.setFs(fs);
     const id = newId();
@@ -699,7 +699,7 @@ describe('a node of the hub', () => {
       console.warn = warn;
     }
     assert.equal(warned.length, 1, 'said once');
-    assert.match(warned[0], /OldNodeClass.*not a GraphNode/);
+    assert.match(warned[0], /OldNodeClass.*not a HubNode/);
   });
 });
 
@@ -2785,7 +2785,7 @@ describe('the entry points', () => {
     assert.deepEqual(JSON.parse(out), { loaded: [], graph: true, exported: false, def: false });
   });
 
-  it("require('spinal-core-connectorjs/graph') gives GraphNode and graph, on the same connector", () => {
+  it("require('spinal-core-connectorjs/graph') gives GraphNode, its base HubNode and graph, on the same connector", () => {
     const out = run(`
       const g = require('./graph');
       const core = require('.');
@@ -2798,7 +2798,7 @@ describe('the entry points', () => {
         model: new g.GraphNode() instanceof core.Model,
       }));
     `);
-    assert.deepEqual(JSON.parse(out), { keys: ['GraphError', 'GraphNode', 'graph'], same: true, hooks: 'object', def: true, model: true });
+    assert.deepEqual(JSON.parse(out), { keys: ['GraphError', 'GraphNode', 'HubNode', 'graph'], same: true, hooks: 'object', def: true, model: true });
     const pkg = require('../package.json');
     assert.equal(pkg.exports, undefined, 'no exports map: other packages read dist/ directly');
   });
