@@ -43,7 +43,7 @@ declare class SpinalRelationRef extends BaseSpinalRelation {
      * @param {number} [counter=0] Counter to keep track of the number of children already processed in other relations
      * @return {*}  {AsyncGenerator<SpinalNode<any>, void, unknown>}
      */
-    getChildrenGen(offset: number, reverse: boolean, context?: SpinalContext, counter?: number): AsyncGenerator<SpinalNode<any>, void, unknown>;
+    getChildrenGen(offset?: number, reverse?: boolean, context?: SpinalContext, counter?: number): AsyncGenerator<SpinalNode<any>, void, unknown>;
     /**
      * Returns the type of the relation.
      * @returns {string} Type of the relation

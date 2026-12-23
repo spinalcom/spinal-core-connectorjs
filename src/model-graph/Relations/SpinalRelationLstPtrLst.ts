@@ -127,8 +127,8 @@ class SpinalRelationLstPtrLst extends BaseSpinalRelation {
    * @return {*}
    */
   getChildrenGen(
-    offset: number,
-    reverse: boolean,
+    offset: number = 0,
+    reverse: boolean = false,
     context?: SpinalContext,
     counter: number = 0
   ) {
@@ -140,8 +140,8 @@ class SpinalRelationLstPtrLst extends BaseSpinalRelation {
   }
 
   private async *_getChildrenGen(
-    offset: number,
-    reverse: boolean,
+    offset: number = 0,
+    reverse: boolean = false,
     counter: number
   ): AsyncGenerator<SpinalNode, void, unknown> {
     let realOffset = Math.max(0, offset - counter);

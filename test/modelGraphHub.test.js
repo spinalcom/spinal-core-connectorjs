@@ -193,6 +193,9 @@ function suite(kind) {
       assert.equal(big.inContext, BIG / 2);
       assert.deepEqual(big.reverse, [eq(BIG - 1), eq(BIG - 2)]);
       assert.deepEqual(big.offset, [eq(BIG - 3), eq(BIG - 2), eq(BIG - 1)]);
+      // relation.getChildren() with no argument (the 2.5.x call): every child in order; getChildrenInContext kept
+      assert.deepEqual(big.relationNoArg, { n: BIG, first: [eq(0), eq(1)], last: [eq(BIG - 1)] });
+      assert.equal(big.relationInContext, BIG / 2);
       // once the program holds every child, the synchronous call answers on both layouts
       assert.equal(big.syncIdsAfter, BIG);
       if (!nodes) {

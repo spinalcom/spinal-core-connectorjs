@@ -72,8 +72,11 @@ export declare class NativeRelation {
     /** info.id of each child, read on the hub when they are not listed with the node (nothing is loaded) */
     getChildrenIdsAsync(): Promise<string[]>;
     hasId(id: string): boolean;
-    getChildrenGen(offset: number, reverse: boolean, context?: any, counter?: number): AsyncGenerator<any, void, unknown>;
-    getChildren(offset: number, reverse: boolean, context?: any, counter?: number): Promise<any[]>;
+    getChildrenGen(offset?: number, reverse?: boolean, context?: any, counter?: number): AsyncGenerator<any, void, unknown>;
+    /** without argument every child in order, as the 2.5.x line answered */
+    getChildren(offset?: number, reverse?: boolean, context?: any, counter?: number): Promise<any[]>;
+    /** the children that are in the context (the 2.5.x method, kept) */
+    getChildrenInContext(context: any): Promise<any[]>;
     addChild(node: any): Promise<any>;
     /** the node is a child: known from the node when the relation is listed, else from the child when it is held */
     _has(node: any): boolean;

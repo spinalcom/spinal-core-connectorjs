@@ -50,7 +50,7 @@ declare class SpinalRelationLstPtrLst extends BaseSpinalRelation {
      * @param {number} [counter=0]
      * @return {*}
      */
-    getChildrenGen(offset: number, reverse: boolean, context?: SpinalContext, counter?: number): AsyncGenerator<SpinalNode<any>, void, unknown>;
+    getChildrenGen(offset?: number, reverse?: boolean, context?: SpinalContext, counter?: number): AsyncGenerator<SpinalNode<any>, void, unknown>;
     private _getChildrenGen;
     private _getChildrenInContext;
     /**

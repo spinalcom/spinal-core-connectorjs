@@ -114,7 +114,7 @@ class SpinalRelationLstPtrLst extends BaseSpinalRelation_1.BaseSpinalRelation {
      * @param {number} [counter=0]
      * @return {*}
      */
-    getChildrenGen(offset, reverse, context, counter = 0) {
+    getChildrenGen(offset = 0, reverse = false, context, counter = 0) {
         if (context) {
             return this._getChildrenInContext(offset, reverse, context, counter);
         }
@@ -122,7 +122,7 @@ class SpinalRelationLstPtrLst extends BaseSpinalRelation_1.BaseSpinalRelation {
             return this._getChildrenGen(offset, reverse, counter);
         }
     }
-    async *_getChildrenGen(offset, reverse, counter) {
+    async *_getChildrenGen(offset = 0, reverse = false, counter) {
         var _a, _b;
         let realOffset = Math.max(0, offset - counter);
         if (realOffset >= this.getNbChildren()) {

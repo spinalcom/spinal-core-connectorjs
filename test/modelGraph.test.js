@@ -93,6 +93,55 @@ for (const layout of ['classic', 'native']) {
   });
 }
 
+for (const layout of ['classic', 'native']) {
+  describe(`the calls of the 2.5.x line keep their defaults, ${layout} layout`, () => {
+    it('relation.getChildren() with no argument: every child in order, for each type of relation', async () => {
+      setGraphLayout(layout);
+      const context = new SpinalContext('ctx');
+      const all = ['c0', 'c1', 'c2', 'c3', 'c4'];
+      for (const type of ['PtrLst', 'LstPtr', 'Ref', 'LstPtrLst']) {
+        const parent = new SpinalNode(`p-${type}`);
+        for (let i = 0; i < all.length; i++) {
+          const kid = new SpinalNode(all[i]);
+          if (i % 2 === 0) await parent.addChildInContext(kid, 'rel', type, context);
+          else await parent.addChild(kid, 'rel', type);
+        }
+        const rel = parent._getRelation('rel');
+        assert.deepEqual(names(await rel.getChildren()), all, type);
+        assert.deepEqual(names(await rel.getChildren(undefined, undefined)), all, type);
+        const gen = [];
+        for await (const n of rel.getChildrenGen()) gen.push(n);
+        assert.deepEqual(names(gen), all, type);
+        // the given arguments keep their meaning
+        assert.deepEqual(names(await rel.getChildren(3, false)), ['c3', 'c4'], type);
+        assert.deepEqual(names(await rel.getChildren(2, true)), ['c2', 'c1', 'c0'], type);
+        // getChildrenInContext(context) of the 2.5.x relations, kept
+        assert.deepEqual(names(await rel.getChildrenInContext(context)), ['c0', 'c2', 'c4'], type);
+        await assert.rejects(rel.getChildrenInContext(parent), TypeError);
+        // removeChildren() with no argument still empties the relation
+        await rel.removeChildren();
+        assert.deepEqual(names(await parent.getChildren('rel')), [], type);
+      }
+      setGraphLayout('auto');
+    });
+
+    it('the node methods of the 2.5.x line: browseAnClassifyByType, the default relations of the context calls', async () => {
+      setGraphLayout(layout);
+      const { context, building, floors } = await twin();
+      const byType = await building.browseAnClassifyByType(['hasFloor']);
+      assert.deepEqual(byType.types, ['geographicBuilding', 'geographicFloor']);
+      assert.deepEqual(names(byType.data.geographicFloor), ['floor0', 'floor1', 'floor2']);
+      // no relation names: every relation, as [/.*/] was in 2.5.x
+      assert.deepEqual(names(await building.getChildrenInContext(context)),
+        names(await building.getChildrenInContext(context, [/.*/])));
+      assert.deepEqual(names(await floors[0].getParentsInContext(context)),
+        names(await floors[0].getParentsInContext(context, [/.*/])));
+      assert.deepEqual(names(await floors[0].getParentsInContext(context)), ['building']);
+      setGraphLayout('auto');
+    });
+  });
+}
+
 describe('the graph library without a hub: what differs on a node of the hub', () => {
   it('the type of a relation is ignored, a relation is no model, the attributes are views', async () => {
     setGraphLayout('native');

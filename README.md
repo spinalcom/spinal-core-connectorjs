@@ -467,6 +467,11 @@ bytes (95,337); with the graph entry point 304,759 bytes (106,872); with the mod
 spinal-model-graph 3.1.0 with the connector 2.9.0 weighed 389,843 bytes (132,521); with the thin package 4.0.0 and
 this connector 387,462 bytes (126,974).
 
+**The calls of spinal-model-graph 2.5.x** keep their meaning with the model-graph entry point (2.10.1), on both
+layouts: `relation.getChildren()` and `relation.getChildrenGen()` with no argument give every child in order (the
+offset is 0, not reversed); `relation.getChildrenInContext(context)` and `node.browseAnClassifyByType(names)` (the old
+name of `browseAndClassifyByType`) are there again.
+
 ## Models in memory
 
 A program keeps every model it loaded from the hub. Since 2.5.27 it can keep

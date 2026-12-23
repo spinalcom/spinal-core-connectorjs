@@ -85,7 +85,7 @@ class SpinalRelationRef extends BaseSpinalRelation_1.BaseSpinalRelation {
      * @param {number} [counter=0] Counter to keep track of the number of children already processed in other relations
      * @return {*}  {AsyncGenerator<SpinalNode<any>, void, unknown>}
      */
-    async *getChildrenGen(offset, reverse, context, counter = 0) {
+    async *getChildrenGen(offset = 0, reverse = false, context, counter = 0) {
         if (!(context instanceof SpinalContext_1.SpinalContext) && context !== undefined) {
             throw new TypeError('The context must be an instance of SpinalContext.');
         }

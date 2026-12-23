@@ -209,12 +209,16 @@ abstract class BaseSpinalRelation extends Model {
   abstract removeChild(node: SpinalNode<any>): Promise<void>;
 
   /**
-   * Return all the children of the relation.
+   * Return the children of the relation. Without argument, every child in order (as the 2.5.x line answered).
+   * @param {number} [offset=0] children skipped (counted after `counter`)
+   * @param {boolean} [reverse=false] last child first
+   * @param {SpinalContext} [context] only the children in that context
+   * @param {number} [counter=0] children already given by the relations before this one
    * @return {*}  {Promise<SpinalNode<any>[]>} The children of the relation
    */
   async getChildren(
-    offset: number,
-    reverse: boolean,
+    offset: number = 0,
+    reverse: boolean = false,
     context?: SpinalContext,
     counter: number = 0
   ): Promise<SpinalNode<any>[]> {
@@ -228,6 +232,19 @@ abstract class BaseSpinalRelation extends Model {
   }
 
   /**
+   * Return the children of the relation that are in the context (the 2.5.x method, kept).
+   * @param {SpinalContext} context Context to use for the search
+   * @return {*}  {Promise<SpinalNode<any>[]>} The children associated to the context
+   * @throws {TypeError} If the context is not a SpinalContext
+   */
+  async getChildrenInContext(context: SpinalContext<any>): Promise<SpinalNode<any>[]> {
+    if (!(context instanceof SpinalContext)) {
+      throw new TypeError('context must be a SpinalContext');
+    }
+    return this.getChildren(0, false, context);
+  }
+
+  /**
    * Return an async generator that yields each children of the relation.
    * @abstract
    * @param {number} offset
@@ -237,8 +254,8 @@ abstract class BaseSpinalRelation extends Model {
    * @return {*}  {AsyncGenerator<SpinalNode<any>, void, unknown>}
    */
   abstract getChildrenGen(
-    offset: number,
-    reverse: boolean,
+    offset?: number,
+    reverse?: boolean,
     context?: SpinalContext,
     counter?: number
   ): AsyncGenerator<SpinalNode<any>, void, unknown>;

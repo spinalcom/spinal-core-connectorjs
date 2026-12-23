@@ -191,6 +191,10 @@ const scenarios = {
     out.contextIdsSet = [room.contextIds.has(spatial.getId().get()), room.contextIds.has('nothing'), Object.keys(room.contextIds.get()).length, room.contextIds._attribute_names.length];
     out.relationContexts = [hasFloor.belongsToContext(spatial), hasFloor.belongsToContext(groups), hasFloor.getContextIds().length];
     out.inContext = names(await building.getChildrenInContext(groups));
+    // the calls of the 2.5.x line on a relation: no argument is every child, in order (not listed by the hub here)
+    const noArg = await hasBim.getChildren();
+    out.big.relationNoArg = { n: noArg.length, first: names(noArg.slice(0, 2)), last: names(noArg.slice(-1)) };
+    out.big.relationInContext = (await hasBim.getChildrenInContext(spatial)).length;
     const all = await big.getChildren('hasBimObject');
     out.big.children = all.length;
     out.big.first = names(all.slice(0, 3));

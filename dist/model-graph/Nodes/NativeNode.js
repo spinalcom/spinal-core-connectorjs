@@ -545,7 +545,7 @@ class NativeRelation {
     hasId(id) {
         return this.getChildrenIds().indexOf(id) >= 0;
     }
-    async *getChildrenGen(offset, reverse, context, counter = 0) {
+    async *getChildrenGen(offset = 0, reverse = false, context, counter = 0) {
         if (context && !isContext(context))
             throw new TypeError('context must be a SpinalContext');
         const rel = this._rel();
@@ -604,11 +604,18 @@ class NativeRelation {
                 break;
         }
     }
-    async getChildren(offset, reverse, context, counter = 0) {
+    /** without argument every child in order, as the 2.5.x line answered */
+    async getChildren(offset = 0, reverse = false, context, counter = 0) {
         const results = [];
         for await (const node of this.getChildrenGen(offset, reverse, context, counter))
             results.push(node);
         return results;
+    }
+    /** the children that are in the context (the 2.5.x method, kept) */
+    async getChildrenInContext(context) {
+        if (!isContext(context))
+            throw new TypeError('context must be a SpinalContext');
+        return this.getChildren(0, false, context);
     }
     async addChild(node) {
         return addChild(this._node, this._name, node, null, Error);

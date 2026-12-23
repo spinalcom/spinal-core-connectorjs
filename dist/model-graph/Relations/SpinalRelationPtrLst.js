@@ -88,7 +88,7 @@ class SpinalRelationPtrLst extends BaseSpinalRelation_1.BaseSpinalRelation {
      * @param {number} [counter=0]
      * @return {*}  {AsyncGenerator<SpinalNode<any>, void, unknown>}
      */
-    async *getChildrenGen(offset, reverse, context, counter = 0) {
+    async *getChildrenGen(offset = 0, reverse = false, context, counter = 0) {
         if (context && !(context instanceof SpinalContext_1.SpinalContext)) {
             throw new TypeError('context must be a SpinalContext');
         }

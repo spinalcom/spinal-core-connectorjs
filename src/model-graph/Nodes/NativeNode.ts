@@ -525,8 +525,8 @@ export class NativeRelation {
   }
 
   async *getChildrenGen(
-    offset: number,
-    reverse: boolean,
+    offset: number = 0,
+    reverse: boolean = false,
     context?: any,
     counter: number = 0
   ): AsyncGenerator<any, void, unknown> {
@@ -580,10 +580,17 @@ export class NativeRelation {
     }
   }
 
-  async getChildren(offset: number, reverse: boolean, context?: any, counter: number = 0): Promise<any[]> {
+  /** without argument every child in order, as the 2.5.x line answered */
+  async getChildren(offset: number = 0, reverse: boolean = false, context?: any, counter: number = 0): Promise<any[]> {
     const results: any[] = [];
     for await (const node of this.getChildrenGen(offset, reverse, context, counter)) results.push(node);
     return results;
+  }
+
+  /** the children that are in the context (the 2.5.x method, kept) */
+  async getChildrenInContext(context: any): Promise<any[]> {
+    if (!isContext(context)) throw new TypeError('context must be a SpinalContext');
+    return this.getChildren(0, false, context);
   }
 
   async addChild(node: any): Promise<any> {

@@ -1265,6 +1265,16 @@ class SpinalNode<T extends Model = any> extends HubNode {
   }
 
   /**
+   * The name of browseAndClassifyByType in the 2.5.x line, kept.
+   * @deprecated use browseAndClassifyByType
+   */
+  browseAnClassifyByType(
+    relationNames: string | string[]
+  ): Promise<{ types: string[]; data: { [type: string]: SpinalNode<any>[] } }> {
+    return this.browseAndClassifyByType(relationNames);
+  }
+
+  /**
    * Recursively finds all the children nodes in the context for which the predicate is true..
    * @param {SpinalContext} context Context to use for the search
    * @param {findPredicate} predicate Function returning true if the node needs to be returned

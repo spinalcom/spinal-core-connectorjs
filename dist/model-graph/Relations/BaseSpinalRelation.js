@@ -174,16 +174,32 @@ class BaseSpinalRelation extends index_1.Model {
         }
     }
     /**
-     * Return all the children of the relation.
+     * Return the children of the relation. Without argument, every child in order (as the 2.5.x line answered).
+     * @param {number} [offset=0] children skipped (counted after `counter`)
+     * @param {boolean} [reverse=false] last child first
+     * @param {SpinalContext} [context] only the children in that context
+     * @param {number} [counter=0] children already given by the relations before this one
      * @return {*}  {Promise<SpinalNode<any>[]>} The children of the relation
      */
-    async getChildren(offset, reverse, context, counter = 0) {
+    async getChildren(offset = 0, reverse = false, context, counter = 0) {
         const results = [];
         const gen = this.getChildrenGen(offset, reverse, context, counter);
         for await (let node of gen) {
             results.push(node);
         }
         return results;
+    }
+    /**
+     * Return the children of the relation that are in the context (the 2.5.x method, kept).
+     * @param {SpinalContext} context Context to use for the search
+     * @return {*}  {Promise<SpinalNode<any>[]>} The children associated to the context
+     * @throws {TypeError} If the context is not a SpinalContext
+     */
+    async getChildrenInContext(context) {
+        if (!(context instanceof SpinalContext_1.SpinalContext)) {
+            throw new TypeError('context must be a SpinalContext');
+        }
+        return this.getChildren(0, false, context);
     }
     /**
      * Removes the relation from the graph.

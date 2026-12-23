@@ -45,7 +45,7 @@ declare class SpinalRelationLstPtr extends BaseSpinalRelation {
      * @returns {AsyncGenerator<SpinalNode<any>, void, unknown>} The children of the relation
      * @ SpinalRelationLstPtr
      */
-    getChildrenGen(offset: number, reverse: boolean, context?: SpinalContext, counter?: number): AsyncGenerator<SpinalNode<any>, void, unknown>;
+    getChildrenGen(offset?: number, reverse?: boolean, context?: SpinalContext, counter?: number): AsyncGenerator<SpinalNode<any>, void, unknown>;
     /**
      * Returns the type of the relation.
      * @returns {string} Type of the relation

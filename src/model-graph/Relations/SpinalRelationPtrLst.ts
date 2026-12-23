@@ -107,8 +107,8 @@ class SpinalRelationPtrLst extends BaseSpinalRelation {
    * @return {*}  {AsyncGenerator<SpinalNode<any>, void, unknown>}
    */
   async *getChildrenGen(
-    offset: number,
-    reverse: boolean,
+    offset: number = 0,
+    reverse: boolean = false,
     context?: SpinalContext,
     counter: number = 0
   ): AsyncGenerator<SpinalNode<any>, void, unknown> {
