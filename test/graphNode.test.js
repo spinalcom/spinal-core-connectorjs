@@ -28,7 +28,7 @@
 // connection asks a hub that names graph-node or not (a fake hub). graphNodeHub.test.js runs programs against a real
 // hub.
 
-const { describe, it, after, afterEach } = require('node:test');
+const { describe, it, after, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const { execFileSync } = require('child_process');
 const http = require('http');
@@ -180,6 +180,7 @@ const newId = () => (nextId += 4);
 /** applies an answer of the hub as the connection does: the models, the nodes, then the acks */
 function fromHub(fs, data) {
   const acks = [];
+  const wholes = [];
   const target = {
     create: (id, type) => {
       const known = FileSystem._models.get(id);
@@ -197,14 +198,14 @@ function fromHub(fs, data) {
     tmpId: (tmp, id) => void FileSystem._tmp_id_to_real(tmp, id),
     session() {},
     poll() {},
-    node: (...args) => hooks.node(fs, ...args),
+    node: (...args) => (wholes.push(args[0]), hooks.node(fs, ...args)),
     nodeOp: (...args) => hooks.nodeOp(fs, ...args),
     nodeChildren: (...args) => hooks.nodeChildren(fs, ...args),
     nodeIds: (...args) => hooks.nodeIds(fs, ...args),
     nodeAck: (...args) => acks.push(args),
   };
   FileSystem._apply_from_hub(() => applyBinary(data, target));
-  if (acks.length) hooks.acks(fs, acks);
+  if (acks.length) hooks.acks(fs, acks, wholes.length ? wholes : undefined);
 }
 
 /** a node the hub sent whole to the session of fs: in memory, at that version */
@@ -705,7 +706,7 @@ function drain() {
   internals.setFs(fs);
   batch(fs);
   while (internals.flying.length > 0) hooks.dropped([internals.flying.first()]);
-  internals.watch.clear();
+  internals.resetWatch();
 }
 
 describe('a change made here', () => {
@@ -1051,6 +1052,44 @@ describe('a change made here', () => {
     assert.deepEqual(fs.asked, [], 'the hub sends it: not asked');
   });
 
+  it('not in step or refused, the whole node in the same answer: the node is the one of the hub at once, nothing asked', async () => {
+    const fs = fakeFs();
+    internals.setFs(fs);
+    internals.setNodeWait(100);
+    const parent = hubNode(fs, 3, { relations: [['r', [], [4000], ['a']], ['big', [], 300]] });
+    const child = hubNode(fs, 1);
+    const [p, c] = [parent._server_id, child._server_id];
+    const after = { relations: [['r', [], [4000, 4004, c], ['a', 'b', '']], ['big', [], 301]] };
+    const added = parent.addChildren('r', [child]);
+    const counted = parent.addChildren('big', [child]);
+    const b = batch(fs);
+    // (the acks are applied once the answer is, wherever the node is in it)
+    fromHub(fs, answer(nodeAck(p, 0, 1, [[p, 0], [c, 3]]), whole(p, 6, after), nodeAck(p, 0, 1, [[p, 0], [c, 4]])));
+    answered(fs, b.out);
+    assert.deepEqual(await added, { status: 0, done: 1 });
+    assert.deepEqual(await counted, { status: 0, done: 1 });
+    assert.equal(parent.nodeVersion(), 6);
+    assert.deepEqual(parent.relation('r').children, [4000, 4004, c]);
+    assert.equal(parent.relation('big').count, 301, 'not counted twice');
+    assert.equal(child.nodeVersion(), 3);
+    assert.deepEqual(child.parentLinks(), [{ relation: 'r', id: p }, { relation: 'big', id: p }]);
+    // refused, with the node
+    const twice = parent.addChildren('big', [child]);
+    assert.equal(parent.relation('big').count, 302);
+    const b2 = batch(fs);
+    fromHub(fs, answer(whole(p, 6, after), nodeAck(p, 1, 0)));
+    answered(fs, b2.out);
+    await rejects(twice, (e) => assert.equal(e.status, 1));
+    assert.equal(parent.nodeVersion(), 6);
+    assert.equal(parent.relation('big').count, 301);
+    assert.equal(child.parentLinks().length, 2);
+    await sleep(400);
+    assert.deepEqual(fs.asked, []);
+    // the next change of the hub applies
+    fromHub(fs, answer(nodeOp(p, 7, [2, 'r', 2, [4000]])));
+    assert.deepEqual(parent.relation('r').children, [4004, c]);
+  });
+
   it('a whole node that does not come after a 0 or a refusal is asked (Z)', async () => {
     const fs = fakeFs();
     internals.setFs(fs);
@@ -1156,6 +1195,91 @@ describe('a change made here', () => {
     assert.deepEqual(parent.relation('r').children, [4004, m]);
   });
 
+  it('the answer in step comes before the whole node that was asked: the change is made on that node when it comes', async () => {
+    const fs = fakeFs();
+    internals.setFs(fs);
+    const parent = hubNode(fs, 5, { relations: [['r', [], [4000], ['a']]] });
+    const mine = hubNode(fs, 0);
+    const [p, m] = [parent._server_id, mine._server_id];
+    // a change of the hub was missed: the node is asked
+    fromHub(fs, answer(nodeOp(p, 7, [7, 2000])));
+    assert.deepEqual(fs.asked, [p]);
+    const added = parent.addChildren('r', [mine]);
+    const b = batch(fs);
+    // the hub wrote the whole node (7) to the long poll, then made the command (8) and another program's (9): the
+    // answer and that change are here before the node
+    fromHub(fs, answer(nodeAck(p, 0, 1, [[p, 9], [m, 2]])));
+    answered(fs, b.out);
+    assert.deepEqual(await added, { status: 0, done: 1 });
+    fromHub(fs, answer(nodeOp(p, 9, [7, 2004])));
+    assert.equal(parent.nodeVersion(), undefined);
+    assert.deepEqual(parent.relation('r').children, [4000, m]);
+    assert.deepEqual(parent.contextIds(), []);
+    fromHub(fs, answer(whole(p, 7, { contexts: [2000], relations: [['r', [], [4000, 4004], ['a', 'b']]] })));
+    assert.equal(parent.nodeVersion(), 9);
+    assert.deepEqual(parent.relation('r').children, [4000, 4004, m]);
+    assert.deepEqual(parent.contextIds(), [2000, 2004]);
+    assert.equal(mine.nodeVersion(), 1);
+    assert.deepEqual(mine.parentLinks(), [{ relation: 'r', id: p }]);
+    // a whole node that has them already holds them
+    const other = hubNode(fs, 5);
+    const o = other._server_id;
+    fromHub(fs, answer(nodeOp(o, 7, [7, 2000])));
+    const made = other.addContexts([2008]);
+    const b2 = batch(fs);
+    fromHub(fs, answer(nodeAck(o, 0, 0, [[o, 9]])));
+    answered(fs, b2.out);
+    await made;
+    fromHub(fs, answer(whole(o, 9, { contexts: [2000, 2008, 2012] })));
+    assert.equal(other.nodeVersion(), 9);
+    assert.deepEqual(other.contextIds(), [2000, 2008, 2012]);
+  });
+
+  it('a whole node older than the node here (written before changes that came first) is not taken', () => {
+    const fs = fakeFs();
+    internals.setFs(fs);
+    const node = hubNode(fs, 5);
+    const id = node._server_id;
+    fromHub(fs, answer(nodeOp(id, 6, [7, 2000])));
+    fromHub(fs, answer(whole(id, 5)));
+    assert.equal(node.nodeVersion(), 6);
+    assert.deepEqual(node.contextIds(), [2000]);
+    // asked again at 6: the copy of before is not the answer, the next one is
+    fromHub(fs, answer(nodeOp(id, 8, [7, 2004])));
+    assert.equal(node.nodeVersion(), undefined);
+    fromHub(fs, answer(whole(id, 5)));
+    assert.equal(node.nodeVersion(), undefined);
+    fromHub(fs, answer(whole(id, 8, { contexts: [2000, 2008, 2004] })));
+    assert.equal(node.nodeVersion(), 8);
+    assert.deepEqual(node.contextIds(), [2000, 2008, 2004]);
+    // another session: its versions are its own
+    fs.session = 'S2';
+    fromHub(fs, answer(whole(id, 2, { contexts: [2000] })));
+    assert.equal(node.nodeVersion(), 2);
+    assert.deepEqual(node.contextIds(), [2000]);
+  });
+
+  it('a new node another program changed before the answer that gives its id: the change is kept and made', async () => {
+    const fs = fakeFs();
+    internals.setFs(fs);
+    const parent = hubNode(fs, 0);
+    const p = parent._server_id;
+    const child = new GraphNode();
+    const added = parent.addChildren('r', [child]);
+    const b = batch(fs);
+    const real = newId();
+    // the long poll is faster than the answer: the node has no id here yet
+    fromHub(fs, answer(nodeOp(real, 2, [7, 2000])));
+    fromHub(fs, answer(tmpId(child._server_id, real), nodeAck(p, 0, 1, [[p, 2], [real, 2]])));
+    answered(fs, b.out);
+    await added;
+    assert.equal(child._server_id, real);
+    assert.equal(child.nodeVersion(), 2);
+    assert.deepEqual(child.contextIds(), [2000]);
+    assert.deepEqual(child.parentLinks(), [{ relation: 'r', id: p }]);
+    assert.deepEqual(fs.asked, []);
+  });
+
   it('a relation that passes the limit by a change made here keeps its count only', async () => {
     const fs = fakeFs();
     internals.setFs(fs);
@@ -1193,20 +1317,50 @@ describe('a change made here', () => {
     assert.deepEqual(parent.relation('r').staticIds, ['its-id']);
   });
 
-  it('the hub changed a node the program did not change here (a link it did not know): asked', async () => {
+  it('a link the program did not know (the hub had it): a node out of the graph, a relation removed, are made on the other node all the same', async () => {
     const fs = fakeFs();
     internals.setFs(fs);
     const node = hubNode(fs, 2);
-    const unknownParent = hubNode(fs, 4, { relations: [['r', [], [node._server_id], ['']]] });
-    // the node does not know that parent here (its link came to the hub meanwhile)
+    const n = node._server_id;
+    // the node does not know that parent and that child here (their links came to the hub meanwhile)
+    const unknownParent = hubNode(fs, 4, { parents: [['x', [n]]], relations: [['r', [], [4000, n], ['', '']], ['s', [], [n], ['']]] });
+    const unknownChild = hubNode(fs, 7, { parents: [['a', [4000]], ['b', [n]]] });
     const gone = node.removeFromGraph();
     const b = batch(fs);
-    fromHub(fs, answer(nodeAck(node._server_id, 0, 1, [[node._server_id, 4], [unknownParent._server_id, 6]])));
+    fromHub(fs, answer(nodeAck(n, 0, 4, [[n, 4], [unknownParent._server_id, 6], [unknownChild._server_id, 9]])));
     answered(fs, b.out);
     await gone;
     assert.equal(node.nodeVersion(), 3);
-    assert.deepEqual(fs.asked, [unknownParent._server_id]);
-    assert.equal(unknownParent.nodeVersion(), undefined);
+    assert.equal(unknownParent.nodeVersion(), 5);
+    assert.deepEqual(unknownParent.relation('r').children, [4000]);
+    assert.deepEqual(unknownParent.relation('s').children, []);
+    assert.deepEqual(unknownParent.parentLinks(), []);
+    assert.equal(unknownChild.nodeVersion(), 8);
+    assert.deepEqual(unknownChild.parentLinks(), [{ relation: 'a', id: 4000 }]);
+    assert.deepEqual(fs.asked, []);
+    // a relation removed whose children are not known here (it was not listed)
+    const big = hubNode(fs, 1, { relations: [['big', [], 300]] });
+    const child = hubNode(fs, 3, { parents: [['big', [big._server_id]], ['other', [big._server_id]]] });
+    const removed = big.removeRelation('big');
+    const b2 = batch(fs);
+    fromHub(fs, answer(nodeAck(big._server_id, 0, 300, [[big._server_id, 3], [child._server_id, 5]])));
+    answered(fs, b2.out);
+    assert.deepEqual(await removed, { status: 0, done: 300 });
+    assert.deepEqual(child.parentLinks(), [{ relation: 'other', id: big._server_id }]);
+    assert.equal(child.nodeVersion(), 4);
+    assert.deepEqual(fs.asked, []);
+    // a node with a relation that is not listed: whether the node that left was in it is with the hub
+    const out = hubNode(fs, 0);
+    const holder = hubNode(fs, 2, { relations: [['big', [], 300], ['r', [], [out._server_id], ['']]] });
+    const left = graph.op(out._server_id, { kind: 'g' });
+    assert.deepEqual(holder.relation('r').children, [out._server_id], 'not known here that it is its child');
+    const b3 = batch(fs);
+    fromHub(fs, answer(nodeAck(out._server_id, 0, 2, [[out._server_id, 2], [holder._server_id, 4]])));
+    answered(fs, b3.out);
+    await left;
+    assert.deepEqual(holder.relation('r').children, []);
+    assert.deepEqual(fs.asked, [holder._server_id]);
+    assert.equal(holder.nodeVersion(), undefined);
   });
 
   it('a new session: the changes written before are answered there, the nodes come whole', async () => {
@@ -1457,6 +1611,490 @@ describe('the resync hash of a node (kind N)', () => {
     fromHub(fs, answer(nodeOp(node._server_id, 1, [8, 2000])));
     const w2 = new BranchWalk(2);
     assert.notEqual(hashHex(w2.hashOf(w2.walk(node))), before);
+  });
+});
+
+// ---- changes at random against a model of the hub --------------------------------------------------------------------
+
+/**
+ * What the page says a hub does with the commands K, for the nodes one session follows (the program under test) and
+ * the changes of other programs: the versions, the operations written to the long poll of the session, the answers
+ * in step or not, the whole nodes. max: --graph-list-max. (No info here: the static ids are empty.)
+ */
+class ModelHub {
+  constructor(max) {
+    this.max = max;
+    this.nodes = new Map();
+    /** node the session follows -> the version it was sent */
+    this.known = new Map();
+    this.needWhole = new Set();
+    /** the operations written to the long poll of the session, in order */
+    this.poll = [];
+  }
+  add(follow, version) {
+    const id = newId();
+    this.nodes.set(id, { id, v: 0, element: 0, contexts: [], parents: [], rels: new Map() });
+    if (follow) this.known.set(id, version);
+    return id;
+  }
+  /** the whole node, written for the session */
+  wholeOp(id) {
+    const n = this.nodes.get(id);
+    const parents = [];
+    for (const p of n.parents) {
+      const last = parents[parents.length - 1];
+      if (last && last[0] === p.relation) last[1].push(p.id);
+      else parents.push([p.relation, [p.id]]);
+    }
+    const relations = Array.from(n.rels.values(), (r) =>
+      r.children.length <= this.max ? [r.name, r.contexts.slice(), r.children.slice(), r.children.map(() => '')] : [r.name, r.contexts.slice(), r.children.length]
+    );
+    this.known.set(id, n.v);
+    this.needWhole.delete(id);
+    return whole(id, n.v, { element: n.element, contexts: n.contexts.slice(), parents, relations });
+  }
+  /** makes a command; me: sent by the session (its answer: status, done, steps), otherwise by another program */
+  run(home, cmd, me) {
+    const n = this.nodes.get(home);
+    const unknown = (id) => !this.nodes.has(id);
+    if (!n || (cmd.ids && cmd.ids.some(unknown)) || (cmd.kind !== 'e' && cmd.id && unknown(cmd.id))) return { status: 2, done: 0 };
+    const changes = new Map();
+    const on = (id, change) => (changes.has(id) ? changes.get(id).push(change) : changes.set(id, [change]));
+    /** nodes whose change is not kept as an operation (a relation listed again) */
+    const notKept = new Set();
+    const unlink = (child, relation) => {
+      const c = this.nodes.get(child);
+      c.parents = c.parents.filter((p) => !(p.relation === relation && p.id === home));
+      on(child, [6, relation, home]);
+    };
+    let done = 0;
+    let rel = cmd.relation !== undefined ? n.rels.get(cmd.relation) : undefined;
+    const make = () => {
+      rel = { name: cmd.relation, contexts: [], children: [] };
+      n.rels.set(cmd.relation, rel);
+    };
+    switch (cmd.kind) {
+      case 'e':
+        if (n.element !== cmd.id) {
+          n.element = cmd.id;
+          on(home, [11, cmd.id]);
+        }
+        break;
+      case 'a': {
+        if (new Set(cmd.ids).size !== cmd.ids.length || (rel && cmd.ids.some((c) => rel.children.includes(c)))) return { status: 1, done: 0 };
+        if (!rel) make();
+        const listedBefore = rel.children.length <= this.max;
+        rel.children.push(...cmd.ids);
+        const listed = listedBefore && rel.children.length <= this.max;
+        on(home, [1, cmd.relation, rel.children.length, listed ? 3 : 0, cmd.ids.slice(), cmd.ids.map(() => '')]);
+        if (cmd.id && !rel.contexts.includes(cmd.id)) {
+          rel.contexts.push(cmd.id);
+          on(home, [9, cmd.relation, cmd.id]);
+        }
+        for (const c of cmd.ids) {
+          const child = this.nodes.get(c);
+          child.parents.push({ relation: cmd.relation, id: home });
+          on(c, [5, cmd.relation, home]);
+          if (cmd.id && !child.contexts.includes(cmd.id)) {
+            child.contexts.push(cmd.id);
+            on(c, [7, cmd.id]);
+          }
+        }
+        done = cmd.ids.length;
+        break;
+      }
+      case 'x': {
+        if (!rel) break;
+        const before = rel.children.length;
+        const removed = [];
+        for (const c of cmd.ids) {
+          const i = rel.children.indexOf(c);
+          if (i < 0) continue;
+          rel.children.splice(i, 1);
+          removed.push(c);
+          unlink(c, cmd.relation);
+        }
+        if (removed.length === 0) break;
+        on(home, [2, cmd.relation, rel.children.length, removed]);
+        done = removed.length;
+        if (before > this.max && rel.children.length <= this.max) notKept.add(home);
+        break;
+      }
+      case 'm':
+        if (!rel) {
+          make();
+          on(home, [4, cmd.relation]);
+        }
+        if (cmd.id && !rel.contexts.includes(cmd.id)) {
+          rel.contexts.push(cmd.id);
+          on(home, [9, cmd.relation, cmd.id]);
+        }
+        break;
+      case 'r':
+        if (!rel) break;
+        n.rels.delete(cmd.relation);
+        on(home, [3, cmd.relation]);
+        for (const c of rel.children) unlink(c, cmd.relation);
+        done = rel.children.length;
+        break;
+      case 'c':
+        for (const c of cmd.ids) {
+          if (n.contexts.includes(c)) continue;
+          n.contexts.push(c);
+          on(home, [7, c]);
+        }
+        break;
+      case 'd':
+        for (const c of cmd.ids) {
+          if (!n.contexts.includes(c)) continue;
+          n.contexts.splice(n.contexts.indexOf(c), 1);
+          on(home, [8, c]);
+        }
+        break;
+      case 'C':
+        if (!rel) break;
+        for (const c of cmd.ids) {
+          if (rel.contexts.includes(c)) continue;
+          rel.contexts.push(c);
+          on(home, [9, cmd.relation, c]);
+        }
+        break;
+      case 'D':
+        if (!rel) break;
+        for (const c of cmd.ids) {
+          if (!rel.contexts.includes(c)) continue;
+          rel.contexts.splice(rel.contexts.indexOf(c), 1);
+          on(home, [10, cmd.relation, c]);
+        }
+        break;
+      case 'g': {
+        for (const p of n.parents) {
+          const r = this.nodes.get(p.id).rels.get(p.relation);
+          const before = r.children.length;
+          r.children.splice(r.children.indexOf(home), 1);
+          on(p.id, [2, p.relation, r.children.length, [home]]);
+          if (before > this.max && r.children.length <= this.max) notKept.add(p.id);
+          done++;
+        }
+        if (n.parents.length) on(home, [13]);
+        n.parents = [];
+        n.rels.forEach((r) => {
+          for (const c of r.children) unlink(c, r.name);
+          done += r.children.length;
+        });
+        if (n.rels.size) on(home, [14]);
+        n.rels = new Map();
+        break;
+      }
+      default:
+        return { status: 4, done: 0 };
+    }
+    const steps = [];
+    changes.forEach((list, id) => {
+      const node = this.nodes.get(id);
+      const before = node.v;
+      node.v = before + 1;
+      if (!this.known.has(id)) return;
+      const inStep = this.known.get(id) === before && !this.needWhole.has(id) && !notKept.has(id);
+      if (inStep) this.known.set(id, node.v);
+      else this.needWhole.add(id);
+      if (me) steps.push([id, inStep ? node.v + 1 : 0]);
+      else if (inStep) this.poll.push(nodeOp(id, node.v, ...list));
+    });
+    return { status: 0, done, steps };
+  }
+}
+
+describe('changes made here and by other programs at random, against a model of the hub', () => {
+  afterEach(() => {
+    graph.listMax = 256;
+    internals.setNodeWait(3000);
+    drain();
+  });
+
+  const MAX = 5;
+  const RELATIONS = ['r', 's', 't'];
+
+  /** one run, on a clock of its own (the waits of the nodes are part of it: the same run gives the same result) */
+  async function run(seed, steps, trace) {
+    drain();
+    mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+    try {
+      return await runOnClock(seed, steps, trace);
+    } finally {
+      internals.resetWatch();
+      mock.timers.reset();
+    }
+  }
+
+  async function runOnClock(seed, steps, trace) {
+    const wait = async (ms) => {
+      mock.timers.tick(ms);
+      await null;
+    };
+    // GRAPH_FUZZ_NODE=<id>: with each line of what happened, what the program holds for that node
+    const watched = Number(process.env.GRAPH_FUZZ_NODE || 0);
+    const peek = () => {
+      const node = watched && FileSystem._models.get(watched);
+      if (!node || !node._gn) return '';
+      const g = node._gn;
+      const idOf = (ref) => ref._server_id || ref;
+      const links = (rels) => rels.map((r) => `${r.name}:${(r.children || [r.count]).map(idOf).join(',')}`).join(' ');
+      const waiting = [];
+      g.pend.forEach((e) => waiting.push(`${e.op.cmd.kind}@${e.at === undefined ? '-' : e.at}:${e.changes.map((c) => c.kind).join('.')}`));
+      return [
+        `   [v${g.v} waiting ${waiting.join(' ')} answered ${g.acked}`,
+        `of the hub ${g.wait ? g.wait.map((w) => w.version).join(',') : '-'}`,
+        `parents ${node.parentLinks().map((l) => `${l.relation}:${idOf(l.id)}`).join(' ')}`,
+        `relations ${links(node.relationNames().map((name) => node.relation(name)))}`,
+        `confirmed ${g.base ? links(Array.from(g.base.rels.values())) : '='}]`,
+      ].join(' ');
+    };
+    const note = trace ? (...args) => trace.push(args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))).join(' ') + peek()) : () => undefined;
+    let x = seed >>> 0;
+    const random = (n) => {
+      x = (x + 0x6d2b79f5) >>> 0;
+      let t = Math.imul(x ^ (x >>> 15), 1 | x);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) % n;
+    };
+    const pick = (list) => list[random(list.length)];
+    const some = (list, n) => {
+      const out = [];
+      for (let i = 0; i < n; i++) {
+        const v = pick(list);
+        if (!out.includes(v)) out.push(v);
+      }
+      return out;
+    };
+    const fs = fakeFs();
+    // (as the connection: a node asked again is not asked twice before it comes)
+    const waited = new Set();
+    fs._hub.listStale = (id) => (waited.has(id) ? undefined : (waited.add(id), fs.asked.push(id)));
+    fs._hub.listWhole = (id) => waited.delete(id);
+    internals.setFs(fs);
+    graph.listMax = MAX;
+    internals.setNodeWait(20);
+    const hub = new ModelHub(MAX);
+    /** the nodes of the hub, and the ones the program can name (it learns the id of a node it made with the answer) */
+    const hubAll = [];
+    const all = [];
+    for (let i = 0; i < 9; i++) all.push(hub.add(i < 6, undefined));
+    hubAll.push(...all);
+    /** a command at random on that node, with the other nodes */
+    const command = (home, from = all) => {
+      const others = from.filter((id) => id !== home);
+      switch (random(13)) {
+        case 0: case 1: case 2: case 3:
+          return { kind: 'a', relation: pick(RELATIONS), id: random(4) === 0 ? pick(others) : 0, ids: some(others, 1 + random(3)) };
+        case 4: case 5:
+          return { kind: 'x', relation: pick(RELATIONS), ids: some(others, 1 + random(2)) };
+        case 6:
+          return { kind: 'm', relation: pick(RELATIONS), id: random(3) === 0 ? pick(others) : 0 };
+        case 7:
+          return { kind: 'r', relation: pick(RELATIONS) };
+        case 8: case 9:
+          return { kind: random(3) ? 'c' : 'd', ids: some(others, 1 + random(2)) };
+        case 10:
+          return { kind: random(3) ? 'C' : 'D', relation: pick(RELATIONS), ids: some(others, 1 + random(2)) };
+        case 11:
+          return { kind: 'e', id: random(3) ? 9000 + 4 * random(3) : 0 };
+        default:
+          return { kind: 'g' };
+      }
+    };
+    for (let i = 0; i < 12; i++) hub.run(pick(all), command(pick(all)), false);
+    // the program loads six of the nine nodes
+    const held = all.slice(0, 6).map((id) => {
+      fromHub(fs, answer(create(id, 'GraphNode'), hub.wholeOp(id)));
+      return FileSystem._models.get(id);
+    });
+    const fresh = [];
+    const counts = { made: 0, refused: 0, others: 0, requests: 0, asked: 0, created: 0 };
+    /** a change made by the program: on a node it holds, on a new one, or by id on one it does not hold */
+    const change = () => {
+      const where = random(10);
+      const home = where < 7 ? pick(held) : where < 8 && fresh.length ? pick(fresh) : pick(all);
+      const cmd = command(typeof home === 'number' ? home : home._server_id);
+      let c;
+      if (cmd.kind === 'a') {
+        const children = cmd.ids.slice();
+        if (random(6) === 0) {
+          const node = new GraphNode();
+          fresh.push(node);
+          children.push(node);
+        }
+        c = { kind: 'a', relation: cmd.relation, context: cmd.id, children };
+      } else if (cmd.kind === 'x') c = { kind: 'x', relation: cmd.relation, children: cmd.ids.concat(fresh.length && random(4) === 0 ? [pick(fresh)] : []) };
+      else if (cmd.kind === 'm') c = { kind: 'm', relation: cmd.relation, context: cmd.id };
+      else if (cmd.kind === 'c' || cmd.kind === 'd' || cmd.kind === 'C' || cmd.kind === 'D') c = { kind: cmd.kind, relation: cmd.relation, contexts: cmd.ids };
+      else if (cmd.kind === 'e') c = { kind: 'e', model: cmd.id };
+      else c = { kind: cmd.kind, relation: cmd.relation };
+      counts.made++;
+      note('change', typeof home === 'number' ? home : home._server_id || 'new', { ...c, children: c.children && c.children.map((k) => (typeof k === 'number' ? k : k._server_id || 'new')) });
+      graph.op(home, c).catch((e) => (note('  rejected', e.status, e.code, e.local ? 'local' : ''), counts.refused++));
+      // (a new node nothing holds is never sent, nor what was made on it: it is put in the graph)
+      if (typeof home !== 'number' && home._server_id == null) {
+        const parent = pick(held);
+        note('change', parent._server_id, 'holds the new node');
+        graph.op(parent, { kind: 'a', relation: pick(RELATIONS), children: [home] }).catch(() => counts.refused++);
+      }
+    };
+    /** the hub makes the commands of a request: its answer */
+    const makeRequest = (b) => {
+      const ops = [];
+      const real = new Map();
+      for (const model of b.out.registered) {
+        // a node the session made: it has it, at version 0
+        const id = hub.add(true, 0);
+        real.set(model._server_id, id);
+        hubAll.push(id);
+        counts.created++;
+        ops.push(tmpId(model._server_id, id));
+      }
+      const idOf = (id) => real.get(id) || id;
+      for (const m of b.sent.matchAll(/K (\d+) (\S+) /g)) {
+        const cmd = parseNodeCommand(m[2]);
+        const home = idOf(Number(m[1]));
+        if (cmd.id) cmd.id = idOf(cmd.id);
+        if (cmd.ids) cmd.ids = cmd.ids.map(idOf);
+        const res = hub.run(home, cmd, true);
+        note('  hub makes', home, cmd, '->', res);
+        if (res.status !== 0 && hub.known.has(home)) hub.needWhole.add(home);
+        ops.push(nodeAck(home, res.status, res.done, res.steps || []));
+      }
+      // the whole nodes the session needs: with this answer, or through the long poll later
+      if (random(2)) for (const id of Array.from(hub.needWhole)) (note('  whole in the answer', id, hub.nodes.get(id).v), ops.push(hub.wholeOp(id)));
+      counts.requests++;
+      return ops;
+    };
+    let inflight = null;
+    const send = () => {
+      if (inflight) return;
+      const b = batch(fs);
+      if (b.sent || b.out.registered.length) inflight = { b, ops: null };
+      if (inflight) note('send', b.sent);
+    };
+    const deliver = () => {
+      note('answer delivered');
+      for (const id of hubAll) if (!all.includes(id)) all.push(id);
+      fromHub(fs, answer(...inflight.ops));
+      answered(fs, inflight.b.out);
+      inflight = null;
+    };
+    const asked = () => {
+      for (const id of fs.asked.splice(0)) {
+        counts.asked++;
+        note('Z', id);
+        if (hub.known.has(id)) hub.needWhole.add(id);
+      }
+      for (const id of Array.from(hub.needWhole)) (note('whole to the poll', id, hub.nodes.get(id).v), hub.poll.push(hub.wholeOp(id)));
+    };
+    for (let step = 0; step < steps; step++) {
+      const r = random(100);
+      if (r < 30) change();
+      else if (r < 42) {
+        const home = pick(hubAll);
+        const cmd = command(home, hubAll);
+        const res = hub.run(home, cmd, false);
+        note('other', home, cmd, '->', res.status, 'poll', hub.poll.length);
+        counts.others++;
+      } else if (r < 55) send();
+      else if (r < 68) {
+        if (inflight && !inflight.ops) (note('request made'), (inflight.ops = makeRequest(inflight.b)));
+      } else if (r < 80) {
+        if (inflight && inflight.ops) deliver();
+      } else if (r < 93) {
+        if (hub.poll.length) {
+          const n = 1 + random(3);
+          note('poll delivered', Math.min(n, hub.poll.length));
+          fromHub(fs, answer(...hub.poll.splice(0, n)));
+        }
+      } else if (r < 98) asked();
+      else await wait(25);
+    }
+    // everything on its way arrives
+    for (let round = 0; ; round++) {
+      assert.ok(round < 500, `seed ${seed}: never at rest`);
+      send();
+      if (inflight) {
+        inflight.ops = inflight.ops || makeRequest(inflight.b);
+        deliver();
+      }
+      asked();
+      while (hub.poll.length) fromHub(fs, answer(hub.poll.shift()));
+      const busy = () => internals.queue.length || internals.flying.length || hub.poll.length || hub.needWhole.size || fs.asked.length || internals.watch.size;
+      if (busy()) {
+        await wait(10);
+        continue;
+      }
+      await wait(50);
+      if (!busy()) break;
+    }
+    // the program has the nodes of the hub
+    const shown = (node) => ({
+      version: node.nodeVersion(),
+      element: node.elementId(),
+      contexts: node.contextIds(),
+      parents: node.parentLinks(),
+      relations: node.relationNames().map((name) => node.relation(name)),
+    });
+    for (const node of held.concat(fresh)) {
+      if (node._server_id == null || node._server_id % 4) continue; // never linked: the hub does not know it
+      const n = hub.nodes.get(node._server_id);
+      const expected = {
+        version: n.v,
+        element: n.element,
+        contexts: n.contexts,
+        parents: n.parents,
+        relations: Array.from(n.rels.values(), (r) =>
+          r.children.length <= MAX
+            ? { name: r.name, count: r.children.length, contexts: r.contexts, listed: true, children: r.children, staticIds: r.children.map(() => '') }
+            : { name: r.name, count: r.children.length, contexts: r.contexts, listed: false }
+        ),
+      };
+      assert.deepEqual(shown(node), expected, `seed ${seed}, ${steps} steps, node ${node._server_id} (${JSON.stringify(counts)})`);
+    }
+    return counts;
+  }
+
+  // GRAPH_FUZZ="seed steps": one run, with what happened when it fails; GRAPH_FUZZ="from to steps": those seeds
+  if (process.env.GRAPH_FUZZ) {
+    it('one run', { timeout: 3600000 }, async () => {
+      const [seed, to, steps] = process.env.GRAPH_FUZZ.split(' ').map(Number);
+      if (steps !== undefined) {
+        const failed = [];
+        for (let i = seed; i <= to; i++) {
+          try {
+            await run(i, steps);
+          } catch (error) {
+            failed.push(i);
+            drain();
+          }
+        }
+        assert.deepEqual(failed, []);
+        return;
+      }
+      const trace = [];
+      try {
+        await run(seed, to, trace);
+        if (process.env.GRAPH_FUZZ_NODE) console.log(trace.join("\n"));
+      } catch (error) {
+        console.log(trace.join('\n'));
+        throw error;
+      }
+    });
+  }
+
+  it('the program ends with the nodes of the hub, at their versions (500 runs of 600 steps)', async (t) => {
+    const total = { made: 0, refused: 0, others: 0, requests: 0, asked: 0, created: 0 };
+    for (let seed = 1; seed <= 500; seed++) {
+      const counts = await run(seed, 600);
+      for (const key of Object.keys(total)) total[key] += counts[key];
+    }
+    // (the changes were real ones: most are made, some refused, the nodes asked again now and then)
+    t.diagnostic(JSON.stringify(total));
+    assert.ok(total.made > 50000 && total.refused < total.made / 2 && total.created > 1000 && total.asked > 1000, JSON.stringify(total));
   });
 });
 

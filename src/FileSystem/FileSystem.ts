@@ -104,7 +104,7 @@ export interface GraphHooks {
    * once an answer is applied: its node_acks (operation 30) in order, each [id, status, done, nodes] with nodes the
    * (node, step) pairs flat
    */
-  acks(fs: FileSystem, acks: [id: number, status: number, done: number, nodes: number[]][]): void;
+  acks(fs: FileSystem, acks: [id: number, status: number, done: number, nodes: number[]][], wholes?: number[]): void;
   /** the request that carried these commands (IFsData.nodeOps, as written) was answered, its answer applied */
   answered(fs: FileSystem, ops: unknown[]): void;
   /**
@@ -1639,6 +1639,8 @@ export class FileSystem {
     // over otherwise; the answers to the commands K, in order (applied once the answer is, as for the lists)
     const graph = FileSystem._graph;
     let nodeAcks: [id: number, status: number, done: number, nodes: number[]][] | undefined;
+    // the nodes this answer brings whole: what an answer to a K of the same answer says of them is already in them
+    let nodeWholes: number[] | undefined;
     FileSystem._sig_server = false;
     // no connection follows a model (none changed here lately, none waiting for the state of the hub): the models of
     // the answer are not shown to each of them (see signal_change). Nothing starts being followed while it is applied
@@ -1732,6 +1734,8 @@ export class FileSystem {
         if (graph !== undefined) {
           target.node = (id, version, info, element, contexts, parents, relations) => {
             if (sent !== undefined) sent.push(id);
+            if (nodeWholes === undefined) nodeWholes = [];
+            nodeWholes.push(id);
             graph.node(this, id, version, info, element, contexts, parents, relations);
           };
           target.nodeOp = (id, version, changes) => graph.nodeOp(this, id, version, changes);
@@ -1766,7 +1770,8 @@ export class FileSystem {
     }
     if (graph !== undefined && nodeAcks !== undefined) {
       const answers = nodeAcks;
-      FileSystem._safely(() => graph.acks(this, answers));
+      const wholes = nodeWholes;
+      FileSystem._safely(() => graph.acks(this, answers, wholes));
     }
     // before the callbacks : the program holds none of their arrays yet
     for (let i = 0; i < fresh.length; i++) ModelArrays.compact(fresh[i]);

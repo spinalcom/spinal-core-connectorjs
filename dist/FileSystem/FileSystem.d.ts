@@ -32,7 +32,7 @@ export interface GraphHooks {
      * once an answer is applied: its node_acks (operation 30) in order, each [id, status, done, nodes] with nodes the
      * (node, step) pairs flat
      */
-    acks(fs: FileSystem, acks: [id: number, status: number, done: number, nodes: number[]][]): void;
+    acks(fs: FileSystem, acks: [id: number, status: number, done: number, nodes: number[]][], wholes?: number[]): void;
     /** the request that carried these commands (IFsData.nodeOps, as written) was answered, its answer applied */
     answered(fs: FileSystem, ops: unknown[]): void;
     /**

@@ -180,8 +180,9 @@ interface Effect {
   op: Op;
   node: GraphNode;
   changes: Change[];
-  // the version of the node it made, once the hub answered in step
+  // the version of the node it made, once the hub answered in step, and the session of that answer
   at?: number;
+  e?: unknown;
 }
 
 interface NodeData {
@@ -189,17 +190,19 @@ interface NodeData {
   st: State;
   // the node of the hub, while effects wait (null: st is it)
   base: State | null;
-  // the version of the node of the hub, in the session e
+  // the version of the node of the hub, in the session e (top: the last one it had there, once it is not confirmed)
   v: number | undefined;
   e: unknown;
+  top: number | undefined;
   // the effects of the changes made here the hub has not confirmed on this node, in the order made
   pend: Fifo<Effect>;
   // those answered in step, waiting for the changes of the hub made before them
   acked: number;
   // the changes made on the node before the hub knew it, to write when it is created there
   log: Fifo<Op> | null;
-  // changes of the hub that came before the ones they follow
+  // changes of the hub that came before the ones they follow (or before the whole node), in the session waitE
   wait: { version: number; changes: NodeChange[] }[] | null;
+  waitE: unknown;
   // the state is to be made again from the base
   dirty: boolean;
   // the temporary id its creation was written with
@@ -276,6 +279,23 @@ const adopted = new Map<string, typeof GraphNode>();
 const warned = new Set<string>();
 // (tests) stands for the connection
 let forcedFs: any;
+/**
+ * Changes of the hub for an id the program does not have, while a request of its own is on its way: a node that
+ * request creates, changed by another program before the answer that gives its id came (the long poll was faster).
+ * Kept until that answer
+ */
+const early = new Map<number, { epoch: unknown; version: number; changes: NodeChange[] }[]>();
+/** while the answers to the commands of an answer of the hub are applied: the nodes that answer brought whole */
+let wholeNow: Set<number> | undefined;
+/**
+ * The answer that is being applied brought this node whole, at a version that is not before `step - 1`: the node is
+ * the one of the hub after the commands of the request (the hub writes its answer once they are made)
+ */
+function isWholeNow(node: GraphNode, epoch: unknown, step?: number): boolean {
+  if (wholeNow === undefined || !wholeNow.has(node._server_id as number)) return false;
+  const g = node._gn;
+  return g.v !== undefined && epoch !== undefined && g.e === epoch && !(step !== undefined && step > 0 && step - 1 > g.v);
+}
 
 const isReal = (id: unknown): id is number => typeof id === 'number' && id > 0 && (id & 3) === 0;
 
@@ -388,7 +408,8 @@ function cloneState(st: State): State {
  * Applies a change to a state. hub: as the hub wrote it (operation 27), -1 when it does not fit the state (the node
  * is then asked again). Otherwise a change made here, applied as the hub applies the command: what is there already
  * is skipped, what is not there is not removed; done: the children the hub said it removed, when known.
- * 0: nothing changed, 1: changed, 2: changed in a way that could not be told before the answer
+ * 0: nothing changed, 1: changed, 2: changed in a way that could not be told before the answer, 3: what it changes
+ * cannot be told here (the node is asked once the hub made it)
  */
 function applyChange(st: State, c: Change, hub: boolean, done?: number): number {
   switch (c.kind) {
@@ -507,6 +528,29 @@ function applyChange(st: State, c: Change, hub: boolean, done?: number): number 
       if (st.rels.size === 0) return 0;
       st.rels.clear();
       return 1;
+    case 20: {
+      // (made here only) the node c.id left the graph: every link to it is removed, as a parent and as a child. What
+      // the hub did to a node depends on the links it had when it made the command, not on the ones known here
+      // when the change was made: told this way it is right on whatever the node is by then
+      if (hub) return -1;
+      let changed = 0;
+      for (let i = st.parents.length - 1; i >= 0; i--) {
+        if (same(st.parents[i].id, c.id)) {
+          st.parents.splice(i, 1);
+          changed = 1;
+        }
+      }
+      let unknown = false;
+      st.rels.forEach((rel) => {
+        if (rel.children === null) unknown = true;
+        else if (relRemove(rel, [c.id as Ref]) > 0) {
+          rel.count = rel.children.length;
+          changed = 1;
+        }
+      });
+      // a relation that is not listed: whether the node was in it is with the hub
+      return unknown ? 3 : changed;
+    }
     default:
       return hub ? -1 : 0;
   }
@@ -795,7 +839,7 @@ export class GraphNode extends Model {
 function data(node: GraphNode): NodeData {
   let g = node._gn;
   if (g === undefined) {
-    g = { st: emptyState(), base: null, v: undefined, e: undefined, pend: new Fifo(), acked: 0, log: null, wait: null, dirty: false, reg: 0 };
+    g = { st: emptyState(), base: null, v: undefined, e: undefined, top: undefined, pend: new Fifo(), acked: 0, log: null, wait: null, waitE: undefined, dirty: false, reg: 0 };
     // (not an attribute, not listed with them)
     Object.defineProperty(node, '_gn', { value: g, writable: true, enumerable: false, configurable: true });
   }
@@ -876,15 +920,22 @@ function applyHere(effect: Effect): void {
   if (changed) signal(node);
 }
 
-/** an effect on the node of the hub, with the ids the hub gave since */
-function applyToBase(g: NodeData, effect: Effect): void {
+/**
+ * An effect on the node of the hub, with the ids the hub gave since. true: what it did there cannot be told here (the
+ * node is to be asked)
+ */
+function applyToBase(g: NodeData, effect: Effect): boolean {
   const base = g.base !== null ? g.base : g.st;
+  let ask = false;
   for (const change of effect.changes) {
     const c: Change = { kind: change.kind, relation: change.relation, staticIds: change.staticIds };
     if (change.ids !== undefined) c.ids = change.ids.map(norm) as Ref[];
     if (change.id !== undefined) c.id = norm(change.id);
-    if (applyChange(base, c, false, effect.op.done) === 2) g.dirty = true;
+    const made = applyChange(base, c, false, effect.op.done);
+    if (made >= 2) g.dirty = true;
+    if (made === 3) ask = true;
   }
+  return ask;
 }
 
 /** the effect no longer waits (answered, refused or given up) */
@@ -902,7 +953,7 @@ function forget(g: NodeData, effect: Effect): void {
  */
 function advance(node: GraphNode, fs: any): void {
   const g = node._gn;
-  if (g.v === undefined) return;
+  if (g.v === undefined || g.e !== epochNow(fs)) return;
   for (;;) {
     const next = g.v + 1;
     let effect: Effect | undefined;
@@ -911,11 +962,13 @@ function advance(node: GraphNode, fs: any): void {
       effect = first !== undefined && first.at === next ? first : g.pend.find((e) => e.at === next);
     }
     if (effect !== undefined) {
-      applyToBase(g, effect);
+      const ask = applyToBase(g, effect);
       forget(g, effect);
       g.v = next;
+      if (ask) return stale(node, fs);
       continue;
     }
+    if (g.wait !== null && g.waitE !== g.e) g.wait = null;
     if (g.wait !== null) {
       const i = g.wait.findIndex((w) => w.version === next);
       if (i >= 0) {
@@ -963,22 +1016,23 @@ function refresh(node: GraphNode): void {
   signal(node);
 }
 
-/** the node is not the one of the hub at a known version anymore: what was answered in step is kept as made */
+/**
+ * The node is not the one of the hub at a known version anymore. What the hub answered in step and its changes that
+ * came early are kept: the whole node that comes can be older than them (an answer and the long poll do not arrive in
+ * the order the hub wrote them), they are then made on it; a newer one holds them
+ */
 function unconfirm(node: GraphNode): void {
   const g = node._gn;
+  if (g.v !== undefined) g.top = g.v;
   g.v = undefined;
-  g.wait = null;
-  if (g.acked > 0) {
-    const acked: Effect[] = [];
-    g.pend.forEach((effect) => {
-      if (effect.at !== undefined) acked.push(effect);
-    });
-    for (const effect of acked) {
-      applyToBase(g, effect);
-      forget(g, effect);
-    }
-  }
   refresh(node);
+}
+
+/** a change of the hub kept until the versions before it are there */
+function hold(g: NodeData, epoch: unknown, version: number, changes: NodeChange[]): void {
+  if (g.wait === null || g.waitE !== epoch || g.wait.length >= 256) g.wait = [];
+  g.waitE = epoch;
+  if (!g.wait.some((w) => w.version === version)) g.wait.push({ version, changes });
 }
 
 /** the node is asked again, whole (Z), as a list whose change could not be applied */
@@ -1008,8 +1062,9 @@ function watchNode(node: GraphNode): void {
       const now = Date.now();
       watch.forEach((since, node) => {
         const g = node._gn;
+        const waiting = g.acked > 0 || g.wait !== null;
         // (a new session loads its nodes again)
-        if (g.e !== epoch || (g.v !== undefined && g.acked === 0 && g.wait === null)) watch.delete(node);
+        if (!waiting && (g.e !== epoch || g.v !== undefined)) watch.delete(node);
         else if (now - since >= nodeWait) fromHub(() => stale(node, fs));
       });
       if (watch.size > 0) {
@@ -1201,6 +1256,8 @@ function effectsOf(made: Op): void {
       break;
     case 'r': {
       on(homeNode, { kind: 3, relation: cmd.relation });
+      // (a node that is its own child in a relation that is not listed here)
+      on(homeNode, { kind: 6, relation: cmd.relation, id: home });
       const rel = st !== undefined ? st.rels.get(cmd.relation) : undefined;
       if (rel !== undefined && rel.children !== null) {
         for (const child of rel.children) on(nodeOf(child), { kind: 6, relation: cmd.relation, id: home });
@@ -1223,10 +1280,14 @@ function effectsOf(made: Op): void {
       break;
     case 'g': {
       if (st === undefined) break;
-      for (const link of st.parents) on(nodeOf(link.id), { kind: 2, relation: link.relation, ids: [home] });
+      // its parents and its children lose every link to it (the ones not known here are told by the answer)
+      const out = (ref: Ref): void => {
+        const node = nodeOf(ref);
+        if (node !== undefined && node !== homeNode && !byNode.has(node)) on(node, { kind: 20, id: home });
+      };
+      for (const link of st.parents) out(link.id);
       st.rels.forEach((rel) => {
-        if (rel.children === null) return;
-        for (const child of rel.children) on(nodeOf(child), { kind: 6, relation: rel.name, id: home });
+        if (rel.children !== null) for (const child of rel.children) out(child);
       });
       on(homeNode, { kind: 13 });
       on(homeNode, { kind: 14 });
@@ -1339,6 +1400,29 @@ function op(node: NodeRef | Model, change: GraphChange): Promise<GraphAnswer> {
   return promise;
 }
 
+/**
+ * The hub answered in step for this effect: applied to the node of the hub at that version, after the changes made
+ * before it. A node that is not confirmed here (asked again, a new session): the hub wrote the session the whole
+ * node before it made the command, and that node is on its way; the change is made on it when it comes
+ */
+function inStep(fs: any, effect: Effect, step: number, epoch: unknown): void {
+  const node = effect.node;
+  const g = node._gn;
+  const confirmed = g.v !== undefined && g.e === epoch;
+  if (confirmed && step - 1 <= g.v) {
+    // (the node came whole meanwhile, with this change in it)
+    forget(g, effect);
+    g.dirty = true;
+  } else {
+    effect.at = step - 1;
+    effect.e = epoch;
+    g.acked++;
+  }
+  if (confirmed) advance(node, fs);
+  else watchNode(node);
+  refresh(node);
+}
+
 /** the answer of the hub to a command K */
 function settle(fs: any, made: Op, status: number, done: number, nodes: number[]): void {
   made.state = 2;
@@ -1373,7 +1457,7 @@ function settle(fs: any, made: Op, status: number, done: number, nodes: number[]
       refresh(effect.node);
     }
     const homeNode = nodeOf(made.home);
-    if (homeNode !== undefined) awaitWhole(homeNode);
+    if (homeNode !== undefined && !isWholeNow(homeNode, epoch)) awaitWhole(homeNode);
     const error = refused(status);
     if (resent) error.resent = true;
     if (made.reject !== null) made.reject(error);
@@ -1383,14 +1467,17 @@ function settle(fs: any, made: Op, status: number, done: number, nodes: number[]
     const node = effect.node;
     const g = node._gn;
     const step = stepOf(node._server_id);
-    const confirmed = g.v !== undefined && epoch !== undefined && g.e === epoch;
-    if (status === 0 && step !== undefined && step > 0 && confirmed) {
-      // in step: applied to the node of the hub at that version, after the changes made before it
-      effect.at = step - 1;
-      if (effect.at <= g.v) forget(g, effect);
-      else g.acked++;
+    if (isWholeNow(node, epoch, step)) {
+      // the node came whole with this answer: what the command did is in it
+      forget(g, effect);
+      g.dirty = true;
       advance(node, fs);
       refresh(node);
+      continue;
+    }
+    const confirmed = g.v !== undefined && epoch !== undefined && g.e === epoch;
+    if (status === 0 && step !== undefined && step > 0 && epoch !== undefined) {
+      inStep(fs, effect, step, epoch);
       continue;
     }
     if (status === 0 && step === undefined && confirmed) {
@@ -1417,9 +1504,24 @@ function settle(fs: any, made: Op, status: number, done: number, nodes: number[]
   const others = (id: number, step: number): void => {
     if (id < 0) return;
     const node = nodeOf(id);
-    if (node === undefined) return;
-    if (step === 0) awaitWhole(node);
-    else stale(node, fs);
+    if (node === undefined || isWholeNow(node, epoch, step)) return;
+    if (step === 0) return awaitWhole(node);
+    // a link the program did not know when it made the change (the hub had it): what a node out of the graph, or a
+    // relation removed, did to this node is known all the same
+    const cmd = made.cmd;
+    // (the node of the command itself, loaded since the change was made by its id: asked)
+    const changes: Change[] | undefined =
+      status !== 0 || epoch === undefined || node === nodeOf(made.home)
+        ? undefined
+        : cmd.kind === 'g'
+          ? [{ kind: 20, id: made.home }]
+          : cmd.kind === 'r'
+            ? [{ kind: 6, relation: cmd.relation, id: made.home }]
+            : undefined;
+    if (changes === undefined) return stale(node, fs);
+    const effect: Effect = { op: made, node, changes };
+    applyHere(effect);
+    inStep(fs, effect, step, epoch);
   };
   if (steps !== undefined) steps.forEach((step, id) => others(id, step));
   else for (let i = 0; i < nodes.length; i += 2) others(nodes[i], nodes[i + 1]);
@@ -1659,15 +1761,20 @@ const hooks: GraphHooks = {
         index: null,
       });
     }
+    const epoch = fs._node_epoch();
+    // an older copy, written before changes the node has had since (on its way while they came): not taken
+    const had = g.e === epoch ? (g.v !== undefined ? g.v : g.top) : undefined;
+    if (had !== undefined && version < had) return;
     g.v = version;
-    g.e = fs._node_epoch();
+    g.e = epoch;
+    g.top = undefined;
     watch.delete(node);
     if (fs._hub) fs._hub.listWhole(id);
-    // what the hub answered in step before this version is in it
+    // what the hub answered in step before this version is in it (and what it answered in another session)
     if (g.acked > 0) {
       const included: Effect[] = [];
       g.pend.forEach((effect) => {
-        if (effect.at !== undefined && effect.at <= version) included.push(effect);
+        if (effect.at !== undefined && (effect.at <= version || effect.e !== g.e)) included.push(effect);
       });
       for (const effect of included) forget(g, effect);
     }
@@ -1682,12 +1789,24 @@ const hooks: GraphHooks = {
 
   nodeOp(fs, id, version, changes): void {
     const model = FileSystem._models.get(id);
-    if (model === undefined) return;
+    if (model === undefined) {
+      if (flying.length > 0 && early.size < 1024) {
+        const list = early.get(id);
+        if (list === undefined) early.set(id, [{ epoch: fs._node_epoch(), version, changes }]);
+        else if (list.length < 64) list.push({ epoch: fs._node_epoch(), version, changes });
+      }
+      return;
+    }
     const node = adopt(model);
     if (node === undefined) return;
     const g = data(node);
     const epoch = fs._node_epoch();
-    if (g.v === undefined || epoch === undefined || g.e !== epoch) return stale(node, fs);
+    if (epoch === undefined) return;
+    if (g.v === undefined || g.e !== epoch) {
+      // not confirmed in this session: asked (once), the change kept for the whole node, which can be an older one
+      hold(g, epoch, version, changes);
+      return stale(node, fs);
+    }
     if (version <= g.v) return;
     if (version === g.v + 1) {
       if (!applyHubChanges(g, changes)) return stale(node, fs);
@@ -1696,9 +1815,8 @@ const hooks: GraphHooks = {
       return refresh(node);
     }
     // changes made before it are missing: its own, answered by a request on its way, or lost
+    hold(g, epoch, version, changes);
     if (g.pend.find((effect) => effect.op.state === 1 || effect.at !== undefined) === undefined) return stale(node, fs);
-    if (g.wait === null) g.wait = [];
-    if (!g.wait.some((w) => w.version === version)) g.wait.push({ version, changes });
     advance(node, fs);
     refresh(node);
   },
@@ -1713,8 +1831,22 @@ const hooks: GraphHooks = {
     if (entry !== undefined) entry.done(status, ids);
   },
 
-  acks(fs, answers): void {
+  acks(fs, answers, wholes): void {
     fromHub(() => {
+      wholeNow = wholes !== undefined && wholes.length > 0 ? new Set(wholes) : undefined;
+      let late: GraphNode[] | undefined;
+      if (early.size > 0) {
+        // the new nodes of the request have their ids now
+        const epoch = fs._node_epoch();
+        early.forEach((list, id) => {
+          const node = nodeOf(id);
+          if (node === undefined) return;
+          for (const entry of list) if (entry.epoch === epoch) hold(data(node), epoch, entry.version, entry.changes);
+          if (late === undefined) late = [];
+          late.push(node);
+        });
+        early.clear();
+      }
       for (const [id, status, done, nodes] of answers) {
         // in the order written; by its node otherwise
         let made = flying.first();
@@ -1726,6 +1858,15 @@ const hooks: GraphHooks = {
         if (made === undefined) continue;
         settle(fs, made, status, done, nodes);
       }
+      if (late !== undefined) {
+        for (const node of late) {
+          if (node._gn.wait === null) continue;
+          advance(node, fs);
+          refresh(node);
+          if (node._gn.wait !== null) watchNode(node);
+        }
+      }
+      wholeNow = undefined;
     });
   },
 
@@ -1826,6 +1967,13 @@ export const graph = {
     },
     setNodeWait(ms: number): void {
       nodeWait = ms;
+    },
+    /** no node is waited for any more (tests) */
+    resetWatch(): void {
+      watch.clear();
+      early.clear();
+      if (watchTimer !== undefined) clearTimeout(watchTimer);
+      watchTimer = undefined;
     },
   },
 };

@@ -154,12 +154,14 @@ interface Effect {
     node: GraphNode;
     changes: Change[];
     at?: number;
+    e?: unknown;
 }
 interface NodeData {
     st: State;
     base: State | null;
     v: number | undefined;
     e: unknown;
+    top: number | undefined;
     pend: Fifo<Effect>;
     acked: number;
     log: Fifo<Op> | null;
@@ -167,6 +169,7 @@ interface NodeData {
         version: number;
         changes: NodeChange[];
     }[] | null;
+    waitE: unknown;
     dirty: boolean;
     reg: number;
 }
@@ -310,6 +313,8 @@ export declare const graph: {
         sentinel: NodeQueue;
         setFs(fs: any): void;
         setNodeWait(ms: number): void;
+        /** no node is waited for any more (tests) */
+        resetWatch(): void;
     };
 };
 export {};
