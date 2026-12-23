@@ -54,7 +54,8 @@ export declare function track(promise: Promise<unknown>, what: string): void;
  * Resolves once the hub answered every change of links made so far by the classes of this library on the nodes of
  * the hub, with the changes it refused since the last call (none: an empty array). The changes of nodes that were
  * never stored (nothing the hub has names them) are not waited for. On the classic layout there is nothing to wait
- * for: an empty array.
+ * for: an empty array. Without a connection (none opened yet, or every one closed) nothing can leave or be answered:
+ * it returns at once, the changes still waiting are neither confirmed nor refused.
  */
 export declare function graphSettled(): Promise<RefusedChange[]>;
 /**

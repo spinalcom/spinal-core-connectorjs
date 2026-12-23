@@ -142,13 +142,18 @@ function track(promise, what) {
  * Resolves once the hub answered every change of links made so far by the classes of this library on the nodes of
  * the hub, with the changes it refused since the last call (none: an empty array). The changes of nodes that were
  * never stored (nothing the hub has names them) are not waited for. On the classic layout there is nothing to wait
- * for: an empty array.
+ * for: an empty array. Without a connection (none opened yet, or every one closed) nothing can leave or be answered:
+ * it returns at once, the changes still waiting are neither confirmed nor refused.
  */
 async function graphSettled() {
     // (the changes of a node the program never stored, and that no stored node names, never leave: as the attributes
     // of a model that is never stored. They are not waited for)
     let quiet = 0;
     while (waiting.size > 0 && quiet < 3) {
+        // (no connection: before, it waited for ever, e.g. the unit tests of a program that give nodes the ids of a hub
+        // they do not run, or a program whose connection was closed. A connection whose hub does not answer is waited for)
+        if (GraphNode_1.nodeInternals.theFs() == null)
+            break;
         // (woken by a change that ends, or after 15 ms. Not Promise.allSettled(waiting) at each turn: each turn hung a
         // handler on every change still waiting, kept until it ends; a hub that does not answer for a while made a
         // program that waits here grow by hundreds of MB a second)

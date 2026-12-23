@@ -26,7 +26,7 @@
 // a node (classic: a model with the attributes parents, children, contextIds, element; native: a node of the hub),
 // and what differs by decision. With a real hub: modelGraphHub.test.js.
 
-const { describe, it } = require('node:test');
+const { describe, it, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const { execFileSync } = require('child_process');
 const path = require('path');
@@ -216,13 +216,17 @@ describe('the entry points of the connector', () => {
   });
 });
 
-// graphSettled while the hub does not answer (down, or a test that gives nodes ids of a hub it does not run): it
-// waits, as it should, but its loop hung a handler on every change still waiting at each turn (every 15 ms), kept
-// until the change ends: hundreds of MB a second with some hundreds of changes waiting (the unit tests of the API
-// server ran out of their 4 GB heap so).
+// graphSettled while the hub does not answer (down): it waits, as it should, but its loop hung a handler on every
+// change still waiting at each turn (every 15 ms), kept until the change ends: hundreds of MB a second with some
+// hundreds of changes waiting (the unit tests of the API server ran out of their 4 GB heap so).
 describe('graphSettled while changes wait for the hub', () => {
+  // (a connection whose hub does not answer: the first connection of the program, as nodeInternals.theFs gives it)
+  const { graph } = require('../graph');
+  afterEach(() => graph._internals.setFs(undefined));
+
   it('waits without hanging more and more on the changes waiting', async () => {
     const { track } = require('../dist/model-graph/layout');
+    graph._internals.setFs({});
     let thens = 0;
     class Counted extends Promise {
       then(...args) {
@@ -250,5 +254,49 @@ describe('graphSettled while changes wait for the hub', () => {
     for (const end of ends) end();
     await all;
     assert.equal(settled, true);
+  });
+
+  // Without a connection nothing can leave or be answered: it waited for ever (the unit tests of the API server on
+  // the layout of a converted hub hung on it, their nodes having the ids of a hub they do not run).
+  it('returns at once without a connection, with the refusals met so far', async () => {
+    const { track } = require('../dist/model-graph/layout');
+    assert.equal(Object.keys(FileSystem._insts).length, 0);
+    await mg.graphSettled(); // (the refusals of the tests before)
+    const errors = console.error;
+    console.error = () => undefined;
+    const sending = FileSystem._sending_data;
+    const ends = [];
+    try {
+      for (let i = 0; i < 3; i++) track(new Promise((resolve) => ends.push(resolve)), 'a change of the test');
+      const refusal = Promise.reject(new Error('refused by the test'));
+      track(refusal, 'a refused change of the test');
+      await refusal.catch(() => undefined);
+      const started = Date.now();
+      const refused = await Promise.race([
+        mg.graphSettled(),
+        new Promise((resolve) => setTimeout(() => resolve('still waiting'), 1000)),
+      ]);
+      assert.notEqual(refused, 'still waiting');
+      assert.ok(Date.now() - started < 500, `${Date.now() - started} ms`);
+      assert.deepEqual(refused.map((r) => r.what), ['a refused change of the test']);
+      // (given once)
+      assert.deepEqual(await mg.graphSettled(), []);
+      // the same changes with a connection whose hub does not answer (data on its way): waited for
+      graph._internals.setFs({});
+      FileSystem._sending_data = true;
+      let settled = false;
+      const all = mg.graphSettled().then(() => (settled = true));
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      assert.equal(settled, false);
+      // the connection closed (FileSystem.close takes it out of FileSystem._insts): the wait ends
+      graph._internals.setFs(undefined);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      assert.equal(settled, true);
+      await all;
+    } finally {
+      FileSystem._sending_data = sending;
+      console.error = errors;
+      for (const end of ends) end();
+    }
   });
 });

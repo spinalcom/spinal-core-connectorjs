@@ -1,5 +1,15 @@
 # Changelog
 
+## Not released (opt/settled)
+
+- **`graphSettled()` returns at once when the program has no connection** (none opened yet, or every one closed:
+  `FileSystem.close()`). Nothing can leave or be answered then; it used to wait for ever on the changes of links of
+  nodes that have a server id (the unit tests of the API server on the layout of a converted hub hung on it). The
+  changes still waiting are neither confirmed nor refused; the refusals met so far are returned as before. A
+  connection whose hub does not answer is still waited for.
+- Tests: `test/modelGraph.test.js`, "returns at once without a connection, with the refusals met so far" (hangs on
+  2.10.2); the test of the memory while waiting now waits on a connection.
+
 ## 2.10.2 (2026-12-23)
 
 - **A change made while the models are loaded back after a restart of the hub is no longer undone in the program.**
