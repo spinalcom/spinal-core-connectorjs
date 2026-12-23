@@ -129,6 +129,12 @@ class HubConnection {
         this.order = new ChangeOrder_1.ChangeOrder(waitsToBeSent);
         /** while resyncing: the changes up to this tick were taken by the hub (a request that left after them answered) */
         this.ackedTick = 0;
+        /**
+         * while resyncing: the tick the long poll on its way protects from, until its answer is applied (undefined: none).
+         * The changes after it stay in localChanges even once answered: the hub may have written that answer before it took
+         * them (the state of a load, the state the restarted hub had)
+         */
+        this.pollFrom = undefined;
         // the hub refused a binary or JSON request (a hub before 4.4.0 after a restart...) : text until a new session
         this.commandsRefused = false;
         // the states the recently changed models had, see Tracked
@@ -426,6 +432,7 @@ class HubConnection {
             // while resyncing, a push may bring loaded models: the hub writes it after this poll left, so with the changes of
             // every request answered before; a local change made since may be newer than what it brings, kept
             const protectFrom = this.resyncing ? this.ackedTick : undefined;
+            this.pollFrom = protectFrom;
             try {
                 // the first long poll of a session confirms 0 (nothing received yet) to a hub that numbers its answers
                 this.nextPollAck =
@@ -624,8 +631,11 @@ class HubConnection {
     /** called by FileSystem._get_chan_data once a changed model is written to the hub */
     onWritten(model) {
         const tracked = this.tracked.get(model);
-        if (tracked !== undefined)
-            addKnown(tracked, fingerprintOf(model));
+        if (tracked !== undefined) {
+            const written = fingerprintOf(model);
+            addKnown(tracked, written);
+            tracked.written = written;
+        }
         // changed again while it waits for the state of the hub (a model changed shortly before a restart): the state
         // it has now is the one to compare with the one of the hub, and to send again if the hub lost it. The one it
         // had when the session was opened stayed: the state of the hub, coming after the answer of this batch, was a
@@ -663,10 +673,17 @@ class HubConnection {
         // the hub had the changes made before the batch left when it answered
         if (protectFrom !== undefined) {
             this.ackedTick = Math.max(this.ackedTick, protectFrom);
-            for (const [model, tick] of this.localChanges) {
-                if (tick <= protectFrom)
-                    this.localChanges.delete(model);
-            }
+            // not those the long poll on its way protects: its answer may have been written by the hub before this batch
+            // reached it, with the state of before (the state of a load, the one the restarted hub had). Forgotten here,
+            // that state was put over the change in the program while the hub kept the change (flaky-ts6.md, 2.10.2)
+            this.forgetAnswered(this.pollFrom === undefined ? protectFrom : Math.min(protectFrom, this.pollFrom));
+        }
+    }
+    /** the local changes up to tick were answered: no answer of the hub can carry a state older than them anymore */
+    forgetAnswered(tick) {
+        for (const [model, at] of this.localChanges) {
+            if (at <= tick)
+                this.localChanges.delete(model);
         }
     }
     /** applied with a push: the models changed locally after tick get their local state back (undefined: none) */
@@ -674,10 +691,22 @@ class HubConnection {
         if (tick === undefined || !this.resyncing)
             return undefined;
         const changed = this.changedSince(tick);
+        // the answer of this poll is protected: the changes the hub answered before it are forgotten (see applyResponse)
+        if (this.pollFrom === tick) {
+            this.pollFrom = undefined;
+            this.forgetAnswered(this.ackedTick);
+        }
         if (!changed.length)
             return undefined;
         const states = changed.map(snapshot);
-        return () => changed.forEach((model, i) => safely(() => restoreState(model, states[i]), 'restoring a local change'));
+        // a change of another program the hub numbered after the last change of this program it answered (4.4.0) is newer
+        // than it: the value of the hub stays (the state of a load has no number: the local change is kept)
+        const orders = changed.map((model) => this.order.answeredOrder(model._server_id));
+        return () => changed.forEach((model, i) => {
+            if (orders[i] !== undefined && this.order.answeredOrder(model._server_id) !== orders[i])
+                return;
+            safely(() => restoreState(model, states[i]), 'restoring a local change');
+        });
     }
     changedSince(tick) {
         const changed = [];
@@ -1001,6 +1030,12 @@ class HubConnection {
     settledState(tracked, mine, theirs, theirFingerprint) {
         if (theirFingerprint === fingerprint(mine))
             return undefined;
+        // a value or a pointer: the hub has the last state written here, nothing of this program was lost. The state here
+        // came from the hub since (sent by it, not written here): sent again, it would put an older state over the one of
+        // the hub (a state of before the restart put back here, then sent again as a change the hub lost: flaky-ts6.md)
+        if (tracked !== undefined && tracked.written === theirFingerprint && (mine.kind === 'value' || mine.kind === 'pointer')) {
+            return undefined;
+        }
         if (tracked === undefined || isKnown(tracked, theirFingerprint)) {
             this.settled.replayed++;
             return mine;
@@ -1088,6 +1123,7 @@ class HubConnection {
         this.releaseHeld();
         this.resyncing = false;
         this.localChanges.clear();
+        this.pollFrom = undefined;
         this.lastResync = {
             at: Date.now(),
             durationMs: Date.now() - startedAt,
