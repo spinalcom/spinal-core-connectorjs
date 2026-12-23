@@ -58,14 +58,15 @@ class Hub {
   constructor(dir, port, binaryPort) {
     Object.assign(this, { dir, port, binaryPort, password: Math.random().toString(36).slice(2, 14), proc: null });
   }
-  async start(env = {}) {
+  /** args: more options of the hub, after the usual ones */
+  async start(env = {}, args = []) {
     fs.mkdirSync(path.join(this.dir, 'memory'), { recursive: true });
     fs.mkdirSync(path.join(this.dir, 'html'), { recursive: true });
     // its output kept: why it did not start is in the error (bug hunt 2026-12-19, round 8)
     const log = fs.openSync(path.join(this.dir, 'hub.log'), 'a');
     this.proc = spawn(hubBinary, ['-b', 'html', '--db-file', 'memory/dump.db', '--db-dir', 'memory/data.db',
       '-p', String(this.port), '-q', String(this.binaryPort), '-t', '2', '-x', this.password,
-      '-w', `${this.password}-root`, '-r', `${this.password}-user`, '-d', '*/2 * * * * *'],
+      '-w', `${this.password}-root`, '-r', `${this.password}-user`, '-d', '*/2 * * * * *', ...args],
       { cwd: this.dir, stdio: ['ignore', log, log], env: { ...process.env, ...env } });
     fs.closeSync(log);
     const startedAt = Date.now();
