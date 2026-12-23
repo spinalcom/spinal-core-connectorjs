@@ -374,6 +374,8 @@ async function loadListed(node, rel) {
  * A relation of a node kept by the hub in the node: the methods of the relation classes (SpinalRelationRef / LstPtr
  * / PtrLst / LstPtrLst), over the commands of the hub. It is a SpinalRelationPtrLst for `instanceof`.
  */
+/** the ids of the children held of a relation (I.childrenHeldKept), made once for each array of nodes */
+const heldIds = new WeakMap();
 class NativeRelation {
     constructor(_node, _name) {
         this._node = _node;
@@ -510,9 +512,18 @@ class NativeRelation {
         if (rel === undefined)
             return [];
         if (rel.children === null) {
-            const kids = I.childrenHeld(this._node, this._name);
-            if (kids.length === rel.count)
-                return kids.map((kid) => I.staticIdOf(kid) || '');
+            // (fewer nodes held than the count: not all, known without reading them; asked again and again by a program, as
+            // the graph service does for each ref, the reading was the cost)
+            if (I.childrenHeldAtMost(this._node) >= rel.count) {
+                // (the same array of nodes while they hold: their ids are made once)
+                const kids = I.childrenHeldKept(this._node, this._name);
+                if (kids.length === rel.count) {
+                    let ids = heldIds.get(kids);
+                    if (ids === undefined)
+                        heldIds.set(kids, (ids = kids.map((kid) => I.staticIdOf(kid) || '')));
+                    return ids.slice();
+                }
+            }
             throw new layout_1.SpinalGraphDataError('children-not-listed', `the relation "${this._name}" has ${rel.count} children: over the limit of the hub (256, --graph-list-max) ` +
                 'their ids do not come with the node. Use getChildrenIdsAsync(), getChildren(), or getNbChildren() for the count');
         }

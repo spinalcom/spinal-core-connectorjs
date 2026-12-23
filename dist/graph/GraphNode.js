@@ -260,7 +260,14 @@ function cloneState(st) {
  * 0: nothing changed, 1: changed, 2: changed in a way that could not be told before the answer, 3: what it changes
  * cannot be told here (the node is asked once the hub made it)
  */
+/**
+ * changes applied to the parents of a state in place (the other changes of parents make a new state): what
+ * childrenHeld read of a node is read again after one
+ */
+let parentsEdits = 0;
 function applyChange(st, c, hub, done) {
+    if (c.kind === 5 || c.kind === 6 || c.kind === 13 || c.kind === 20)
+        parentsEdits++;
     switch (c.kind) {
         case 1: {
             let rel = st.rels.get(c.relation);
@@ -1423,6 +1430,11 @@ function eachNode(fn) {
  */
 const kidsById = new Map();
 const kidsByNode = new WeakMap();
+/** each change of a set of kidsById / kidsByNode (a node in, a node out): what childrenHeld read is read again */
+const kidsVersion = new WeakMap();
+function kidsChanged(set) {
+    kidsVersion.set(set, (kidsVersion.get(set) || 0) + 1);
+}
 function linkKid(parent, child) {
     if (parent === 0)
         return;
@@ -1431,20 +1443,96 @@ function linkKid(parent, child) {
         const set = kidsById.get(key);
         if (set === undefined)
             kidsById.set(key, new Set([child]));
-        else
+        else if (!set.has(child)) {
             set.add(child);
+            kidsChanged(set);
+        }
     }
     else {
         const set = kidsByNode.get(key);
         if (set === undefined)
             kidsByNode.set(key, new Set([child]));
-        else
+        else if (!set.has(child)) {
             set.add(child);
+            kidsChanged(set);
+        }
     }
+}
+const heldReads = new WeakMap();
+function heldStillRight(read, byId, byNode) {
+    if (read.edits !== parentsEdits || read.byId !== byId || read.byNode !== byNode)
+        return false;
+    if (byId !== undefined && (kidsVersion.get(byId) || 0) !== read.byIdVersion)
+        return false;
+    if (byNode !== undefined && (kidsVersion.get(byNode) || 0) !== read.byNodeVersion)
+        return false;
+    const { nodes, gn, st, base, info } = read;
+    for (let i = 0; i < nodes.length; i++) {
+        const node = nodes[i];
+        const g = node._gn;
+        if (g !== gn[i] || (g !== undefined && (g.st !== st[i] || g.base !== base[i])) || node.info !== info[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+/**
+ * the nodes the program holds that have the node `home` as a parent in that relation (in any: relation undefined),
+ * as childrenHeld, and the same array again while they are the same: the caller can keep what it makes of it
+ */
+function childrenHeldKept(home, relation) {
+    const id = home._server_id;
+    const byId = isReal(id) ? kidsById.get(id) : undefined;
+    const byNode = kidsByNode.get(home);
+    let reads = heldReads.get(home);
+    const key = relation === undefined ? '\u0000' : relation;
+    const before = reads !== undefined ? reads.get(key) : undefined;
+    if (before !== undefined && heldStillRight(before, byId, byNode))
+        return before.kids;
+    const kids = childrenHeld(home, relation);
+    const read = {
+        edits: parentsEdits, byId, byIdVersion: byId !== undefined ? kidsVersion.get(byId) || 0 : 0,
+        byNode, byNodeVersion: byNode !== undefined ? kidsVersion.get(byNode) || 0 : 0,
+        nodes: [], gn: [], st: [], base: [], info: [], kids,
+    };
+    const note = (node) => {
+        const g = node._gn;
+        read.nodes.push(node);
+        read.gn.push(g);
+        read.st.push(g !== undefined ? g.st : undefined);
+        read.base.push(g !== undefined ? g.base : null);
+        read.info.push(node.info);
+    };
+    if (byId !== undefined)
+        byId.forEach(note);
+    if (byNode !== undefined)
+        byNode.forEach(note);
+    if (reads === undefined)
+        heldReads.set(home, (reads = new Map()));
+    reads.set(key, read);
+    return kids;
+}
+/**
+ * at least as many as the nodes childrenHeld(home) can give (the nodes that had `home` as a parent, some no longer):
+ * a program that wants every child of a relation knows from it at once that it does not hold them all
+ */
+function childrenHeldAtMost(home) {
+    var _a, _b, _c, _d;
+    let n = 0;
+    const id = typeof home === 'number' ? home : home._server_id;
+    if (isReal(id))
+        n += (_b = (_a = kidsById.get(id)) === null || _a === void 0 ? void 0 : _a.size) !== null && _b !== void 0 ? _b : 0;
+    const node = typeof home === 'number' ? FileSystem_1.FileSystem._models.get(home) : home;
+    if (node instanceof HubNode)
+        n += (_d = (_c = kidsByNode.get(node)) === null || _c === void 0 ? void 0 : _c.size) !== null && _d !== void 0 ? _d : 0;
+    return n;
 }
 /** the nodes the program holds that have the node `home` as a parent (in that relation, or in any) */
 function childrenHeld(home, relation) {
     const out = [];
+    // (a node can be in both sets: a new node that the hub has since. A Set, not out.indexOf: a node of thousands of
+    // children held read for each of them made a preload of a SpinalWall API minutes long)
+    const taken = new Set();
     const read = (set) => {
         if (set === undefined)
             return;
@@ -1467,10 +1555,14 @@ function childrenHeld(home, relation) {
                 look(g.st);
                 look(g.base);
             }
-            if (!any)
+            if (!any) {
                 set.delete(node);
-            else if (fits && out.indexOf(node) < 0)
+                kidsChanged(set);
+            }
+            else if (fits && !taken.has(node)) {
+                taken.add(node);
                 out.push(node);
+            }
         });
     };
     const id = typeof home === 'number' ? home : home._server_id;
@@ -2563,6 +2655,8 @@ exports.nodeInternals = {
     children,
     byStaticId,
     childrenHeld,
+    childrenHeldAtMost,
+    childrenHeldKept,
     /** called with each node the hub sends whole, once it is taken (the graph library loads its contexts) */
     /** no change of links is waiting to leave nor waiting for its answer (those of a node the hub does not have yet,
      * and that nothing sent names, wait with the node: they are not counted) */

@@ -477,7 +477,14 @@ function cloneState(st: State): State {
  * 0: nothing changed, 1: changed, 2: changed in a way that could not be told before the answer, 3: what it changes
  * cannot be told here (the node is asked once the hub made it)
  */
+/**
+ * changes applied to the parents of a state in place (the other changes of parents make a new state): what
+ * childrenHeld read of a node is read again after one
+ */
+let parentsEdits = 0;
+
 function applyChange(st: State, c: Change, hub: boolean, done?: number): number {
+  if (c.kind === 5 || c.kind === 6 || c.kind === 13 || c.kind === 20) parentsEdits++;
   switch (c.kind) {
     case 1: {
       let rel = st.rels.get(c.relation);
@@ -1580,23 +1587,121 @@ function eachNode(fn: (node: HubNode) => void): void {
 const kidsById = new Map<number, Set<HubNode>>();
 const kidsByNode = new WeakMap<HubNode, Set<HubNode>>();
 
+/** each change of a set of kidsById / kidsByNode (a node in, a node out): what childrenHeld read is read again */
+const kidsVersion = new WeakMap<Set<HubNode>, number>();
+function kidsChanged(set: Set<HubNode>): void {
+  kidsVersion.set(set, (kidsVersion.get(set) || 0) + 1);
+}
+
 function linkKid(parent: Ref | 0, child: HubNode): void {
   if (parent === 0) return;
   const key = norm(parent);
   if (typeof key === 'number') {
     const set = kidsById.get(key);
     if (set === undefined) kidsById.set(key, new Set([child]));
-    else set.add(child);
+    else if (!set.has(child)) {
+      set.add(child);
+      kidsChanged(set);
+    }
   } else {
     const set = kidsByNode.get(key as HubNode);
     if (set === undefined) kidsByNode.set(key as HubNode, new Set([child]));
-    else set.add(child);
+    else if (!set.has(child)) {
+      set.add(child);
+      kidsChanged(set);
+    }
   }
+}
+
+/**
+ * What childrenHeld read of a node for a relation, kept while it holds: the same sets, unchanged, no change of parents
+ * made in place since, and each node read with the same states (a state that changes is a new one). The graph
+ * service asks the ids of the children of a node for each ref it fills: thousands of times the same nodes in the
+ * preload of a SpinalWall API, each read some milliseconds for a node of thousands of children held.
+ */
+interface HeldRead {
+  edits: number;
+  byId: Set<HubNode> | undefined;
+  byIdVersion: number;
+  byNode: Set<HubNode> | undefined;
+  byNodeVersion: number;
+  /** every node of the sets, and what it was read with: its data, state, base, info */
+  nodes: HubNode[];
+  gn: NodeData[];
+  st: State[];
+  base: (State | null)[];
+  info: any[];
+  kids: HubNode[];
+}
+const heldReads = new WeakMap<HubNode, Map<string, HeldRead>>();
+
+function heldStillRight(read: HeldRead, byId: Set<HubNode> | undefined, byNode: Set<HubNode> | undefined): boolean {
+  if (read.edits !== parentsEdits || read.byId !== byId || read.byNode !== byNode) return false;
+  if (byId !== undefined && (kidsVersion.get(byId) || 0) !== read.byIdVersion) return false;
+  if (byNode !== undefined && (kidsVersion.get(byNode) || 0) !== read.byNodeVersion) return false;
+  const { nodes, gn, st, base, info } = read;
+  for (let i = 0; i < nodes.length; i++) {
+    const node = nodes[i];
+    const g = node._gn;
+    if (g !== gn[i] || (g !== undefined && (g.st !== st[i] || g.base !== base[i])) || (node as any).info !== info[i]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * the nodes the program holds that have the node `home` as a parent in that relation (in any: relation undefined),
+ * as childrenHeld, and the same array again while they are the same: the caller can keep what it makes of it
+ */
+function childrenHeldKept(home: HubNode, relation?: string): HubNode[] {
+  const id = home._server_id;
+  const byId = isReal(id) ? kidsById.get(id) : undefined;
+  const byNode = kidsByNode.get(home);
+  let reads = heldReads.get(home);
+  const key = relation === undefined ? '\u0000' : relation;
+  const before = reads !== undefined ? reads.get(key) : undefined;
+  if (before !== undefined && heldStillRight(before, byId, byNode)) return before.kids;
+  const kids = childrenHeld(home, relation);
+  const read: HeldRead = {
+    edits: parentsEdits, byId, byIdVersion: byId !== undefined ? kidsVersion.get(byId) || 0 : 0,
+    byNode, byNodeVersion: byNode !== undefined ? kidsVersion.get(byNode) || 0 : 0,
+    nodes: [], gn: [], st: [], base: [], info: [], kids,
+  };
+  const note = (node: HubNode): void => {
+    const g = node._gn;
+    read.nodes.push(node);
+    read.gn.push(g);
+    read.st.push(g !== undefined ? g.st : (undefined as any));
+    read.base.push(g !== undefined ? g.base : null);
+    read.info.push((node as any).info);
+  };
+  if (byId !== undefined) byId.forEach(note);
+  if (byNode !== undefined) byNode.forEach(note);
+  if (reads === undefined) heldReads.set(home, (reads = new Map()));
+  reads.set(key, read);
+  return kids;
+}
+
+/**
+ * at least as many as the nodes childrenHeld(home) can give (the nodes that had `home` as a parent, some no longer):
+ * a program that wants every child of a relation knows from it at once that it does not hold them all
+ */
+function childrenHeldAtMost(home: Ref): number {
+  let n = 0;
+  const id = typeof home === 'number' ? home : home._server_id;
+  if (isReal(id)) n += kidsById.get(id)?.size ?? 0;
+  const node = typeof home === 'number' ? FileSystem._models.get(home) : home;
+  if (node instanceof HubNode) n += kidsByNode.get(node)?.size ?? 0;
+  return n;
 }
 
 /** the nodes the program holds that have the node `home` as a parent (in that relation, or in any) */
 function childrenHeld(home: Ref, relation?: string): HubNode[] {
   const out: HubNode[] = [];
+  // (a node can be in both sets: a new node that the hub has since. A Set, not out.indexOf: a node of thousands of
+  // children held read for each of them made a preload of a SpinalWall API minutes long)
+  const taken = new Set<HubNode>();
   const read = (set: Set<HubNode> | undefined): void => {
     if (set === undefined) return;
     set.forEach((node) => {
@@ -1615,8 +1720,13 @@ function childrenHeld(home: Ref, relation?: string): HubNode[] {
         look(g.st);
         look(g.base);
       }
-      if (!any) set.delete(node);
-      else if (fits && out.indexOf(node) < 0) out.push(node);
+      if (!any) {
+        set.delete(node);
+        kidsChanged(set);
+      } else if (fits && !taken.has(node)) {
+        taken.add(node);
+        out.push(node);
+      }
     });
   };
   const id = typeof home === 'number' ? home : home._server_id;
@@ -2595,6 +2705,8 @@ export const nodeInternals = {
   children,
   byStaticId,
   childrenHeld,
+  childrenHeldAtMost,
+  childrenHeldKept,
   /** called with each node the hub sends whole, once it is taken (the graph library loads its contexts) */
   /** no change of links is waiting to leave nor waiting for its answer (those of a node the hub does not have yet,
    * and that nothing sent names, wait with the node: they are not counted) */

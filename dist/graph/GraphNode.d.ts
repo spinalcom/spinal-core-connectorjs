@@ -342,6 +342,16 @@ declare class NodeQueue extends Model {
 }
 /** the text of info.id of a node the program holds; undefined when it does not hold it */
 declare function staticIdOf(ref: Ref): string | undefined;
+/**
+ * the nodes the program holds that have the node `home` as a parent in that relation (in any: relation undefined),
+ * as childrenHeld, and the same array again while they are the same: the caller can keep what it makes of it
+ */
+declare function childrenHeldKept(home: HubNode, relation?: string): HubNode[];
+/**
+ * at least as many as the nodes childrenHeld(home) can give (the nodes that had `home` as a parent, some no longer):
+ * a program that wants every child of a relation knows from it at once that it does not hold them all
+ */
+declare function childrenHeldAtMost(home: Ref): number;
 /** the nodes the program holds that have the node `home` as a parent (in that relation, or in any) */
 declare function childrenHeld(home: Ref, relation?: string): HubNode[];
 /**
@@ -422,6 +432,8 @@ export declare const nodeInternals: {
     children: typeof children;
     byStaticId: typeof byStaticId;
     childrenHeld: typeof childrenHeld;
+    childrenHeldAtMost: typeof childrenHeldAtMost;
+    childrenHeldKept: typeof childrenHeldKept;
     /** called with each node the hub sends whole, once it is taken (the graph library loads its contexts) */
     /** no change of links is waiting to leave nor waiting for its answer (those of a node the hub does not have yet,
      * and that nothing sent names, wait with the node: they are not counted) */

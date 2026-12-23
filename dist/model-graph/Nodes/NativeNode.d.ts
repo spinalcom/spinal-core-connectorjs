@@ -27,10 +27,6 @@ export declare function nodeBelongsToContext(node: Node, context: any): boolean;
 export declare function ensureContextsLoaded(nodes: any | any[]): Promise<void>;
 /** the relation object of a name of a node (one object per relation, kept with the node) */
 export declare function relationOf(node: Node, name: string): NativeRelation;
-/**
- * A relation of a node kept by the hub in the node: the methods of the relation classes (SpinalRelationRef / LstPtr
- * / PtrLst / LstPtrLst), over the commands of the hub. It is a SpinalRelationPtrLst for `instanceof`.
- */
 export declare class NativeRelation {
     _node: Node;
     _name: string;

@@ -288,3 +288,41 @@ function suite(kind) {
 suite('classic');
 suite('native');
 suite('converted');
+
+// The ids of a long relation (past what a node lists) asked again and again with many of its children held: what the
+// graph service does for each ref it fills (getInfo), thousands of times in the preload of a SpinalWall API. Each ask
+// read every child held, with a list search (n² for n held): 3,000 held made each ask some milliseconds, the preload
+// of a real twin minutes long. Now what was read is kept while it holds.
+describe('the ids of a long relation asked again and again', { skip: skipBefore('4.7.0'), timeout: 600000 }, () => {
+  const N = 3000;
+  const CALLS = 3000;
+  let dir, hub, got;
+  before(async () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'model-graph-held-'));
+    hub = new Hub(dir, await freePort(), await freePort());
+    await hub.start({}, ['--graph-list-max', String(LIST_MAX), '--graph-native']);
+    const built = await run(hub, 'heldBuild', { n: N });
+    assert.equal(built.refused, 0);
+    got = await run(hub, 'heldRead', { n: N, calls: CALLS });
+  });
+  after(async () => {
+    if (hub) await hub.stop();
+    if (dir) fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('answers at once, without the hub, whatever the program holds', () => {
+    assert.equal(got.layout, 'native');
+    assert.equal(got.listed, false);
+    assert.equal(got.none.answer, 'children-not-listed');
+    assert.equal(got.someHeld.held, N / 2);
+    assert.equal(got.someHeld.answer, 'children-not-listed');
+    assert.equal(got.allHeld.held, N);
+    assert.equal(got.allHeld.answer, N);
+    for (const ask of [got.none, got.someHeld, got.allHeld]) {
+      assert.equal(ask.requests, 0);
+      // (3,000 asks, hub 4.7.0 in the test container of the laptop: 2.10.0 took 1.6 s with half held and 9.6 s with
+      // all; now 15 ms and 170 ms)
+      assert.ok(ask.ms < 1000, `${CALLS} asks took ${ask.ms.toFixed(0)} ms`);
+    }
+  });
+});

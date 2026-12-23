@@ -318,6 +318,54 @@ const scenarios = {
     return { graph: graph.constructor.name, layout: graph.getLayout(), contexts: names(contexts), floors: names(await building.getChildren('hasFloor')),
       notes: names(await building.getChildren('hasNote')), addedLayout: added.getLayout(), refused: refused.length };
   },
+
+  /** a node of arg.n children (PtrLst), alone at /__users__/admin/held */
+  async heldBuild() {
+    const conn = spinalCore.connect(url);
+    await mg.graphReady(conn);
+    const many = new SpinalNode('many', 'geographicFloor');
+    for (let i = 0; i < arg.n; i++) await many.addChild(new SpinalNode(`kid${i}`, 'geographicRoom'), 'hasRoom', 'PtrLst');
+    await store(conn, many, '/__users__/admin/held');
+    const refused = await flushed();
+    return { layout: mg.graphLayout(), refused: refused.length };
+  },
+
+  /**
+   * the ids of the children asked arg.calls times (as the graph service does for each ref it fills), with half of
+   * the children held, then all: time taken and hub requests sent while asking
+   */
+  async heldRead() {
+    const { HubConnection } = require('../dist/FileSystem/HubConnection');
+    let requests = 0;
+    const request = HubConnection.prototype.request;
+    HubConnection.prototype.request = function (...args) {
+      requests++;
+      return request.apply(this, args);
+    };
+    const conn = spinalCore.connect(url);
+    await mg.graphReady(conn);
+    const many = await spinalCore.load(conn, '/__users__/admin/held');
+    const rel = many._getRelation('hasRoom');
+    const ask = () => {
+      const before = requests;
+      const start = process.hrtime.bigint();
+      let answer;
+      for (let i = 0; i < arg.calls; i++) {
+        try {
+          answer = many.getChildrenIds().length;
+        } catch (error) {
+          answer = error.code;
+        }
+      }
+      return { answer, ms: Number(process.hrtime.bigint() - start) / 1e6, requests: requests - before };
+    };
+    const none = ask();
+    const half = await rel.getChildren(arg.n / 2);
+    const someHeld = { ...ask(), held: half.length };
+    const all = await many.getChildren('hasRoom');
+    const allHeld = { ...ask(), held: all.length };
+    return { layout: many.getLayout(), listed: rel.isListed(), none, someHeld, allHeld };
+  },
 };
 
 (async () => {
