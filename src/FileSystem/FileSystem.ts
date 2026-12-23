@@ -57,6 +57,7 @@ import {
 import { CommandWriter, type RequestFormat } from './HubCommands';
 
 import axios, { AxiosInstance } from 'axios';
+import { effectiveTls, hubHttpAgent, hubHttpsAgent, type IHubTlsOptions } from '../Utils/hubTls';
 import { SpinalEventEmitter } from '../Utils/SpinalEventEmitter';
 import { debounced, type IDebounced } from '../Utils/debounced';
 
@@ -417,6 +418,23 @@ export class FileSystem {
    * @memberof FileSystem
    */
   public static confirm_close: boolean = true;
+  /**
+   * Node : the client certificate (and its key) the connections to the hub present, and the authorities the
+   * certificate of the hub is checked against, as PEM files : for a hub with native TLS asking for one
+   * (`--tls-client-cert optional|required`). Used by every connection that has none of its own (spinalCore.connect
+   * options) and by the account commands (auth, createSession, SpinalUserManager). Undefined : SPINAL_TLS_CERT,
+   * SPINAL_TLS_KEY, SPINAL_TLS_CA (and SPINAL_TLS_PASSPHRASE) from the environment, if set. The files are read
+   * again when they change (see tls_check_interval). Browsers present their own certificates : not used there.
+   * @static
+   * @type {(IHubTlsOptions | undefined)}
+   */
+  public static tls: IHubTlsOptions | undefined = undefined;
+  /**
+   * ms between two checks of the TLS files (their date) : a renewed certificate is used by the next connections
+   * @static
+   * @default 1000
+   */
+  public static tls_check_interval: number = 1000;
   // files sent to the hub (PUT) and not answered yet
   static _uploads_in_flight: number = 0;
   private static _close_watched: boolean = false;
@@ -635,6 +653,8 @@ export class FileSystem {
   public _num_inst: number;
   static _in_mk_chan_eval = false;
   _axiosInst: AxiosInstance;
+  /** the TLS files of this connection (spinalCore.connect options), else FileSystem.tls / the environment */
+  _tls: IHubTlsOptions | undefined;
   /**
    * the connection to the hub : sending, long poll, reconnection
    * @type {HubConnection}
@@ -904,8 +924,10 @@ export class FileSystem {
     password,
     sessionId,
     accessToken,
+    tls,
   }: IOptionFileSystem) {
     this._protocol = protocol ? protocol : 'http:';
+    this._tls = tls;
     this._url = url;
     this._port = port;
     this._home_dir = home_dir;
@@ -938,10 +960,36 @@ export class FileSystem {
       maxContentLength: Infinity,
       ...FileSystem._get_keep_alive_agents(),
     });
+    if (FileSystem.CONNECTOR_TYPE === 'Node') {
+      // the client certificate of the moment (read again when its files change) on every request of this connection
+      // (session, long poll, files) : https only, a plain http hub is not affected
+      this._axiosInst.interceptors.request.use((config) => {
+        try {
+          const agent = this._https_agent();
+          if (agent) config.httpsAgent = agent;
+        } catch (error) {
+          if (/^https:/.test(this._protocol) || /^https:/.test(String(config.url || ''))) throw error;
+        }
+        return config;
+      });
+    }
     // the credentials open a new session when the hub restarts
     this._hub = new HubConnection(this, userid, password);
 
     this.make_channel_loop();
+  }
+
+  /**
+   * the https.Agent of the requests of this connection (Node) : keep-alive, with the client certificate and the
+   * authorities of its TLS files (read again when they change). Throws when its TLS files can't be read.
+   */
+  _https_agent(): any {
+    return hubHttpsAgent(this._tls_files());
+  }
+
+  /** the TLS files of this connection : its own, else FileSystem.tls, else the environment */
+  _tls_files(): IHubTlsOptions | undefined {
+    return effectiveTls(this._tls, FileSystem.tls);
   }
 
   /**
@@ -958,24 +1006,16 @@ export class FileSystem {
   } {
     if (FileSystem.CONNECTOR_TYPE !== 'Node') return {};
     if (!FileSystem._httpAgent) {
-      // the long-poll holds one socket for ~30s, so keep the pool generous to
-      // avoid head-of-line blocking between the channel GET and write POSTs.
-      const agentOpts = {
-        keepAlive: true,
-        keepAliveMsecs: 30000,
-        maxSockets: 64,
-        maxFreeSockets: 16,
-        // an idle connection is closed before the hub closes it (after 3 minutes) : a request sent on it as
-        // the hub closes it gets no answer (socket hang up)
-        timeout: 60000,
-      };
-      const http = require('http');
-      const https = require('https');
-      // empty in a bundle for the browser (the "browser" field of package.json),
-      // where a page may define window.global
-      if (typeof http.Agent !== 'function') return {};
-      FileSystem._httpAgent = new http.Agent(agentOpts);
-      FileSystem._httpsAgent = new https.Agent(agentOpts);
+      // the long-poll holds one socket for ~30s, so keep the pool generous to avoid head-of-line blocking between
+      // the channel GET and write POSTs ; an idle connection is closed before the hub closes it (after 3 minutes) :
+      // a request sent on it as the hub closes it gets no answer (socket hang up). See hubTls.
+      // empty in a bundle for the browser (the "browser" field of package.json), where a page may define
+      // window.global
+      const httpAgent = hubHttpAgent();
+      if (!httpAgent) return {};
+      FileSystem._httpAgent = httpAgent;
+      // without a client certificate ; the requests of a connection get theirs from _https_agent
+      FileSystem._httpsAgent = hubHttpsAgent(undefined);
     }
     return {
       httpAgent: FileSystem._httpAgent,

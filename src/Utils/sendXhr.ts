@@ -24,6 +24,7 @@
 
 import { FileSystem } from '../FileSystem/FileSystem';
 import { parseHubUrl } from './parseHubUrl';
+import { effectiveTls, hubHttpsAgent } from './hubTls';
 
 export type HTTP_METHOD = 'GET' | 'POST';
 
@@ -58,6 +59,15 @@ export function sendXhr(
   }
   return new Promise((resolve, reject): void => {
     const xhr_object = FileSystem._my_xml_http_request();
+    // Node (xhr2) : the client certificate of FileSystem.tls / SPINAL_TLS_* (a hub with native TLS asking for one)
+    if (FileSystem.CONNECTOR_TYPE === 'Node' && /^https:/.test(path) && typeof xhr_object.nodejsSet === 'function') {
+      try {
+        xhr_object.nodejsSet({ httpsAgent: hubHttpsAgent(effectiveTls(undefined, FileSystem.tls)) });
+      } catch (error) {
+        console.error(`[hub] ${(error as any)?.message || error}`);
+        return reject(0);
+      }
+    }
     xhr_object.open(httpMethod, path, true);
     xhr_object.onreadystatechange = function (): void {
       if (this.readyState === 4 && this.status === 200) {

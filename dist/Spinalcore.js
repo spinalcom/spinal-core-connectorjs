@@ -33,10 +33,11 @@ class spinalCore {
      * @static
      * @param {(URL | string)} options
      * @param {string} [accessToken]
+     * @param {IConnectOptions} [settings] tls : the client certificate (Node)
      * @return {*}  {FileSystem}
      * @memberof spinalCore
      */
-    static connect(options, accessToken) {
+    static connect(options, accessToken, settings) {
         const parsedOpt = typeof options === 'string' ? (0, parseHubUrl_1.parseHubUrl)(options) : options;
         if (parsedOpt.pathname.slice(-1)[0] !== '/') {
             parsedOpt.pathname += '/';
@@ -49,6 +50,7 @@ class spinalCore {
             userid: parsedOpt.username,
             password: parsedOpt.password,
             accessToken,
+            ...(settings && settings.tls ? { tls: settings.tls } : {}),
         };
         return new FileSystem_1.FileSystem(opt);
     }
@@ -57,10 +59,11 @@ class spinalCore {
      * @param {(URL | string)} options
      * @param {number} sessionId
      * @param {string} [accessToken]
+     * @param {IConnectOptions} [settings] tls : the client certificate (Node)
      * @return {*}  {FileSystem}
      * @memberof spinalCore
      */
-    static connectWithSessionId(options, sessionId, accessToken) {
+    static connectWithSessionId(options, sessionId, accessToken, settings) {
         const parsedOpt = typeof options === 'string' ? (0, parseHubUrl_1.parseHubUrl)(options) : options;
         if (parsedOpt.pathname.slice(-1)[0] !== '/') {
             parsedOpt.pathname += '/';
@@ -72,6 +75,7 @@ class spinalCore {
             port: parsedOpt.port,
             sessionId,
             accessToken,
+            ...(settings && settings.tls ? { tls: settings.tls } : {}),
         };
         return new FileSystem_1.FileSystem(opt);
     }

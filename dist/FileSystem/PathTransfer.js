@@ -181,7 +181,7 @@ function nodePut(fs, url, headers, file, signal, onSent) {
             settled = true;
             reject(error);
         };
-        const req = lib.request(url, { method: 'PUT', headers: all, agent: secure ? FileSystem_1.FileSystem._httpsAgent : FileSystem_1.FileSystem._httpAgent }, (res) => {
+        const req = lib.request(url, { method: 'PUT', headers: all, agent: secure ? fs._https_agent() : FileSystem_1.FileSystem._httpAgent }, (res) => {
             const chunks = [];
             res.on('data', (chunk) => {
                 chunks.push(chunk);

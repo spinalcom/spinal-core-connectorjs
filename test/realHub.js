@@ -58,13 +58,14 @@ class Hub {
   constructor(dir, port, binaryPort) {
     Object.assign(this, { dir, port, binaryPort, password: Math.random().toString(36).slice(2, 14), proc: null });
   }
-  /** args: more options of the hub, after the usual ones */
-  async start(env = {}, args = []) {
+  /** args: more options of the hub, after the usual ones (this.args when set: the TLS tests) */
+  async start(env = {}, args = this.args || []) {
     fs.mkdirSync(path.join(this.dir, 'memory'), { recursive: true });
     fs.mkdirSync(path.join(this.dir, 'html'), { recursive: true });
     // its output kept: why it did not start is in the error (bug hunt 2026-12-19, round 8)
     const log = fs.openSync(path.join(this.dir, 'hub.log'), 'a');
-    this.proc = spawn(hubBinary, ['-b', 'html', '--db-file', 'memory/dump.db', '--db-dir', 'memory/data.db',
+    // this.binary: another hub than SPINALHUB_BIN (SPINALHUB_TLS_BIN)
+    this.proc = spawn(this.binary || hubBinary, ['-b', 'html', '--db-file', 'memory/dump.db', '--db-dir', 'memory/data.db',
       '-p', String(this.port), '-q', String(this.binaryPort), '-t', '2', '-x', this.password,
       '-w', `${this.password}-root`, '-r', `${this.password}-user`, '-d', '*/2 * * * * *', ...args],
       { cwd: this.dir, stdio: ['ignore', log, log], env: { ...process.env, ...env } });

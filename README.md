@@ -82,6 +82,34 @@ FileSystem.send_max_delay = 100;        // ms a command waits at most while comm
 FileSystem.send_asks_now = true;        // a load, a search, a read leave after the current task; false: after send_delay (as before 2.8.2)
 ```
 
+## Client certificates (Node, next version after 2.10.2)
+
+A hub with native TLS (SpinalHub `--tls-cert`, alpha line, next version after 4.8.0) may ask for a client
+certificate (`--tls-client-cert optional` or `required`, with `--tls-ca`). A Node program presents one, as PEM
+files :
+
+```ts
+spinalCore.connect(`https://${user}:${password}@hub.example:8443/`, undefined, {
+  tls: { cert: '/etc/organ/cert.pem', key: '/etc/organ/key.pem', ca: '/etc/organ/ca.pem' },
+});
+FileSystem.tls = { cert, key, ca, passphrase }; // every connection without its own, and the account commands
+FileSystem.tls_check_interval = 1000;          // ms between two checks of the files
+```
+
+or `SPINAL_TLS_CERT`, `SPINAL_TLS_KEY`, `SPINAL_TLS_CA` (and `SPINAL_TLS_PASSPHRASE`) in the environment, read when
+neither is set. `ca` : the authorities the certificate of the hub is checked against, instead of the ones of the
+system (a private authority). The certificate goes with every request of the connector to the hub : the session and
+the long poll, the files of the Paths, the account commands (`spinalCore.auth`, `createSession`, `SpinalUserManager`,
+with `FileSystem.tls` or the environment). A hub with `--tls-cert` and no client certificate asked needs only `ca`
+(or `NODE_EXTRA_CA_CERTS`), as any HTTPS server of a private authority.
+
+The files are read again when they change (their date, size or inode, checked at most every
+`tls_check_interval` ms) : a short-lived certificate renewed in place is used by the next connections, without
+restarting the program ; the connections open keep the certificate they started with, which the hub accepted. Files
+that can't be used (a key of another certificate, a key written before its certificate) keep the previous ones, with
+one line in the logs ; at the start, the requests fail and are tried again, said by `getConnectionStatus().lastError`.
+The logs name the files, never their contents. Browsers present the certificates of the browser : nothing to set.
+
 ## Files (Path models)
 
 A `Path` holds a file stored next to the database of the hub. It is sent once

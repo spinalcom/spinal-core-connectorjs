@@ -26,6 +26,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.sendXhr = sendXhr;
 const FileSystem_1 = require("../FileSystem/FileSystem");
 const parseHubUrl_1 = require("./parseHubUrl");
+const hubTls_1 = require("./hubTls");
 function sendXhr(options, command, httpMethod, header, body) {
     let path = '';
     const parsedOpt = typeof options === 'string' ? (0, parseHubUrl_1.parseHubUrl)(options) : options;
@@ -39,6 +40,16 @@ function sendXhr(options, command, httpMethod, header, body) {
     }
     return new Promise((resolve, reject) => {
         const xhr_object = FileSystem_1.FileSystem._my_xml_http_request();
+        // Node (xhr2) : the client certificate of FileSystem.tls / SPINAL_TLS_* (a hub with native TLS asking for one)
+        if (FileSystem_1.FileSystem.CONNECTOR_TYPE === 'Node' && /^https:/.test(path) && typeof xhr_object.nodejsSet === 'function') {
+            try {
+                xhr_object.nodejsSet({ httpsAgent: (0, hubTls_1.hubHttpsAgent)((0, hubTls_1.effectiveTls)(undefined, FileSystem_1.FileSystem.tls)) });
+            }
+            catch (error) {
+                console.error(`[hub] ${(error === null || error === void 0 ? void 0 : error.message) || error}`);
+                return reject(0);
+            }
+        }
         xhr_object.open(httpMethod, path, true);
         xhr_object.onreadystatechange = function () {
             if (this.readyState === 4 && this.status === 200) {

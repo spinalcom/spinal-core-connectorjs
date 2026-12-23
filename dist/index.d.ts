@@ -22,6 +22,7 @@ export * from './interfaces/IFlatModelMap';
 export * from './interfaces/IFsData';
 export * from './interfaces/INewDomElementParam';
 export * from './interfaces/IOptionFilesystem';
+export type { IHubTlsOptions } from './Utils/hubTls';
 export * from './interfaces/ISpinalModels';
 export * from './interfaces/IStateMap';
 export * from './interfaces/SpinalCallBackError';

@@ -1,6 +1,6 @@
 # Changelog
 
-## Not released (opt/ts7-conn-alpha)
+## Not released (opt/settled, opt/kidscb, opt/ts7-conn-alpha, opt/tls-conn-alpha)
 
 - **The long retention of the time series** (SpinalHub 4.8.0 alpha naming `timeseries-batch`: buckets past 31 days,
   the rule of a series, B). See the README, "Time series kept for long by the hub".
@@ -21,8 +21,6 @@
 - Tests: `test/timeseriesLong.test.js` (no hub), `test/timeseriesLongHub.test.js` (a hub of stage 2, or the typed
   refusals on an older one), `test/timeseriesReducedHub.test.js` (the reduced past read back against what was sent,
   the hub's test clock).
-
-## Not released (opt/settled, opt/kidscb)
 
 - **`graphSettled()` returns at once when the program has no connection** (none opened yet, or every one closed:
   `FileSystem.close()`). Nothing can leave or be answered then; it used to wait for ever on the changes of links of
@@ -51,6 +49,14 @@
 - Tests: `test/graphNode.test.js` ("onChildren and onParents", and the fuzz now checks the events of every node it
   follows end equal to the node), `test/modelGraph.test.js` ("SpinalNode.onChildren", both layouts),
   `test/graphNodeHub.test.js` (two programs, listed and not, a refusal, a restart of the hub).
+
+- **Client certificates (Node) for a hub serving HTTPS itself** (SpinalHub `--tls-cert`, alpha line after 4.8.0,
+  with `--tls-client-cert optional|required`): `spinalCore.connect(url, token, { tls: { cert, key, ca, passphrase } })`,
+  `FileSystem.tls`, or `SPINAL_TLS_CERT` / `_KEY` / `_CA` / `_PASSPHRASE`. Every request to the hub presents it (session,
+  long poll, files of the Paths, account commands); the files are read again when they change, so a renewed
+  certificate is used without a restart. Plain http hubs and browsers: nothing changes. README "Client certificates".
+- Tests: `test/mtls.test.js` (needs `SPINALHUB_TLS_BIN`, a hub with native TLS; certificates made by `openssl` at run
+  time).
 
 ## 2.10.2 (2026-12-23)
 

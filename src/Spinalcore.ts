@@ -31,6 +31,7 @@ import type { IAuthResponse } from './interfaces/IAuthResponse';
 import type { ICreateSessionResponse } from './interfaces/ICreateSessionResponse';
 import type { IFileInfoOption } from './interfaces/IFileInfoOption';
 import type {
+  IConnectOptions,
   IOptionFileSystemWithSessionId,
   IOptionFileSystemWithUser,
 } from './interfaces/IOptionFilesystem';
@@ -51,12 +52,14 @@ export class spinalCore {
    * @static
    * @param {(URL | string)} options
    * @param {string} [accessToken]
+   * @param {IConnectOptions} [settings] tls : the client certificate (Node)
    * @return {*}  {FileSystem}
    * @memberof spinalCore
    */
   public static connect(
     options: URL | string,
-    accessToken?: string
+    accessToken?: string,
+    settings?: IConnectOptions
   ): FileSystem {
     const parsedOpt = typeof options === 'string' ? parseHubUrl(options) : options;
     if (parsedOpt.pathname.slice(-1)[0] !== '/') {
@@ -70,6 +73,7 @@ export class spinalCore {
       userid: parsedOpt.username,
       password: parsedOpt.password,
       accessToken,
+      ...(settings && settings.tls ? { tls: settings.tls } : {}),
     };
     return new FileSystem(opt);
   }
@@ -79,13 +83,15 @@ export class spinalCore {
    * @param {(URL | string)} options
    * @param {number} sessionId
    * @param {string} [accessToken]
+   * @param {IConnectOptions} [settings] tls : the client certificate (Node)
    * @return {*}  {FileSystem}
    * @memberof spinalCore
    */
   public static connectWithSessionId(
     options: URL | string,
     sessionId: number,
-    accessToken?: string
+    accessToken?: string,
+    settings?: IConnectOptions
   ): FileSystem {
     const parsedOpt = typeof options === 'string' ? parseHubUrl(options) : options;
     if (parsedOpt.pathname.slice(-1)[0] !== '/') {
@@ -98,6 +104,7 @@ export class spinalCore {
       port: parsedOpt.port,
       sessionId,
       accessToken,
+      ...(settings && settings.tls ? { tls: settings.tls } : {}),
     };
     return new FileSystem(opt);
   }
