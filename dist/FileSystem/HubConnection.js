@@ -442,7 +442,16 @@ class HubConnection {
                 : undefined;
         if (numberedAgain)
             protectFrom = resent.protectFrom;
-        const queued = alone ? resent.batch : fs._data_to_send;
+        let queued = alone ? resent.batch : fs._data_to_send;
+        // The first session of a program that loaded the graph entry point is opened alone. What the hub is comes with
+        // the answer (PowerBy: graph-node), and the requests ask for the nodes of a graph from then on: a load sent with
+        // the opening would be answered before, its nodes as models with their info only, their links unknown until
+        // their next change. What was queued with the opening leaves right after it (sessionOpened)
+        if (opening && !alone && FileSystem_1.FileSystem._graph !== undefined && fs._hub_version === null) {
+            const open = /^(?:U \S+ \S+ )?S \d+ /.exec(queued);
+            if (open !== null)
+                queued = open[0];
+        }
         fs._data_to_send = fs._data_to_send.slice(queued.length);
         // a session is opened in text (the version of the hub is not known yet)
         if (writer && opening) {

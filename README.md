@@ -383,7 +383,9 @@ floor.parentLinks();           // [{ relation: 'hasFloor', id: <server id of bui
 ```
 
 A program that does not load the entry point carries none of it (see the sizes below) and asks the hub for nothing
-more: it reads a node as a model with one attribute, `info`.
+more: it reads a node as a model with one attribute, `info`. A program that loads it opens its first session alone
+(one more request at the connection): what it loads at once, by path or by server id, leaves when the hub has said it
+knows the nodes, and comes as nodes.
 
 **What a node gives**, without a request: `info` (its only attribute), `nodeVersion()` (`undefined` while the hub has
 not confirmed the node in this session), `elementId()` and `hasElement()`, `contextIds()`, `parentLinks()`,
@@ -460,7 +462,7 @@ connector asks for nothing, every change above rejects with a `GraphError` whose
 classic nodes there, as before.
 
 Sizes, for an application bundled for a browser (esbuild, minified; gzip in brackets): the connector without the
-graph entry point 268.7 KB (95.2 KB), 6.2 KB (1.9 KB) more than 2.8.4; with it 303.1 KB (106.4 KB): the nodes cost
+graph entry point 268.8 KB (95.2 KB), 6.3 KB (1.9 KB) more than 2.8.4; with it 303.2 KB (106.5 KB): the nodes cost
 34.4 KB (11.3 KB) to the programs that use them. Details: SpinalHub docs/feature-graph-node.md.
 
 ## Models in memory

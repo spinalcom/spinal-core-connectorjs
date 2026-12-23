@@ -30,7 +30,7 @@
 //   node graphProgram.js <port> <password> [options as JSON]
 //
 // options: request_format (FileSystem.request_format), graph false (the graph entry point is not loaded: a program
-// of before)
+// of before), atOnce (a server id: the node is loaded in the same task as the connection)
 
 const readline = require('readline');
 const { spinalCore, FileSystem, Model } = require('..');
@@ -145,6 +145,12 @@ const commands = {
         traffic.received += data ? data.byteLength || data.length || 0 : 0;
         return response;
       });
+    }
+    // (atOnce: a node loaded by its server id in the same task as the connection, before the hub answered anything)
+    if (options.atOnce) {
+      const [node] = await conn.load_ptrs([options.atOnce]);
+      const isNode = !!graph && node instanceof GraphNode;
+      return { atOnce: { node: isNode, relations: isNode ? node.relationNames() : undefined, version: isNode ? node.nodeVersion() : undefined } };
     }
     return {};
   },

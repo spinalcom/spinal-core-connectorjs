@@ -97,7 +97,7 @@ describe('the nodes of a graph as models of a real hub', { skip, timeout: 900000
       },
     };
     programs.push(p);
-    await p.ask('connect');
+    p.opened = await p.ask('connect');
     return p;
   };
   const at = (name) => `/__users__/admin/${name}`;
@@ -279,6 +279,17 @@ describe('the nodes of a graph as models of a real hub', { skip, timeout: 900000
     assert.equal(w.stats.asked, 0, JSON.stringify(w.stats));
     assert.equal(w.stats.refused, 0);
     assert.equal(w.stats.acks, 10, 'an answer per command: the info of the six nodes, the four changes');
+  });
+
+  nodeIt('a node loaded by its id in the same task as the connection is a node of the hub, with its links', async () => {
+    const writer = await seed('first');
+    ok((await writer.ask('do', { changes: [['add', 'first', 'r', ['first-a']]] })).results, 'a child');
+    // (the session is opened alone: the load leaves once the hub said it knows the nodes)
+    const reader = await program({ atOnce: writer.root.sid });
+    assert.deepEqual(reader.opened.atOnce, { node: true, relations: ['r'], version: 0 });
+    // a program of before gets the model with its info, as it asks for nothing
+    const old = await program({ graph: false, atOnce: writer.root.sid });
+    assert.equal(old.opened.atOnce.node, false);
   });
 
   nodeIt('a follower receives the change of a node as an operation, not the node', async () => {

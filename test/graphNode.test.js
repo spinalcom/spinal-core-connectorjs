@@ -2679,6 +2679,37 @@ describe('the connection and a hub that names graph-node, or not', { timeout: 60
     assert.match(hub.commands(), /J \d+ 1 made-here /);
   });
 
+  it('the first session is opened alone: a load made at once leaves with the next request, which asks for the nodes', async () => {
+    hub = new FakeHub('list-delta graph-node graph-native');
+    await hub.start();
+    process.exit = () => undefined;
+    conn = spinalCore.connect(`http://168:pw@127.0.0.1:${hub.port}/`);
+    // (the load of a node by its id in the same task as the connection: the features of the hub are not known yet)
+    conn.send('l 1 500000 ', true);
+    assert.ok(await until(() => hub.requests.length >= 2, 10000), 'two requests');
+    assert.match(hub.requests[0].text, /^U 168 pw S \d+ E $/, 'the opening, alone');
+    assert.equal(hub.requests[0].headers['x-spinal-lists'], undefined);
+    assert.match(hub.requests[1].text, /^s fake-1 l 1 500000 E $/);
+    assert.equal(hub.requests[1].headers['x-spinal-lists'], 'delta,nodes');
+    assert.equal(hub.requests.length, 2);
+  });
+
+  it('a program without the graph entry point opens its session with its first loads, as before', async () => {
+    const saved = FileSystem._graph;
+    FileSystem._graph = undefined;
+    try {
+      hub = new FakeHub('list-delta graph-node graph-native');
+      await hub.start();
+      process.exit = () => undefined;
+      conn = spinalCore.connect(`http://168:pw@127.0.0.1:${hub.port}/`);
+      conn.send('l 1 500000 ', true);
+      assert.ok(await until(() => hub.requests.length >= 1, 10000));
+      assert.match(hub.requests[0].text, /^U 168 pw S \d+ l 1 500000 E $/);
+    } finally {
+      FileSystem._graph = saved;
+    }
+  });
+
   it('nodes alone when the changes of the lists are off', async () => {
     const before = FileSystem.list_delta;
     FileSystem.list_delta = false;
