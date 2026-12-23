@@ -102,7 +102,8 @@ export interface GraphHooks {
   nodeIds(fs: FileSystem, cb: number, status: number, ids: number[][]): void;
   /**
    * once an answer is applied: its node_acks (operation 30) in order, each [id, status, done, nodes] with nodes the
-   * (node, step) pairs flat
+   * (node, step) pairs flat; wholes: the nodes that same answer brought whole (operation 26), which are then the
+   * nodes of the hub after the commands of the request
    */
   acks(fs: FileSystem, acks: [id: number, status: number, done: number, nodes: number[]][], wholes?: number[]): void;
   /** the request that carried these commands (IFsData.nodeOps, as written) was answered, its answer applied */
