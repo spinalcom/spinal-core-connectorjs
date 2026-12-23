@@ -29,8 +29,8 @@
 //
 //   node graphProgram.js <port> <password> [options as JSON]
 //
-// options: list_max (graph.listMax, as --graph-list-max of the hub), request_format (FileSystem.request_format),
-// graph false (the graph entry point is not loaded: a program of before)
+// options: request_format (FileSystem.request_format), graph false (the graph entry point is not loaded: a program
+// of before)
 
 const readline = require('readline');
 const { spinalCore, FileSystem, Model } = require('..');
@@ -39,7 +39,6 @@ const [port, password, optionsText] = process.argv.slice(2);
 const options = JSON.parse(optionsText || '{}');
 if (options.request_format) FileSystem.request_format = options.request_format;
 const { GraphNode, graph } = options.graph === false ? {} : require('../graph');
-if (graph && options.list_max !== undefined) graph.listMax = options.list_max;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // what the hub sent for the nodes: whole nodes, operations (applied or not), answers to the commands

@@ -74,7 +74,11 @@ enum EventConnectorJS {
  * Without it the core asks the hub for none of it.
  */
 export interface GraphHooks {
-  /** operation 26: the whole node id of the hub, at version */
+  /**
+   * operation 26: the whole node id of the hub, at version. pushed: it came through the long poll; false: in the
+   * answer to a request, where the hub wrote it after the commands K of that request (they are written first).
+   * Returns false when the node was not taken (an older one than the node here)
+   */
   node(
     fs: FileSystem,
     id: number,
@@ -83,8 +87,9 @@ export interface GraphHooks {
     element: number,
     contexts: number[],
     parents: NodeParent[],
-    relations: NodeRelation[]
-  ): void;
+    relations: NodeRelation[],
+    pushed?: boolean
+  ): boolean | void;
   /** operation 27: the changes of one command, made on version - 1 of the node id */
   nodeOp(fs: FileSystem, id: number, version: number, changes: NodeChange[]): void;
   /** operation 28: the answer to M */
@@ -113,6 +118,8 @@ export interface GraphHooks {
    * the batch have forgotten their temporary id by then
    */
   dropped(ops: unknown[]): void;
+  /** the connection asked the hub again (Z) for the model id, that did not come: one more whole node to come */
+  askedAgain(fs: FileSystem, id: number): void;
 }
 
 /**
@@ -1735,9 +1742,10 @@ export class FileSystem {
         if (graph !== undefined) {
           target.node = (id, version, info, element, contexts, parents, relations) => {
             if (sent !== undefined) sent.push(id);
-            if (nodeWholes === undefined) nodeWholes = [];
-            nodeWholes.push(id);
-            graph.node(this, id, version, info, element, contexts, parents, relations);
+            if (graph.node(this, id, version, info, element, contexts, parents, relations, fromPush) !== false) {
+              if (nodeWholes === undefined) nodeWholes = [];
+              nodeWholes.push(id);
+            }
           };
           target.nodeOp = (id, version, changes) => graph.nodeOp(this, id, version, changes);
           target.nodeChildren = (cb, status, node, total, offset, children, staticIds) =>

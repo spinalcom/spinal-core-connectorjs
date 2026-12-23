@@ -97,9 +97,10 @@ export declare class HubConnection {
     writesListChanges(): boolean;
     /**
      * A change of the list id sent by the hub could not be applied (the list is not at the version the change was made
-     * on): the hub is asked for the whole list (Z), which comes through the long poll; asked again when it does not
+     * on): the hub is asked for the whole list (Z), which comes through the long poll; asked again when it does not.
+     * true: asked now; false: it is asked already (and has not come), or cannot be
      */
-    listStale(id: number): void;
+    listStale(id: number): boolean;
     /** the hub sent the list id whole */
     listWhole(id: number): void;
     private watchStaleLists;

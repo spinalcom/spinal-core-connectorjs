@@ -37,7 +37,7 @@ const path = require('path');
 const readline = require('readline');
 const { Hub, skip, sleep, freePort } = require('./realHub');
 
-/** children up to which the hub of these tests lists a relation (--graph-list-max), and the programs with it */
+/** children up to which the hub of these tests lists a relation (--graph-list-max) */
 const LIST_MAX = 16;
 
 /** the features the hub names (PowerBy) */
@@ -53,13 +53,15 @@ const hubFeatures = (port) =>
 describe('the nodes of a graph as models of a real hub', { skip, timeout: 900000 }, () => {
   let dir, hub;
   let nodes = false;
+  // the hub names graph-native from its start: it was started with --graph-native (or holds nodes already)
+  let native = false;
   let features = [];
   const programs = [];
   const hubArgs = ['--graph-list-max', String(LIST_MAX)];
 
   /** a program of its own: ask(cmd, args) resolves with its answer */
   const program = async (options = {}) => {
-    const proc = spawn(process.execPath, [path.join(__dirname, 'graphProgram.js'), hub.port, hub.password, JSON.stringify({ list_max: LIST_MAX, ...options })], {
+    const proc = spawn(process.execPath, [path.join(__dirname, 'graphProgram.js'), hub.port, hub.password, JSON.stringify(options)], {
       stdio: ['pipe', 'pipe', 'ignore'],
     });
     const waiting = new Map();
@@ -185,6 +187,7 @@ describe('the nodes of a graph as models of a real hub', { skip, timeout: 900000
     await hub.start();
     features = await hubFeatures(hub.port);
     nodes = features.includes('graph-node');
+    native = features.includes('graph-native');
     if (nodes) {
       // again with its limit of listed children (an older hub would not start with the option)
       await hub.stop();
@@ -241,11 +244,17 @@ describe('the nodes of a graph as models of a real hub', { skip, timeout: 900000
         ['element', 'one-a', 42],
       ],
     });
-    assert.deepEqual(made.results, [{ status: 0, done: 1 }, { status: 0, done: 3 }, { status: 0, done: 1 }, { status: 0, done: 0 }]);
+    assert.deepEqual(made.results.slice(0, 3), [{ status: 0, done: 1 }, { status: 0, done: 3 }, { status: 0, done: 1 }]);
+    assert.equal(made.results[3].status, 0);
     assert.equal(made.posts, 1, 'five new nodes, their info, an element and four commands: one request');
+    assert.equal(writer.root.native, native);
+    // nobody else follows these nodes: the hub counts no version, and names none in its answers
+    const alone = await writer.ask('state', { names: ['one', 'one-a'] });
+    assert.deepEqual([alone.nodes.one.version, alone.nodes['one-a'].version], [0, 0]);
+    assert.deepEqual([alone.stats.inStep, alone.stats.notInStep, alone.stats.asked], [0, 0, 0], JSON.stringify(alone.stats));
     const names = ['one', 'one-ctx', 'one-a', 'one-b', 'one-c', 'one-a1'];
     const reader = await follower('one');
-    assert.ok(reader.root.features.includes('graph-native'), `a hub that holds nodes names graph-native (${reader.root.features})`);
+    assert.equal(reader.root.features.includes('graph-native'), native, `graph-native is named from the start of the hub, or not (${reader.root.features})`);
     assert.deepEqual((await reader.ask('hold', { name: 'one', relation: 'hasChild' })).nodes, ['one-a', 'one-b', 'one-c']);
     assert.deepEqual((await reader.ask('hold', { name: 'one', relation: 'hasContext' })).nodes, ['one-ctx']);
     assert.deepEqual((await reader.ask('hold', { name: 'one-a' })).nodes, ['one-a1']);
@@ -362,6 +371,26 @@ describe('the nodes of a graph as models of a real hub', { skip, timeout: 900000
     assert.deepEqual(relationOf(end.hub, 'four', 'r').children, [id('four-a'), id('four-b'), id('four-c')]);
     assert.deepEqual(end.hub.nodes['four-c'].parents, [['other', id('four')], ['r', id('four')]]);
     assert.equal(end.hub.nodes.four.version, start.hub.nodes.four.version + 1, 'a refused command moves no version');
+    // a program that holds the node, refused by the hub (a child the hub does not have): the hub sends it the node
+    const held = await writer.ask('state', { names: ['four'] });
+    const gone = await writer.ask('do', { changes: [['add', 'four', 'r', [id('four') + 4000000]]] });
+    assert.deepEqual([gone.results[0].error.status, gone.results[0].error.local], [2, false], JSON.stringify(gone.results));
+    const sent = await converged(names, [writer], 'after a refusal by the hub');
+    assert.equal(sent.states[0].stats.refused, held.stats.refused + 1);
+    assert.equal(sent.states[0].stats.asked, held.stats.asked, 'the hub sends the node: not asked');
+    assert.ok(sent.states[0].stats.wholes > held.stats.wholes, 'the node came whole');
+    assert.deepEqual(relationOf(sent.states[0], 'four', 'r').children, [id('four-a'), id('four-b'), id('four-c')]);
+    // another node with the static id of a child of the relation: refused too (1), by the hub for a program that
+    // does not hold the relation
+    const maker = await program();
+    await maker.ask('create', { path: at('four-elsewhere'), name: 'four-elsewhere' });
+    ok((await maker.ask('do', { changes: [['add', 'four-elsewhere', 'x', ['four-a']]] })).results, 'a second node named four-a');
+    const twin = (await maker.ask('state', { names: ['four-a'] })).nodes['four-a'].id;
+    assert.ok(twin > 0 && twin !== id('four-a'));
+    const sameName = await blind.ask('op', { node: id('four'), change: { kind: 'a', relation: 'r', children: [twin] } });
+    assert.deepEqual([sameName.result.error && sameName.result.error.status, sameName.result.error && sameName.result.error.local], [1, false], JSON.stringify(sameName));
+    const elsewhere = await blind.ask('op', { node: id('four'), change: { kind: 'a', relation: 'other', children: [twin] } });
+    assert.deepEqual(elsewhere.result, { status: 0, done: 1 }, 'in a relation that has no child of that static id');
   });
 
   nodeIt('two programs adding the same child at once: one is refused and takes the node of the hub', async () => {
@@ -421,9 +450,9 @@ describe('the nodes of a graph as models of a real hub', { skip, timeout: 900000
     const mine = await other.ask('state', { names: ['six-b', 'six-b2'] });
     assert.deepEqual([mine.nodes['six-b'].relations, mine.nodes['six-b'].parents, mine.nodes['six-b2'].parents], [[], [], []]);
     // a relation removed, also empty; then made again
-    assert.deepEqual((await writer.ask('do', { changes: [['removeRelation', 'six', 's'], ['make', 'six', 'empty']] })).results.map((r) => r.status), [0, 0]);
+    assert.deepEqual((await writer.ask('do', { changes: [['removeRelation', 'six', 's'], ['make', 'six', 'empty'], ['add', 'six', 'zero', []]] })).results.map((r) => r.status), [0, 0, 0]);
     now = await converged(names, all, 'a relation removed, one made');
-    assert.deepEqual(now.hub.nodes.six.relations.map((r) => [r.name, r.count]), [['r', 1], ['empty', 0]]);
+    assert.deepEqual(now.hub.nodes.six.relations.map((r) => [r.name, r.count]), [['r', 1], ['empty', 0], ['zero', 0]], 'children added to a relation that is not there make it, even none');
     assert.deepEqual(parentsOf(now.hub, 'six-a'), []);
     assert.deepEqual(parentsOf(now.hub, 'six-e'), []);
     for (const s of now.states) assert.equal(s.stats.asked, 0, JSON.stringify(s.stats));
@@ -445,6 +474,8 @@ describe('the nodes of a graph as models of a real hub', { skip, timeout: 900000
       [[['rctx+', 'seven', 'r', ['seven-c1']]], (n) => assert.deepEqual(n.seven.relations[1].contexts, [id('seven-c1')])],
       [[['rctx+', 'seven', 'r', ['seven-c2']], ['rctx-', 'seven', 'r', ['seven-c1']]], (n) => assert.deepEqual(n.seven.relations[1].contexts, [id('seven-c2')])],
       [[['make', 'seven', 'made', 'seven-c1']], (n) => assert.deepEqual(n.seven.relations[2], { name: 'made', count: 0, listed: true, contexts: [id('seven-c1')], children: [], staticIds: [] })],
+      // the contexts of a relation the node does not have: put, they make it; taken away, nothing
+      [[['rctx+', 'seven', 'fresh', ['seven-c2']], ['rctx-', 'seven', 'none', ['seven-c1']]], (n) => (assert.deepEqual(n.seven.relations[3], { name: 'fresh', count: 0, listed: true, contexts: [id('seven-c2')], children: [], staticIds: [] }), assert.equal(n.seven.relations.length, 4))],
       // a child added in a context: the relation and the child are put in it
       [[['add', 'seven', 'r', ['seven-b'], 'seven-c1']], (n) => (assert.deepEqual(n.seven.relations[1].contexts, [id('seven-c2'), id('seven-c1')]), assert.deepEqual(n['seven-b'].contexts, [id('seven-c1')]))],
     ];
@@ -587,7 +618,8 @@ describe('the nodes of a graph as models of a real hub', { skip, timeout: 900000
     ok((await other.ask('do', { changes: [['add', 'eleven', 'r', ['eleven-mine']]] })).results, 'a change of the follower, behind');
     const last = await converged(['eleven'], all, 'after a change made behind');
     assert.deepEqual(relationOf(last.hub, 'eleven', 'r').staticIds, ['eleven-lost', 'eleven-next', 'eleven-lost-2', 'eleven-mine']);
-    assert.ok(last.states[1].stats.notInStep >= 1, JSON.stringify(last.states[1].stats));
+    // (the hub wrote the session that operation: it answers in step; the program sees the version that is missing)
+    assert.equal(last.states[1].stats.asked, 2, JSON.stringify(last.states[1].stats));
   });
 
   nodeIt('3,000 children created in one call: one command, read by page', async () => {
@@ -635,13 +667,16 @@ describe('the nodes of a graph as models of a real hub', { skip, timeout: 900000
 
   nodeIt('after a restart of the hub the nodes are sent whole again, and the changes go on', async () => {
     const writer = await seed('fourteen');
-    ok((await writer.ask('do', { changes: [['add', 'fourteen', 'r', ['fourteen-a', 'fourteen-b']], ['ctx+', 'fourteen-a', ['fourteen-b']]] })).results, 'before');
+    ok((await writer.ask('do', { changes: [['add', 'fourteen', 'r', ['fourteen-a', 'fourteen-b']]] })).results, 'before');
     const other = await follower('fourteen');
     await other.ask('hold', { name: 'fourteen' });
     const all = [writer, other];
     const names = ['fourteen', 'fourteen-a', 'fourteen-b'];
+    // (changes another program sees: the versions are counted)
+    ok((await writer.ask('do', { changes: [['ctx+', 'fourteen-a', ['fourteen-b']], ['make', 'fourteen', 's']] })).results, 'followed');
     const before = await converged(names, all, 'before the restart');
     assert.ok(before.hub.nodes.fourteen.version >= 1);
+    assert.ok(before.hub.nodes['fourteen-a'].version >= 1);
     await sleep(3500); // saved
     await hub.stop();
     await hub.start({}, hubArgs);
@@ -652,6 +687,9 @@ describe('the nodes of a graph as models of a real hub', { skip, timeout: 900000
     assert.deepEqual(back.hub.nodes['fourteen-a'], { ...before.hub.nodes['fourteen-a'], version: 0 });
     assert.equal(back.hub.nodes.fourteen.version, 0, 'the versions start again');
     assert.ok(back.states[1].stats.wholes > before.states[1].stats.wholes, 'the follower got its nodes whole');
+    const late = await follower('fourteen');
+    assert.ok(late.root.features.includes('graph-native'), `a hub that holds nodes when it starts names graph-native (${late.root.features})`);
+    late.stop();
     // the first change is the version 1 of nodes the programs had at a version of before
     ok((await writer.ask('do', { changes: [['add', 'fourteen', 'r', ['fourteen-after-1']]] })).results, 'first change after');
     await converged(names, all, 'first change after the restart');
@@ -659,6 +697,32 @@ describe('the nodes of a graph as models of a real hub', { skip, timeout: 900000
     const end = await converged(names, all, 'a change by the follower after the restart');
     assert.deepEqual(relationOf(end.hub, 'fourteen', 'r').staticIds, ['fourteen-b', 'fourteen-after-1', 'fourteen-after-2']);
     assert.deepEqual(parentsOf(end.hub, 'fourteen-a'), []);
+  });
+
+  nodeIt('the versions of a node are counted from the first change another program sees, and for good', async () => {
+    const writer = await seed('sixteen');
+    ok((await writer.ask('do', { changes: [['add', 'sixteen', 'r', ['sixteen-a']], ['ctx+', 'sixteen-a', ['sixteen']]] })).results, 'alone');
+    let state = await writer.ask('state', { names: ['sixteen', 'sixteen-a'] });
+    assert.deepEqual([state.nodes.sixteen.version, state.nodes['sixteen-a'].version], [0, 0]);
+    assert.deepEqual([state.stats.inStep, state.stats.notInStep, state.stats.asked], [0, 0, 0], JSON.stringify(state.stats));
+    const other = await follower('sixteen');
+    ok((await writer.ask('do', { changes: [['add', 'sixteen', 'r', ['sixteen-b']]] })).results, 'followed');
+    const now = await converged(['sixteen'], [writer, other], 'the first change another program sees');
+    assert.equal(now.hub.nodes.sixteen.version, 1);
+    assert.ok(now.states[0].stats.inStep >= 1, JSON.stringify(now.states[0].stats));
+    assert.equal(now.states[1].stats.ops, 1, 'the follower got it as an operation');
+    // its children, that nobody else follows, still have none
+    state = await writer.ask('state', { names: ['sixteen-a', 'sixteen-b'] });
+    assert.deepEqual([state.nodes['sixteen-a'].version, state.nodes['sixteen-b'].version], [0, 0]);
+    // a change that changes nothing moves no version and is not named: nothing asked
+    ok((await writer.ask('do', { changes: [['ctx+', 'sixteen', []], ['remove', 'sixteen', 'r', ['sixteen']]] })).results, 'nothing to change');
+    // once the other program is gone the versions go on
+    other.stop();
+    await sleep(500);
+    ok((await writer.ask('do', { changes: [['add', 'sixteen', 'r', ['sixteen-c']]] })).results, 'alone again');
+    const end = await converged(['sixteen'], [writer], 'alone again');
+    assert.equal(end.hub.nodes.sixteen.version, 2);
+    assert.equal(end.states[0].stats.asked, 0, JSON.stringify(end.states[0].stats));
   });
 
   nodeIt('changes made while the hub is away reach it, and the others, once', async () => {

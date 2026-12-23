@@ -20,8 +20,12 @@ export type { IDebounced };
  * Without it the core asks the hub for none of it.
  */
 export interface GraphHooks {
-    /** operation 26: the whole node id of the hub, at version */
-    node(fs: FileSystem, id: number, version: number, info: number, element: number, contexts: number[], parents: NodeParent[], relations: NodeRelation[]): void;
+    /**
+     * operation 26: the whole node id of the hub, at version. pushed: it came through the long poll; false: in the
+     * answer to a request, where the hub wrote it after the commands K of that request (they are written first).
+     * Returns false when the node was not taken (an older one than the node here)
+     */
+    node(fs: FileSystem, id: number, version: number, info: number, element: number, contexts: number[], parents: NodeParent[], relations: NodeRelation[], pushed?: boolean): boolean | void;
     /** operation 27: the changes of one command, made on version - 1 of the node id */
     nodeOp(fs: FileSystem, id: number, version: number, changes: NodeChange[]): void;
     /** operation 28: the answer to M */
@@ -41,6 +45,8 @@ export interface GraphHooks {
      * the batch have forgotten their temporary id by then
      */
     dropped(ops: unknown[]): void;
+    /** the connection asked the hub again (Z) for the model id, that did not come: one more whole node to come */
+    askedAgain(fs: FileSystem, id: number): void;
 }
 /**
  * intance of the connection to an server

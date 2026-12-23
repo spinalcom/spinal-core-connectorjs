@@ -980,10 +980,11 @@ class FileSystem {
                     target.node = (id, version, info, element, contexts, parents, relations) => {
                         if (sent !== undefined)
                             sent.push(id);
-                        if (nodeWholes === undefined)
-                            nodeWholes = [];
-                        nodeWholes.push(id);
-                        graph.node(this, id, version, info, element, contexts, parents, relations);
+                        if (graph.node(this, id, version, info, element, contexts, parents, relations, fromPush) !== false) {
+                            if (nodeWholes === undefined)
+                                nodeWholes = [];
+                            nodeWholes.push(id);
+                        }
                     };
                     target.nodeOp = (id, version, changes) => graph.nodeOp(this, id, version, changes);
                     target.nodeChildren = (cb, status, node, total, offset, children, staticIds) => graph.nodeChildren(this, cb, status, node, total, offset, children, staticIds);

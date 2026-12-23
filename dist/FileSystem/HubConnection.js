@@ -196,19 +196,21 @@ class HubConnection {
     }
     /**
      * A change of the list id sent by the hub could not be applied (the list is not at the version the change was made
-     * on): the hub is asked for the whole list (Z), which comes through the long poll; asked again when it does not
+     * on): the hub is asked for the whole list (Z), which comes through the long poll; asked again when it does not.
+     * true: asked now; false: it is asked already (and has not come), or cannot be
      */
     listStale(id) {
         const session = this.fs._session_num;
         if (this.closed || !isOpenSession(session))
-            return;
+            return false;
         const known = this.staleLists.get(id);
         if (known !== undefined && known.session === session)
-            return;
+            return false;
         this.staleLists.set(id, { session, at: Date.now(), wait: LIST_ASK_AGAIN, tries: 1 });
         this.listsAskedAgain++;
         this.fs.send(`Z ${id} `, true);
         this.watchStaleLists();
+        return true;
     }
     /** the hub sent the list id whole */
     listWhole(id) {
@@ -232,6 +234,9 @@ class HubConnection {
                     entry.wait *= 2;
                     entry.tries++;
                     this.fs.send(`Z ${id} `, true);
+                    // (a node of a graph counts the whole nodes that are to come)
+                    if (FileSystem_1.FileSystem._graph !== undefined)
+                        FileSystem_1.FileSystem._graph.askedAgain(this.fs, id);
                 }
             }
             this.watchStaleLists();

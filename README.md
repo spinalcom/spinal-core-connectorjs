@@ -398,12 +398,16 @@ larger one holds its count only: its children are read by page.
 `removeFromGraph()`. A child, a context is a `GraphNode` or a server id. A change is made at once on every node the
 program holds (the parent and each child), the `bind` callbacks of those nodes run as for any model, and one command
 leaves with the next request: the hub changes both sides of a link in one go, so two programs adding to the same
-relation at the same moment both add. Each call gives a promise of the answer of the hub, `{ status: 0, done }`
-(`done`: children added or removed). It rejects with a `GraphError` when the hub refuses, and the node is then the one
-the hub sends: `status` 1 a child is already in the relation (the whole call is refused; a child given twice or already
-listed is refused here, before any request: `local`), 2 an unknown id or a model that is not a node, 3 the request ran
-already (the change was made the first time), 4 a wrong argument. A promise nobody waits for does not stop the program
-when it rejects.
+relation at the same moment both add. Each call gives a promise of the answer of the hub, `{ status, done }`: `status`
+0, `done` the children added (`addChildren`) or removed (`removeChildren`), for the other changes a figure of the hub
+for information; `status` 3 when the hub had run the request already (the change was made the first time, `done` is
+then 0). It rejects with a `GraphError` when the hub refuses, nothing is changed, and the nodes the call named are
+the ones the hub sends: `status` 1 a child is already in the relation, by its id or by its static id (`info.id`); the
+whole call is refused, and one given twice or already listed is refused here, before any request (`local`), 2 an
+unknown id or a model that is not a node, 4 a wrong argument, 5 the id 0 where a node is named (0 stays "no context"
+in `addChildren` and `makeRelation`, "no element" in `setElement`; refused here, `local`). `addChildren` and
+`addRelationContexts` make the relation when the node does not have it. A promise nobody waits for does not stop the
+program when it rejects.
 
 ```js
 try {
@@ -439,11 +443,16 @@ spinalCore.register_models(SpinalNode, 'SpinalNode');
 
 A node of a class the program did not register is still a `GraphNode`.
 
-**Staying equal to the hub.** Each node keeps the version the hub gave it. The hub tells the programs following a node
+**Staying equal to the hub.** The hub counts the versions of a node from the first change a program other than the
+one making it sees: a node only one program follows stays at version 0 (`nodeVersion()` is 0), and its changes cost
+nothing more. From then on each node keeps the version the hub gave it. The hub tells the programs following a node
 what changed (a child added: its id, its static id and the count), not the node; a change that does not fit the
 version of the node (one was missed, the hub started again) is never applied: the program asks the hub for the whole
 node. A change made here while another program changed the same node is made again on the node of the hub, in the
-order of the hub. Set `graph.listMax` when the hub was started with another `--graph-list-max`.
+order of the hub. Whether a relation is listed is decided by the hub (`--graph-list-max`): one that passes the limit
+by a change made here stays listed until the node the hub then sends says it is not. While the hub sends a node again
+(a refusal, a relation that stops being listed or is listed again), `nodeVersion()` is `undefined` and the node shows
+what was made here.
 
 **Older hubs** (no `graph-node`: 4.2, 4.5, 4.6) and answers that are not binary (`FileSystem.answer_format`): the
 connector asks for nothing, every change above rejects with a `GraphError` whose `code` is `unsupported`, and a
@@ -451,8 +460,8 @@ connector asks for nothing, every change above rejects with a `GraphError` whose
 classic nodes there, as before.
 
 Sizes, for an application bundled for a browser (esbuild, minified; gzip in brackets): the connector without the
-graph entry point 268.6 KB (95.1 KB), 6.1 KB (1.8 KB) more than 2.8.4; with it 296.2 KB (104.0 KB): the nodes cost
-27.6 KB (8.9 KB) to the programs that use them. Details: SpinalHub docs/feature-graph-node.md.
+graph entry point 268.7 KB (95.2 KB), 6.2 KB (1.9 KB) more than 2.8.4; with it 303.1 KB (106.4 KB): the nodes cost
+34.4 KB (11.3 KB) to the programs that use them. Details: SpinalHub docs/feature-graph-node.md.
 
 ## Models in memory
 

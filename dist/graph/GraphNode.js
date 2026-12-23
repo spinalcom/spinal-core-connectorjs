@@ -29,9 +29,9 @@ const HubCommands_1 = require("../FileSystem/HubCommands");
 const ModelProcessManager_1 = require("../ModelProcessManager");
 const Model_1 = require("../Models/Model");
 /**
- * The error of a change the hub refused, or that could not be made. status: 1 a child is already in the relation,
- * 2 unknown or wrong model, 3 the request ran already (the first run made the change), 4 malformed or over a limit.
- * Without a status, code says why: 'unsupported' (the hub does not know the nodes, or the answers are not binary),
+ * The error of a change the hub refused, or that could not be made. status: 1 a child is already in the relation (the
+ * node itself, or one of the same static id), 2 unknown or wrong model, 4 malformed or over a limit, 5 the id 0
+ * where a node is named (reserved). Without a status, code says why: 'unsupported' (the hub does not know the nodes, or the answers are not binary),
  * 'dropped' (the hub refused the request that carried it), 'unanswered', 'timeout', 'failed'
  */
 class GraphError extends Error {
@@ -107,8 +107,10 @@ class Fifo {
 // ms a node waits for the whole node the hub said it sends, or for the changes made before one of its own, before it
 // is asked (Z)
 let nodeWait = 3000;
-// children up to which a relation changed here stays listed (the --graph-list-max of the hub, 256)
-let listMax = 256;
+// the nodes that keep changes answered without a version (NodeData.flats), since when: let go after flatKeep()
+const flatLog = new Fifo();
+let flatTimer;
+const flatKeep = () => Math.max(10000, 3 * nodeWait);
 // the changes made on nodes the hub knows, in the order made, to write in the next request
 const queue = new Fifo();
 // written, not answered yet, in the order written
@@ -298,10 +300,8 @@ function applyChange(st, c, hub, done) {
                     rel.index.add(norm(ids[i]));
                 added++;
             }
+            // (past the limit of the hub the relation is no longer listed: the hub then sends the node)
             rel.count = rel.children.length;
-            // as on the hub: a relation over the limit is not listed
-            if (rel.count > listMax)
-                rel.children = rel.statics = rel.index = null;
             return added > 0 || made ? 1 : 0;
         }
         case 2: {
@@ -411,14 +411,20 @@ function applyChange(st, c, hub, done) {
             }
             let unknown = false;
             st.rels.forEach((rel) => {
-                if (rel.children === null)
-                    unknown = true;
+                if (rel.children === null) {
+                    // a relation that is not listed: whether the node was in it is told by the parents the node had
+                    if (c.names === undefined)
+                        unknown = true;
+                    else if (c.names.indexOf(rel.name) >= 0 && rel.count > 0) {
+                        rel.count--;
+                        changed = 1;
+                    }
+                }
                 else if (relRemove(rel, [c.id]) > 0) {
                     rel.count = rel.children.length;
                     changed = 1;
                 }
             });
-            // a relation that is not listed: whether the node was in it is with the hub
             return unknown ? 3 : changed;
         }
         default:
@@ -451,8 +457,8 @@ function refused(status) {
         ? 'a child is already in the relation'
         : status === 2
             ? 'unknown or wrong model'
-            : status === 3
-                ? 'the request ran already'
+            : status === 5
+                ? 'the id 0 names no node (reserved)'
                 : 'malformed or over a limit';
     return new GraphError('refused', `the hub refused a change of a node: ${why} (status ${status})`, status);
 }
@@ -687,7 +693,7 @@ GraphNode._constructorName = 'GraphNode';
 function data(node) {
     let g = node._gn;
     if (g === undefined) {
-        g = { st: emptyState(), base: null, v: undefined, e: undefined, top: undefined, pend: new Fifo(), acked: 0, log: null, wait: null, waitE: undefined, dirty: false, reg: 0 };
+        g = { st: emptyState(), base: null, v: undefined, e: undefined, top: undefined, pend: new Fifo(), acked: 0, log: null, wait: null, waitE: undefined, flats: null, flatsE: undefined, flatsFrom: 0, zOut: false, told: false, asked: 0, wSeq: 0, owed: 0, prov: false, skip: 0, skipAt: 0, doubt: false, flatAt: 0, cnt: undefined, ups: null, upsAt: 0, dirty: false, reg: 0, due: false };
         // (not an attribute, not listed with them)
         Object.defineProperty(node, '_gn', { value: g, writable: true, enumerable: false, configurable: true });
     }
@@ -779,19 +785,96 @@ function applyHere(effect) {
 function applyToBase(g, effect) {
     const base = g.base !== null ? g.base : g.st;
     let ask = false;
+    baseChanged = false;
     for (const change of effect.changes) {
-        const c = { kind: change.kind, relation: change.relation, staticIds: change.staticIds };
-        if (change.ids !== undefined)
-            c.ids = change.ids.map(norm);
-        if (change.id !== undefined)
-            c.id = norm(change.id);
-        const made = applyChange(base, c, false, effect.op.done);
+        const made = applyChange(base, changeNow(change, effect.shared), false, effect.op.done);
+        if (made > 0)
+            baseChanged = true;
         if (made >= 2)
             g.dirty = true;
         if (made === 3)
             ask = true;
     }
     return ask;
+}
+/** the last applyToBase changed the node */
+let baseChanged = false;
+/** the effect adds or removes children in a relation that is not listed in the state: only its count moves */
+function countsOnly(st, effect) {
+    for (const change of effect.changes) {
+        if (change.kind === 20 && change.names !== undefined) {
+            for (const name of change.names) {
+                const rel = st.rels.get(name);
+                if (rel !== undefined && rel.children === null)
+                    return true;
+            }
+        }
+        if (change.kind !== 1 && change.kind !== 2)
+            continue;
+        const rel = st.rels.get(change.relation);
+        if (rel !== undefined && rel.children === null && (change.ids === undefined || change.ids.length > 0))
+            return true;
+    }
+    return false;
+}
+/** a change of an effect with the ids the hub gave since */
+function changeNow(change, shared) {
+    const c = { kind: change.kind, relation: change.relation, staticIds: change.staticIds };
+    if (change.names !== undefined && !shared)
+        c.names = change.names;
+    if (change.ids !== undefined)
+        c.ids = change.ids.map(norm);
+    if (change.id !== undefined)
+        c.id = norm(change.id);
+    return c;
+}
+/** makes an effect on a state. 0: nothing changed, 1: changed, 2: whether it changes it cannot be told (a count) */
+function replay(st, effect) {
+    let out = 0;
+    for (const change of effect.changes) {
+        const c = changeNow(change);
+        const rel = c.kind === 1 || c.kind === 2 ? st.rels.get(c.relation) : undefined;
+        const count = rel !== undefined && rel.children === null && (c.ids === undefined || c.ids.length > 0);
+        const made = applyChange(st, c, false, effect.op.done);
+        if (count || made >= 2)
+            out = 2;
+        else if (made === 1 && out === 0)
+            out = 1;
+    }
+    return out;
+}
+/**
+ * A whole node at version 0 came while changes answered without a version are kept (g.flats, in the order of the
+ * hub): it has the ones answered before it was asked (g.flatsFrom), and of the others those the hub made before it
+ * wrote the node, which is not told. Every place the node can have been written at (after the change k - 1: making
+ * that change again changes nothing) gives a node, with the changes from k made on it: when they are all the same
+ * node, it is the node of the hub. ask: they are not (or a count cannot be told)
+ */
+function replayFlats(g, st) {
+    const flats = g.flats;
+    const n = flats.length;
+    const from = Math.min(g.flatsFrom, n);
+    if (n === from)
+        return { st, ask: false, changed: false };
+    if (n - from > 16) {
+        for (let i = from; i < n; i++)
+            replay(st, flats[i]);
+        return { st, ask: true, changed: true };
+    }
+    let result;
+    let ask = false;
+    for (let k = n; k >= from; k--) {
+        if (k > from && replay(cloneState(st), flats[k - 1]) === 1)
+            continue;
+        const made = cloneState(st);
+        for (let i = k; i < n; i++)
+            if (replay(made, flats[i]) === 2)
+                ask = true;
+        if (result !== undefined && !sameState(result, made))
+            ask = true;
+        result = made;
+    }
+    return { st: result, ask, changed: !sameState(st, result) };
 }
 /** the effect no longer waits (answered, refused or given up) */
 function forget(g, effect) {
@@ -904,17 +987,152 @@ function hold(g, epoch, version, changes) {
 /** the node is asked again, whole (Z), as a list whose change could not be applied */
 function stale(node, fs) {
     unconfirm(node);
+    const g = node._gn;
+    g.asked = Date.now();
+    const first = !g.zOut;
+    if (first) {
+        g.zOut = true;
+        // (the node the hub said it sends can come first: written before them)
+        if (!g.told)
+            g.flatsFrom = g.flats !== null ? g.flats.length : 0;
+    }
     watch.delete(node);
     const id = node._server_id;
     const inst = fs || theFs();
-    if (isReal(id) && inst && inst._hub && inst._hub_graph_nodes())
-        inst._hub.listStale(id);
+    if (isReal(id) && inst && inst._hub && inst._hub_graph_nodes()) {
+        // (the connection asks once until the node comes)
+        if (first && inst._hub.listStale(id) !== false)
+            g.owed++;
+        else if (g.owed === 0)
+            g.owed = 1;
+        if (g.prov)
+            watchNode(node);
+    }
+}
+/**
+ * No other whole node came for a while after one that was not the last the hub was to send: the hub wrote one for
+ * several. The node is the one that came; an answer in step or a change of the hub that waits was made on a node
+ * that is not sure to be this one: the node is asked, and comes at its version
+ */
+function settleProv(node, fs) {
+    const g = node._gn;
+    g.prov = false;
+    g.owed = 0;
+    g.skip = 0;
+    g.zOut = false;
+    g.told = false;
+    g.doubt = true;
+    watch.delete(node);
+    if (g.acked > 0 || g.wait !== null) {
+        stale(node, fs);
+        g.top = 1;
+        return;
+    }
+    g.v = 0;
+    g.top = undefined;
+    g.flats = null;
+    refresh(node);
 }
 /** the hub said it sends the node whole: asked if it does not come */
 function awaitWhole(node) {
     unconfirm(node);
+    // (what was answered before is in the node that comes)
+    node._gn.flats = null;
+    node._gn.flatsFrom = 0;
+    node._gn.told = true;
+    node._gn.asked = Date.now();
+    node._gn.owed++;
     watch.delete(node);
     watchNode(node);
+}
+/**
+ * The hub made the change of this effect on a node nobody else follows: no version (the node stays at 0), the node
+ * of the hub is the one the session has with this change. A node that is not confirmed here gets it on the whole
+ * node that comes; a whole node at version 0 can also be one the hub wrote before the change (an answer and the long
+ * poll do not arrive in the order written), so the change is kept a while and made again on such a node: the changes
+ * made here are the only ones a node at version 0 has, and making them again in their order on a node that has them
+ * gives the same node
+ */
+function flat(fs, effect, epoch) {
+    var _a, _b;
+    const node = effect.node;
+    const g = node._gn;
+    if ((g.cnt === epoch || effect.cnt === epoch) && epoch !== undefined) {
+        // its versions are counted (an answer before this one gave one, or the node had one when the command left): the
+        // hub changed nothing in it, and the session has it as the hub does. What the change did here is taken back
+        forget(g, effect);
+        g.dirty = true;
+        return refresh(node);
+    }
+    // a count it moves, when the node came whole while the change was on its way: with it or not, that is not told
+    const unsure = effect.op.seq <= g.wSeq && g.e === epoch && countsOnly(g.base !== null ? g.base : g.st, effect);
+    const ask = applyToBase(g, effect) || unsure;
+    if (baseChanged) {
+        // (children added are refused when another program added them before; what is removed or set is the same
+        // whenever it was made)
+        const cmd = effect.op.cmd;
+        const adds = cmd.kind === 'c' || cmd.kind === 'C' || cmd.kind === 'm' || (cmd.kind === 'a' && cmd.refs.length === 0);
+        if (adds)
+            g.flatAt = Date.now();
+    }
+    forget(g, effect);
+    if (g.e !== epoch) {
+        // not a node of this session yet: it comes whole when the session loads it
+        return unconfirm(node);
+    }
+    if (g.v !== undefined && g.v > 0) {
+        // changes of other programs made after this one (they are counted, this one was not) are in the node already:
+        // not in the order of the hub
+        return stale(node, fs);
+    }
+    if (ask)
+        return stale(node, fs);
+    const now = Date.now();
+    if (g.v === undefined || now - g.asked < flatKeep()) {
+        if (g.flats === null || g.flatsE !== epoch) {
+            g.flats = [];
+            g.flatsE = epoch;
+            g.flatsFrom = 0;
+            flatLog.push({ node, t: now });
+            if (flatTimer === undefined) {
+                flatTimer = setTimeout(forgetFlats, flatKeep() + 100);
+                (_b = (_a = flatTimer).unref) === null || _b === void 0 ? void 0 : _b.call(_a);
+            }
+        }
+        if (g.flats.length >= 1024) {
+            g.flats.shift();
+            if (g.flatsFrom > 0)
+                g.flatsFrom--;
+        }
+        g.flats.push(effect);
+    }
+    refresh(node);
+}
+/** the changes kept for a whole node are let go once none is waited for */
+function forgetFlats() {
+    var _a, _b;
+    flatTimer = undefined;
+    const now = Date.now();
+    const keep = flatKeep();
+    const epoch = epochNow();
+    for (;;) {
+        const first = flatLog.first();
+        if (first === undefined || now - first.t < keep)
+            break;
+        flatLog.shift();
+        const g = first.node._gn;
+        if (g.flats === null)
+            continue;
+        if (g.flatsE === epoch && ((g.v === undefined && g.e === epoch) || now - g.asked < keep)) {
+            flatLog.push({ node: first.node, t: now });
+        }
+        else
+            g.flats = null;
+    }
+    if (flatLog.length > 0) {
+        flatTimer = setTimeout(forgetFlats, keep + 100);
+        (_b = (_a = flatTimer).unref) === null || _b === void 0 ? void 0 : _b.call(_a);
+    }
 }
 function watchNode(node) {
     var _a, _b;
@@ -930,11 +1148,23 @@ function watchNode(node) {
         watch.forEach((since, node) => {
             const g = node._gn;
             const waiting = g.acked > 0 || g.wait !== null;
+            if (g.e === epoch && g.v === undefined && g.prov) {
+                if (now - since >= nodeWait)
+                    fromHub(() => settleProv(node, fs));
+                return;
+            }
             // (a new session loads its nodes again)
             if (!waiting && (g.e !== epoch || g.v !== undefined))
                 watch.delete(node);
-            else if (now - since >= nodeWait)
+            else if (now - since >= nodeWait) {
+                // (what the hub was to send did not come)
+                if (g.owed > 0) {
+                    g.owed = 0;
+                    g.skip = 0;
+                    g.doubt = true;
+                }
                 fromHub(() => stale(node, fs));
+            }
         });
         if (watch.size > 0) {
             const again = Array.from(watch.keys());
@@ -944,8 +1174,47 @@ function watchNode(node) {
     }, Math.min(1000, nodeWait));
     (_b = (_a = watchTimer).unref) === null || _b === void 0 ? void 0 : _b.call(_a);
 }
+// the changes made here are numbered in the order made; the last one written
+let madeSeq = 0;
+let writtenSeq = 0;
 function newOp(home, cmd) {
-    return { home, cmd, effects: [], resolve: null, reject: null, state: 0, verify: false };
+    return { home, cmd, effects: [], resolve: null, reject: null, state: 0, verify: false, seq: ++madeSeq };
+}
+/**
+ * The new nodes a change that waits to be written names are created with it: the changes made on them before (kept
+ * with the node until something names it) are written too, at their place in the order made. One made before changes
+ * that left already goes late: its nodes are asked once it is answered
+ */
+function attach(made) {
+    const take = (ref) => {
+        if (!(ref instanceof GraphNode) || ref._server_id != null)
+            return;
+        const g = data(ref);
+        if (g.due)
+            return;
+        g.due = true;
+        const log = g.log;
+        if (log === null)
+            return;
+        g.log = null;
+        log.forEach((held) => {
+            const items = queue.items;
+            let at = items.length;
+            while (at > queue.head && items[at - 1].seq > held.seq)
+                at--;
+            items.splice(at, 0, held);
+            if (held.seq < writtenSeq)
+                held.late = true;
+            attach(held);
+        });
+    };
+    take(made.home);
+    const cmd = made.cmd;
+    if (cmd.ref)
+        take(cmd.ref);
+    if (cmd.refs !== undefined)
+        for (const ref of cmd.refs)
+            take(ref);
 }
 /** the change is given up: its effects are taken back, its promise rejects */
 function fail(made, error) {
@@ -998,6 +1267,13 @@ function writeOp(out, made) {
         out.mod += `K ${id} ${(0, HubCommands_1.nodeCommandText)(command)} `;
     made.state = 1;
     made.epoch = out.graph.epoch;
+    for (const effect of made.effects) {
+        const g = effect.node._gn;
+        const known = g.e === made.epoch && ((g.v !== undefined && g.v > 0) || (g.top !== undefined && g.top > 0));
+        effect.cnt = known || g.cnt === made.epoch ? made.epoch : undefined;
+    }
+    if (made.seq > writtenSeq)
+        writtenSeq = made.seq;
     if (out.nodeOps === undefined)
         out.nodeOps = [];
     out.nodeOps.push(made);
@@ -1066,6 +1342,9 @@ function checkRef(ref, what) {
     }
     if (typeof ref === 'number' && Number.isSafeInteger(ref) && ref > 0)
         return ref;
+    // (the hub keeps the id 0: status 5)
+    if (ref === 0)
+        throw new GraphError('refused', `${what}: the id 0 names no node (reserved)`, 5);
     throw new GraphError('refused', `${what}: a model or a server id is expected`, 4);
 }
 function checkRefs(refs, what) {
@@ -1085,6 +1364,93 @@ function staticIdOf(ref) {
     const text = id != null && typeof id.get === 'function' ? id.get() : undefined;
     return typeof text === 'string' ? text : '';
 }
+/** every node the program holds: the ones of the hub, and the new ones the changes that wait name */
+function eachNode(fn) {
+    FileSystem_1.FileSystem._models.forEach((model) => {
+        if (model instanceof GraphNode && model._gn !== undefined)
+            fn(model);
+    });
+    const fresh = (ref) => {
+        if (ref instanceof GraphNode && ref._gn !== undefined && !isReal(ref._server_id))
+            fn(ref);
+    };
+    const waiting = (made) => {
+        fresh(made.home);
+        if (made.cmd.ref)
+            fresh(made.cmd.ref);
+        if (made.cmd.refs !== undefined)
+            for (const ref of made.cmd.refs)
+                fresh(ref);
+    };
+    queue.forEach(waiting);
+    flying.forEach(waiting);
+}
+/**
+ * The nodes the program holds that have, or had, a node as a parent: by the id of the parent, or by the node for a
+ * new one. The children of a node are not always known from the node (a relation that is not listed, a child added
+ * by another program whose operation is on its way, an older copy of the node): their own parents tell. Only added
+ * to; what no longer holds is dropped when it is read
+ */
+const kidsById = new Map();
+const kidsByNode = new WeakMap();
+function linkKid(parent, child) {
+    if (parent === 0)
+        return;
+    const key = norm(parent);
+    if (typeof key === 'number') {
+        const set = kidsById.get(key);
+        if (set === undefined)
+            kidsById.set(key, new Set([child]));
+        else
+            set.add(child);
+    }
+    else {
+        const set = kidsByNode.get(key);
+        if (set === undefined)
+            kidsByNode.set(key, new Set([child]));
+        else
+            set.add(child);
+    }
+}
+/** the nodes the program holds that have the node `home` as a parent (in that relation, or in any) */
+function childrenHeld(home, relation) {
+    const out = [];
+    const read = (set) => {
+        if (set === undefined)
+            return;
+        set.forEach((node) => {
+            const g = node._gn;
+            let any = false;
+            let fits = false;
+            const look = (st) => {
+                if (st === null)
+                    return;
+                for (const link of st.parents) {
+                    if (!same(link.id, home))
+                        continue;
+                    any = true;
+                    if (relation === undefined || link.relation === relation)
+                        fits = true;
+                }
+            };
+            if (g !== undefined) {
+                look(g.st);
+                look(g.base);
+            }
+            if (!any)
+                set.delete(node);
+            else if (fits && out.indexOf(node) < 0)
+                out.push(node);
+        });
+    };
+    const id = typeof home === 'number' ? home : home._server_id;
+    if (isReal(id))
+        read(kidsById.get(id));
+    const node = typeof home === 'number' ? FileSystem_1.FileSystem._models.get(home) : home;
+    if (node instanceof GraphNode)
+        read(kidsByNode.get(node));
+    return out;
+}
 /** what a change does to each node the program holds, as the hub does it */
 function effectsOf(made) {
     const cmd = made.cmd;
@@ -1094,6 +1460,8 @@ function effectsOf(made) {
     const on = (node, change) => {
         if (node === undefined)
             return;
+        if (change.kind === 5)
+            linkKid(change.id, node);
         const changes = byNode.get(node);
         if (changes === undefined)
             byNode.set(node, [change]);
@@ -1144,9 +1512,20 @@ function effectsOf(made) {
             // (a node that is its own child in a relation that is not listed here)
             on(homeNode, { kind: 6, relation: cmd.relation, id: home });
             const rel = st !== undefined ? st.rels.get(cmd.relation) : undefined;
+            const told = new Set();
             if (rel !== undefined && rel.children !== null) {
-                for (const child of rel.children)
-                    on(nodeOf(child), { kind: 6, relation: cmd.relation, id: home });
+                for (const child of rel.children) {
+                    const node = nodeOf(child);
+                    if (node === undefined || told.has(node))
+                        continue;
+                    told.add(node);
+                    on(node, { kind: 6, relation: cmd.relation, id: home });
+                }
+            }
+            // (and the ones known by their own parents: the relation is not always listed here, nor as the hub has it)
+            for (const child of childrenHeld(home, cmd.relation)) {
+                if (!told.has(child))
+                    on(child, { kind: 6, relation: cmd.relation, id: home });
             }
             break;
         }
@@ -1161,29 +1540,65 @@ function effectsOf(made) {
                 on(homeNode, { kind: cmd.kind === 'c' ? 7 : 8, id: context });
             break;
         case 'C':
-        case 'D':
-            // (a relation the node does not have here: what the hub does with it is read from the hub)
-            if (st !== undefined && !st.rels.has(cmd.relation))
-                made.verify = true;
+            // (makes the relation when the node does not have it)
+            on(homeNode, { kind: 4, relation: cmd.relation });
             for (const context of cmd.refs)
-                on(homeNode, { kind: cmd.kind === 'C' ? 9 : 10, relation: cmd.relation, id: context });
+                on(homeNode, { kind: 9, relation: cmd.relation, id: context });
+            break;
+        case 'D':
+            for (const context of cmd.refs)
+                on(homeNode, { kind: 10, relation: cmd.relation, id: context });
             break;
         case 'g': {
-            if (st === undefined)
+            if (st === undefined) {
+                // a node the program does not hold: its links are known by the nodes it holds. One with a relation that is
+                // not listed is asked once the hub answered (whether the node was in it is with the hub)
+                eachNode((model) => {
+                    if (byNode.has(model))
+                        return;
+                    const other = model._gn.st;
+                    let linked = false;
+                    for (const link of other.parents)
+                        linked = linked || same(link.id, home);
+                    if (!linked) {
+                        other.rels.forEach((rel) => {
+                            linked = linked || (rel.children === null ? rel.count > 0 : rel.index !== null ? relHas(rel, home) : indexOfRef(rel.children, home) >= 0);
+                        });
+                    }
+                    if (linked)
+                        on(model, { kind: 20, id: home });
+                });
                 break;
+            }
             // its parents and its children lose every link to it (the ones not known here are told by the answer)
-            const out = (ref) => {
-                const node = nodeOf(ref);
-                if (node !== undefined && node !== homeNode && !byNode.has(node))
-                    on(node, { kind: 20, id: home });
+            const out = (node, parent) => {
+                if (node === undefined || node === homeNode || byNode.has(node))
+                    return;
+                // (its relations that are not listed lose one child for each of them the node is a child in)
+                const names = [];
+                for (const link of st.parents)
+                    if (nodeOf(link.id) === node)
+                        names.push(link.relation);
+                // (a parent the node of the hub no longer names: which of its relations the node is in is with the hub)
+                on(node, { kind: 20, id: home, names: parent && names.length === 0 ? undefined : names });
             };
             for (const link of st.parents)
-                out(link.id);
+                out(nodeOf(link.id));
+            const ups = data(homeNode).ups;
+            if (ups !== null) {
+                if (Date.now() - data(homeNode).upsAt > flatKeep())
+                    data(homeNode).ups = null;
+                else
+                    ups.forEach((ref) => out(nodeOf(ref), true));
+            }
             st.rels.forEach((rel) => {
                 if (rel.children !== null)
                     for (const child of rel.children)
-                        out(child);
+                        out(nodeOf(child));
             });
+            // (and the ones known by their own parents: a relation is not always listed here, nor as the hub has it)
+            for (const child of childrenHeld(home))
+                out(child);
             on(homeNode, { kind: 13 });
             on(homeNode, { kind: 14 });
             break;
@@ -1194,8 +1609,8 @@ function effectsOf(made) {
 /**
  * A change of the links of a node, by a command K. node: a GraphNode, or a server id: nothing needs to be loaded.
  * The nodes the program holds are changed at once (the node, its children, its parents), their binds run, and the
- * command leaves with the next request. The promise gives the answer of the hub ({status: 0, done}); it rejects with
- * a GraphError carrying the status when the hub refuses the change (1, 2, 3 or 4): the nodes are then the ones the
+ * command leaves with the next request. The promise gives the answer of the hub ({status, done}); it rejects with
+ * a GraphError carrying the status when the hub refuses the change (1, 2, 4 or 5): the nodes are then the ones the
  * hub sends.
  */
 function op(node, change) {
@@ -1246,17 +1661,36 @@ function op(node, change) {
         if (fs && fs._hub_version != null && !fs._hub_graph_nodes())
             throw unsupported();
         if (cmd.kind === 'a') {
-            // refused whole by the hub: a child given twice, or already in the relation
+            // refused whole by the hub: a child given twice, or already in the relation, by its id or by its static id
+            // (the text of info.id, when it has one) as far as they are known here
             const homeNode = nodeOf(home);
             const rel = homeNode !== undefined ? data(homeNode).st.rels.get(cmd.relation) : undefined;
-            const given = cmd.refs.length > 1 ? new Set() : undefined;
+            const listed = rel !== undefined && rel.children !== null && rel.children.length > 0 ? rel : undefined;
+            const several = cmd.refs.length > 1;
+            const given = several ? new Set() : undefined;
+            let texts;
+            let there;
             for (const child of cmd.refs) {
                 const key = norm(child);
-                if ((given !== undefined && given.has(key)) || (rel !== undefined && rel.children !== null && relHas(rel, child))) {
-                    const error = refused(1);
-                    error.local = true;
-                    throw error;
+                let twice = (given !== undefined && given.has(key)) || (listed !== undefined && relHas(listed, child));
+                if (!twice && (several || listed !== undefined)) {
+                    const text = staticIdOf(child);
+                    if (text) {
+                        if (listed !== undefined && listed.statics !== null) {
+                            if (there === undefined)
+                                there = new Set(listed.statics);
+                            twice = there.has(text);
+                        }
+                        if (several) {
+                            if (texts === undefined)
+                                texts = new Set();
+                            twice = twice || texts.has(text);
+                            texts.add(text);
+                        }
+                    }
                 }
+                if (twice)
+                    throw refused(1);
                 if (given !== undefined)
                     given.add(key);
             }
@@ -1267,6 +1701,8 @@ function op(node, change) {
         made = newOp(home, cmd);
     }
     catch (error) {
+        if (error instanceof GraphError && error.code === 'refused')
+            error.local = true;
         const rejected = Promise.reject(error);
         rejected.catch(() => undefined);
         return rejected;
@@ -1282,8 +1718,9 @@ function op(node, change) {
         applyHere(effect);
     const home = made.home;
     const homeData = home instanceof GraphNode ? data(home) : undefined;
-    if (typeof home !== 'number' && (home._server_id == null || (homeData !== undefined && homeData.log !== null))) {
-        // a node the hub does not know yet: written when it is created there, after its creation
+    const waits = homeData !== undefined && homeData.due && homeData.log === null;
+    if (typeof home !== 'number' && !waits && (home._server_id == null || (homeData !== undefined && homeData.log !== null))) {
+        // a node the hub does not know yet, that nothing names: written when it is created there, after its creation
         if (homeData === undefined) {
             // (a model that is no node, without an id: the hub would refuse it)
             fail(made, refused(2));
@@ -1297,6 +1734,7 @@ function op(node, change) {
     }
     else {
         queue.push(made);
+        attach(made);
         kick();
     }
     return promise;
@@ -1310,6 +1748,17 @@ function inStep(fs, effect, step, epoch) {
     const node = effect.node;
     const g = node._gn;
     const confirmed = g.v !== undefined && g.e === epoch;
+    g.cnt = epoch;
+    if (confirmed && g.doubt && g.v === 0 && step > 1) {
+        // (the node here is not sure to be the one the hub made the change on: it comes at its version)
+        effect.at = step - 1;
+        effect.e = epoch;
+        effect.shared = true;
+        g.acked++;
+        stale(node, fs);
+        g.top = 1;
+        return refresh(node);
+    }
     if (confirmed && step - 1 <= g.v) {
         // (the node came whole meanwhile, with this change in it)
         forget(g, effect);
@@ -1318,6 +1767,7 @@ function inStep(fs, effect, step, epoch) {
     else {
         effect.at = step - 1;
         effect.e = epoch;
+        effect.shared = true;
         g.acked++;
     }
     if (confirmed)
@@ -1352,17 +1802,21 @@ function settle(fs, made, status, done, nodes) {
         }
         return undefined;
     };
-    if (status === 1 || status === 2 || status === 4) {
-        // refused, nothing changed on the hub: the effects are taken back, the hub sends the node
+    if (status !== 0 && status !== 3) {
+        // refused, nothing changed on the hub: the effects are taken back. The hub sends again, whole, every node the
+        // command names that the session follows, and names them here (step 0)
         for (const effect of made.effects) {
             const g = effect.node._gn;
             forget(g, effect);
             g.dirty = true;
-            refresh(effect.node);
         }
-        const homeNode = nodeOf(made.home);
-        if (homeNode !== undefined && !isWholeNow(homeNode, epoch))
-            awaitWhole(homeNode);
+        for (let i = 0; i < nodes.length; i += 2) {
+            const node = nodeOf(nodes[i]);
+            if (node !== undefined && !isWholeNow(node, epoch))
+                awaitWhole(node);
+        }
+        for (const effect of made.effects)
+            refresh(effect.node);
         const error = refused(status);
         if (resent)
             error.resent = true;
@@ -1370,6 +1824,7 @@ function settle(fs, made, status, done, nodes) {
             made.reject(error);
         return;
     }
+    // made (3: by the first run of the request, whose answer is lost: the nodes the command names come whole)
     for (const effect of made.effects) {
         const node = effect.node;
         const g = node._gn;
@@ -1382,28 +1837,15 @@ function settle(fs, made, status, done, nodes) {
             refresh(node);
             continue;
         }
-        const confirmed = g.v !== undefined && epoch !== undefined && g.e === epoch;
-        if (status === 0 && step !== undefined && step > 0 && epoch !== undefined) {
+        if (step !== undefined && step > 0 && epoch !== undefined) {
             inStep(fs, effect, step, epoch);
             continue;
         }
-        if (status === 0 && step === undefined && confirmed) {
-            // the hub did not change this node: nothing to do there, or the session does not follow it
-            const before = g.dirty;
-            g.dirty = false;
-            const base = g.base !== null ? cloneState(g.base) : undefined;
-            applyToBase(g, effect);
-            forget(g, effect);
-            const changed = base !== undefined && !sameState(base, g.base !== null ? g.base : g.st);
-            g.dirty = g.dirty || before;
-            if (changed)
-                stale(node, fs);
-            else
-                refresh(node);
+        if (step === undefined && epoch !== undefined) {
+            flat(fs, effect, epoch);
             continue;
         }
-        // not in step, a node that is not confirmed, or a request that ran already: the change is kept as made, the
-        // hub sends the node
+        // not in step (0): the change is kept as made, the hub sends the node
         applyToBase(g, effect);
         forget(g, effect);
         if (g.e === epoch && epoch !== undefined)
@@ -1442,21 +1884,21 @@ function settle(fs, made, status, done, nodes) {
     else
         for (let i = 0; i < nodes.length; i += 2)
             others(nodes[i], nodes[i + 1]);
-    if (status !== 0) {
-        const error = refused(status);
-        if (resent)
-            error.resent = true;
-        if (made.reject !== null)
-            made.reject(error);
-        return;
-    }
-    if (made.verify) {
+    if (made.verify && status === 0) {
         const homeNode = nodeOf(made.home);
-        if (homeNode !== undefined)
+        if (homeNode !== undefined && homeNode._gn.v !== undefined)
             stale(homeNode, fs);
     }
+    if (made.late) {
+        // written after changes made after it (its node was new, and named later): on the other nodes it changes, the
+        // order here is not the one of the hub. On its own node it is: whatever names that node is written after it
+        const own = nodeOf(made.home);
+        for (const effect of made.effects)
+            if (effect.node !== own && effect.node._gn.v !== undefined)
+                stale(effect.node, fs);
+    }
     if (made.resolve !== null)
-        made.resolve({ status: 0, done });
+        made.resolve({ status: status, done });
 }
 function sameRefs(a, b) {
     if (a === null || b === null)
@@ -1667,13 +2109,13 @@ async function byStaticId(ids, load = true) {
 }
 /** what the core calls (FileSystem._graph) */
 const hooks = {
-    node(fs, id, version, info, element, contexts, parents, relations) {
+    node(fs, id, version, info, element, contexts, parents, relations, pushed) {
         const model = FileSystem_1.FileSystem._models.get(id);
         if (model === undefined)
-            return;
+            return false;
         const node = adopt(model);
         if (node === undefined)
-            return;
+            return false;
         const g = data(node);
         const st = emptyState();
         st.info = info;
@@ -1694,8 +2136,86 @@ const hooks = {
         const epoch = fs._node_epoch();
         // an older copy, written before changes the node has had since (on its way while they came): not taken
         const had = g.e === epoch ? (g.v !== undefined ? g.v : g.top) : undefined;
-        if (had !== undefined && version < had)
-            return;
+        if (had !== undefined && version < had) {
+            if (g.owed > 0 && --g.owed === 0)
+                g.zOut = false;
+            return false;
+        }
+        let provisional = false;
+        if (g.e !== epoch) {
+            g.owed = 0;
+            g.skip = 0;
+            g.prov = false;
+            g.doubt = false;
+        }
+        else if (version > 0) {
+            // (its versions tell the nodes of the hub apart)
+            g.owed = 0;
+            g.skip = 0;
+            g.doubt = false;
+        }
+        else if (pushed === false) {
+            // written after the commands of the request: the ones that are still to come by the long poll are older
+            if (g.owed > 0) {
+                if (Date.now() - g.skipAt >= nodeWait)
+                    g.skip = 0;
+                g.skip += g.owed;
+                g.skipAt = Date.now();
+                g.owed = 0;
+            }
+        }
+        else if (g.skip > 0 && Date.now() - g.skipAt < nodeWait) {
+            g.skip--;
+            // (asked again if it was the one waited for)
+            g.zOut = false;
+            if (fs._hub)
+                fs._hub.listWhole(id);
+            if (g.v === undefined) {
+                watch.set(node, Date.now());
+                watchNode(node);
+            }
+            return false;
+        }
+        else if (g.owed > 0)
+            provisional = --g.owed > 0;
+        for (const link of st.parents)
+            linkKid(link.id, node);
+        for (const link of g.st.parents) {
+            let named = false;
+            for (const now of st.parents)
+                named = named || same(now.id, link.id);
+            if (named)
+                continue;
+            if (g.ups === null)
+                g.ups = new Set();
+            if (g.ups.size < 64)
+                g.ups.add(norm(link.id));
+            g.upsAt = Date.now();
+        }
+        if (provisional) {
+            // not the last the hub was to send: shown, with what was answered since, and not confirmed
+            if (g.flats !== null && g.flatsE === epoch)
+                for (const effect of g.flats)
+                    replay(st, effect);
+            if (g.pend.length === 0) {
+                g.st = st;
+                g.base = null;
+            }
+            else
+                g.base = st;
+            g.v = undefined;
+            g.prov = true;
+            g.dirty = true;
+            if (fs._hub)
+                fs._hub.listWhole(id);
+            watch.set(node, Date.now());
+            watchNode(node);
+            refresh(node);
+            return false;
+        }
+        g.prov = false;
+        if (pushed !== false || version > 0)
+            g.skip = 0;
         g.v = version;
         g.e = epoch;
         g.top = undefined;
@@ -1719,8 +2239,38 @@ const hooks = {
         else
             g.base = st;
         g.dirty = true;
+        g.zOut = false;
+        g.told = false;
+        let ask = false;
+        if (pushed !== false)
+            g.wSeq = writtenSeq;
+        if (g.flats !== null) {
+            if (version > 0 || g.flatsE !== epoch || pushed === false) {
+                // (a node that has a version was written after them: they were made before anyone else followed it; so
+                // was one that comes in the answer to a request)
+                g.flats = null;
+            }
+            else {
+                const with_ = replayFlats(g, st);
+                if (g.base === null)
+                    g.st = with_.st;
+                else
+                    g.base = with_.st;
+                // it cannot be told which of them the node has (or it may have changes that are not answered yet, which
+                // hide them): asked, and the node that comes has them all
+                if (with_.ask || (with_.changed && g.pend.find((effect) => effect.op.state === 1) !== undefined)) {
+                    ask = true;
+                    g.flats = null;
+                }
+            }
+        }
         advance(node, fs);
+        if (ask) {
+            stale(node, fs);
+            return false;
+        }
         refresh(node);
+        return true;
     },
     nodeOp(fs, id, version, changes) {
         const model = FileSystem_1.FileSystem._models.get(id);
@@ -1741,6 +2291,9 @@ const hooks = {
         const epoch = fs._node_epoch();
         if (epoch === undefined)
             return;
+        for (const change of changes)
+            if (change.kind === 5)
+                linkKid(change.id, node);
         if (g.v === undefined || g.e !== epoch) {
             // not confirmed in this session: asked (once), the change kept for the whole node, which can be an older one
             hold(g, epoch, version, changes);
@@ -1748,6 +2301,13 @@ const hooks = {
         }
         if (version <= g.v)
             return;
+        if (g.v === 0 && (g.doubt || (g.flatAt > 0 && Date.now() - g.flatAt < flatKeep()))) {
+            // (the node here is not sure to be the one the hub made this change on: it comes at its version)
+            hold(g, epoch, version, changes);
+            stale(node, fs);
+            g.top = 1;
+            return;
+        }
         if (version === g.v + 1) {
             if (!applyHubChanges(g, changes))
                 return stale(node, fs);
@@ -1819,6 +2379,11 @@ const hooks = {
             wholeNow = undefined;
         });
     },
+    askedAgain(fs, id) {
+        const model = FileSystem_1.FileSystem._models.get(id);
+        if (model instanceof GraphNode && model._gn !== undefined && model._gn.e === fs._node_epoch())
+            model._gn.owed++;
+    },
     answered(fs, ops) {
         fromHub(() => {
             for (const made of ops) {
@@ -1844,6 +2409,10 @@ const hooks = {
                 if (made.state !== 1)
                     continue;
                 flying.remove(made);
+                // (the hub made none of them: what is written again is not late for them)
+                if (made.seq <= writtenSeq)
+                    writtenSeq = made.seq - 1;
+                made.late = false;
                 const home = made.home;
                 if (home instanceof GraphNode && home._server_id == null) {
                     // its node is created again with the next request that names it: the changes made on it go with it
@@ -1875,6 +2444,7 @@ const hooks = {
                     g.log = new Fifo();
                 g.log.unshift(list);
                 g.reg = 0;
+                g.due = false;
             });
         });
     },
@@ -1900,16 +2470,6 @@ exports.graph = {
     node(ref) {
         return nodeOf(ref);
     },
-    /**
-     * children up to which a relation changed here stays listed, as --graph-list-max of the hub (256): past it only its
-     * count is kept. To set as the hub when the hub was started with another limit
-     */
-    get listMax() {
-        return listMax;
-    },
-    set listMax(max) {
-        listMax = Math.max(0, Math.floor(max) || 0);
-    },
     /** @private (tests) */
     _internals: {
         hooks,
@@ -1927,9 +2487,15 @@ exports.graph = {
         resetWatch() {
             watch.clear();
             early.clear();
+            kidsById.clear();
             if (watchTimer !== undefined)
                 clearTimeout(watchTimer);
             watchTimer = undefined;
+            while (flatLog.length > 0)
+                flatLog.shift();
+            if (flatTimer !== undefined)
+                clearTimeout(flatTimer);
+            flatTimer = undefined;
         },
     },
 };

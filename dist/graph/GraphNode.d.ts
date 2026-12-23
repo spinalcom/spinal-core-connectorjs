@@ -14,14 +14,27 @@ import { Model } from '../Models/Model';
  * session is in step, the effect is applied to the base at the version the hub gives, after the changes of the other
  * programs made before it; a change of the hub is applied to the base, and the state is made again from the base and
  * the effects still waiting. With no change waiting the state is the base: the node of the hub.
+ *
+ * The hub counts the versions of a node only from the first change a session other than the one making it sees. A
+ * node at version 0 has had no change but the ones of this session, and the answer to a command names it only when
+ * the hub sends it again (step 0): a change answered without the node being named is applied to the base as it
+ * is, at no version. Whole nodes at version 0 do not tell when the hub wrote them, and the answers to the requests
+ * and the long poll do not arrive in the order written, so: the nodes the hub is to send are counted, and the node
+ * is confirmed by the last one only (owed); the changes answered while one is waited for are kept, and made again
+ * on a node that lacks them (flats); and where it cannot be told, the node is asked (Z). From its first version on,
+ * the versions tell everything.
  */
 /** a node: its server id, or the GraphNode itself while the hub has not given it an id */
 export type NodeRef = number | GraphNode;
 /** a model: its server id, or the model itself */
 export type ModelRef = number | Model;
-/** the answer of the hub to a change: done, the children added or removed */
+/**
+ * The answer of the hub to a change: done, the children added or removed (for the other changes a count that is
+ * information only). status 3: the request ran already, its first run made the change and its answer is lost (done
+ * is 0); the nodes are then the ones the hub sends
+ */
 export interface GraphAnswer {
-    status: 0;
+    status: 0 | 3;
     done: number;
 }
 /** what a relation of a node is, as the program holds it */
@@ -90,15 +103,15 @@ export interface ChildrenPage {
     nodes?: GraphNode[];
 }
 /**
- * The error of a change the hub refused, or that could not be made. status: 1 a child is already in the relation,
- * 2 unknown or wrong model, 3 the request ran already (the first run made the change), 4 malformed or over a limit.
- * Without a status, code says why: 'unsupported' (the hub does not know the nodes, or the answers are not binary),
+ * The error of a change the hub refused, or that could not be made. status: 1 a child is already in the relation (the
+ * node itself, or one of the same static id), 2 unknown or wrong model, 4 malformed or over a limit, 5 the id 0
+ * where a node is named (reserved). Without a status, code says why: 'unsupported' (the hub does not know the nodes, or the answers are not binary),
  * 'dropped' (the hub refused the request that carried it), 'unanswered', 'timeout', 'failed'
  */
 export declare class GraphError extends Error {
     code: string;
     status?: number;
-    /** the change was refused here, before any request (a child given twice, or already in the relation as listed) */
+    /** the change was refused here, before any request (a wrong argument, a child given twice or already there) */
     local?: boolean;
     /** the request that carried the change was sent again in another session: the first run may have made it */
     resent?: boolean;
@@ -131,6 +144,7 @@ interface Change {
     ids?: Ref[];
     staticIds?: string[];
     id?: Ref | 0;
+    names?: string[];
 }
 interface Cmd {
     kind: NodeCommand['kind'];
@@ -148,6 +162,8 @@ interface Op {
     epoch?: unknown;
     done?: number;
     verify?: boolean;
+    seq: number;
+    late?: boolean;
 }
 interface Effect {
     op: Op;
@@ -155,6 +171,8 @@ interface Effect {
     changes: Change[];
     at?: number;
     e?: unknown;
+    shared?: boolean;
+    cnt?: unknown;
 }
 interface NodeData {
     st: State;
@@ -170,8 +188,25 @@ interface NodeData {
         changes: NodeChange[];
     }[] | null;
     waitE: unknown;
+    flats: Effect[] | null;
+    flatsE: unknown;
+    flatsFrom: number;
+    zOut: boolean;
+    told: boolean;
+    asked: number;
+    wSeq: number;
+    owed: number;
+    prov: boolean;
+    skip: number;
+    skipAt: number;
+    doubt: boolean;
+    flatAt: number;
+    cnt: unknown;
+    ups: Set<Ref> | null;
+    upsAt: number;
     dirty: boolean;
     reg: number;
+    due: boolean;
 }
 /** a queue read from its start, without moving its items at each one taken */
 declare class Fifo<T> {
@@ -270,8 +305,8 @@ declare class NodeQueue extends Model {
 /**
  * A change of the links of a node, by a command K. node: a GraphNode, or a server id: nothing needs to be loaded.
  * The nodes the program holds are changed at once (the node, its children, its parents), their binds run, and the
- * command leaves with the next request. The promise gives the answer of the hub ({status: 0, done}); it rejects with
- * a GraphError carrying the status when the hub refuses the change (1, 2, 3 or 4): the nodes are then the ones the
+ * command leaves with the next request. The promise gives the answer of the hub ({status, done}); it rejects with
+ * a GraphError carrying the status when the hub refuses the change (1, 2, 4 or 5): the nodes are then the ones the
  * hub sends.
  */
 declare function op(node: NodeRef | Model, change: GraphChange): Promise<GraphAnswer>;
@@ -299,11 +334,6 @@ export declare const graph: {
     byStaticId: typeof byStaticId;
     /** the GraphNode of a server id when the program holds it (a GraphNode is given back as it is) */
     node(ref: NodeRef): GraphNode | undefined;
-    /**
-     * children up to which a relation changed here stays listed, as --graph-list-max of the hub (256): past it only its
-     * count is kept. To set as the hub when the hub was started with another limit
-     */
-    listMax: number;
     /** @private (tests) */
     _internals: {
         hooks: GraphHooks;
