@@ -186,6 +186,171 @@ describe('a model changed shortly before a restart of the hub, then again once t
     }));
 });
 
+describe('a change made while the models are loaded back, answered before the long poll brings their state', () => {
+  // the state of a load the hub wrote before the change reached it, through a long poll that left before the change:
+  // the change was answered (its protection was dropped) before the push was applied, the push put the old value
+  // back in the program while the hub kept the new one (flaky-ts6.md, resync-fix.md)
+  const quietly = async (f) => {
+    const log = console.log;
+    console.log = () => undefined;
+    try {
+      await f();
+    } finally {
+      console.log = log;
+    }
+  };
+  /** a long poll of hub whose answer the test gives: resolve(text) */
+  function stubPoll(hub) {
+    let resolve;
+    const answer = new Promise((r) => (resolve = r));
+    hub.request = (method) => (method === 'get' ? answer : Promise.reject(new Error('no hub')));
+    hub.fs._waiting_shares = [];
+    return (lines) => resolve(`var FSo=FileSystem._objects,dUriC=decodeURIComponent;\n${lines.join('\n')}\n`);
+  }
+
+  it('keeps the change: the push carries the state of before it', () =>
+    withConnection((fs) =>
+      quietly(async () => {
+        const hub = fs._hub;
+        const [v, w] = hubVals(2);
+        apply(`FSo[${v._server_id}].set(10);`, `FSo[${w._server_id}].set(20);`);
+        // a new session loads the models back: the long poll leaves, the hub writes the state of the loads into it
+        hub.resyncing = true;
+        hub.ackedTick = 0;
+        const answer = stubPoll(hub);
+        const polled = hub.pollChannel();
+        await sleep(0);
+        // changed meanwhile, the batch carrying the change leaves and the hub answers it
+        v.set(11);
+        FileSystem._objects_to_send.delete(v.model_id);
+        hub.applyResponse(null, hub.tick);
+        // then the long poll brings what the hub wrote before: the loaded state, from before the change
+        answer([`FSo[${v._server_id}].set(10);`, `FSo[${w._server_id}].set(21);`]);
+        const { data, afterEval } = await polled;
+        fs.make_channel_eval(data, afterEval());
+        assert.equal(v.get(), 11, 'the change made here, which the hub has');
+        // a model not changed here takes the state of the hub
+        assert.equal(w.get(), 21);
+      })
+    ));
+
+  it('a value put back here by the hub is not sent again over the last one written here, which the hub has', () =>
+    withConnection((fs) =>
+      quietly(async () => {
+        const hub = fs._hub;
+        const [v, w] = hubVals(2);
+        const answer = (...lines) => fs.send_data_eval(`var FSo=FileSystem._objects,dUriC=decodeURIComponent;\n${lines.join('\n')}\n`);
+        const written = (m) => {
+          hub.onWritten(m);
+          FileSystem._objects_to_send.delete(m.model_id);
+        };
+        answer(`FSo[${v._server_id}].set(10);`, `FSo[${w._server_id}].set(20);`);
+        hub.answeredAt = Date.now();
+        // written here, then an older state of the hub put back over it (the hub kept the last one)
+        v.set(11);
+        written(v);
+        v.set(12);
+        written(v);
+        answer(`FSo[${v._server_id}].set(11);`);
+        // the hub restarts: the model waits for its state
+        hub.droppedSessionAnsweredAt = hub.answeredAt;
+        // w: written, the hub lost it (it has the state of before): sent again, as before
+        w.set(21);
+        written(w);
+        hub.holdRecentChanges();
+        hub.resyncing = true;
+        // (the state of a model the hub sends: _w then its value)
+        answer(`_w(${v._server_id},"Val");`, `FSo[${v._server_id}].set(12);`, `_w(${w._server_id},"Val");`, `FSo[${w._server_id}].set(20);`);
+        assert.equal(hub.isHolding(), false);
+        assert.equal(v.get(), 12, 'the state of the hub, the last one written here');
+        assert.equal(FileSystem._objects_to_send.has(v.model_id), false, 'the older state is not sent again');
+        assert.equal(w.get(), 21, 'a change the hub lost');
+        assert.equal(FileSystem._objects_to_send.has(w.model_id), true, 'sent again');
+      })
+    ));
+
+  it('a numbered push newer than the change (another program) wins, an older one or a load does not', () =>
+    withConnection((fs) =>
+      quietly(async () => {
+        const hub = fs._hub;
+        const ids = [newId(), newId(), newId()];
+        apply(...ids.map((id) => `_w(${id},"Str");`), ...ids.map((id) => `FSo[${id}].set("a");`));
+        const [newer, older, load] = ids.map((id) => FileSystem._models.get(id));
+        fs._hub_version = [4, 7, 1];
+        hub.resyncing = true;
+        hub.ackedTick = 0;
+        let resolve;
+        const polledAnswer = new Promise((r) => (resolve = r));
+        hub.request = (method) => (method === 'get' ? polledAnswer : Promise.reject(new Error('no hub')));
+        fs._waiting_shares = [];
+        const polled = hub.pollChannel();
+        await sleep(0);
+        for (const m of [newer, older, load]) {
+          m.set('mine');
+          FileSystem._objects_to_send.delete(m.model_id);
+        }
+        // the hub answers the batch: it numbers the changes 100
+        hub.applyResponse(null, hub.tick);
+        for (const id of ids) hub.order.changeAnswered(id, 100);
+        // a change of another program numbered after it, a push written before it, the state of a load (no number)
+        const bytes = [1];
+        const uv = (v) => {
+          let n = BigInt(v);
+          do {
+            let b = Number(n & 0x7fn);
+            n >>= 7n;
+            if (n) b |= 0x80;
+            bytes.push(b);
+          } while (n);
+        };
+        const text = (id, t) => {
+          bytes.push(4);
+          uv(id);
+          uv(Buffer.byteLength(t));
+          bytes.push(...Buffer.from(t));
+        };
+        const seq = (id, n) => {
+          bytes.push(15);
+          uv(id);
+          uv(n);
+        };
+        seq(ids[0], 105);
+        text(ids[0], 'theirs');
+        seq(ids[1], 99);
+        text(ids[1], 'old');
+        text(ids[2], 'old');
+        resolve({ format: 'binary', data: Uint8Array.from(bytes) });
+        const { data, afterEval } = await polled;
+        fs.make_channel_eval(data, afterEval());
+        assert.deepEqual([newer.get(), older.get(), load.get()], ['theirs', 'mine', 'mine']);
+        assert.equal(FileSystem._objects_to_send.has(newer.model_id), false, 'the newer change of the hub is not overwritten');
+      })
+    ));
+
+  it('a long poll that left after the answer brings the state of the hub, the change in it', () =>
+    withConnection((fs) =>
+      quietly(async () => {
+        const hub = fs._hub;
+        const [v] = hubVals(1);
+        apply(`FSo[${v._server_id}].set(10);`);
+        hub.resyncing = true;
+        hub.ackedTick = 0;
+        v.set(11);
+        FileSystem._objects_to_send.delete(v.model_id);
+        hub.applyResponse(null, hub.tick);
+        // another program changed the model after this change reached the hub: the hub's value wins
+        const answer = stubPoll(hub);
+        const polled = hub.pollChannel();
+        await sleep(0);
+        answer([`FSo[${v._server_id}].set(12);`]);
+        const { data, afterEval } = await polled;
+        fs.make_channel_eval(data, afterEval());
+        assert.equal(v.get(), 12);
+        assert.equal(FileSystem._objects_to_send.has(v.model_id), false, 'nothing sent back');
+      })
+    ));
+});
+
 describe('the delays before the changes are sent', () => {
   // the mocked clock jumps to the end of a tick before it runs the timers due: small steps
   const advance = (ms) => {

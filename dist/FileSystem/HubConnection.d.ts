@@ -61,6 +61,12 @@ export declare class HubConnection {
     readonly order: ChangeOrder;
     /** while resyncing: the changes up to this tick were taken by the hub (a request that left after them answered) */
     private ackedTick;
+    /**
+     * while resyncing: the tick the long poll on its way protects from, until its answer is applied (undefined: none).
+     * The changes after it stay in localChanges even once answered: the hub may have written that answer before it took
+     * them (the state of a load, the state the restarted hub had)
+     */
+    private pollFrom;
     private commandsRefused;
     private readonly tracked;
     private readonly held;
@@ -232,6 +238,8 @@ export declare class HubConnection {
      */
     onHubModels(ids: number[]): void;
     private applyResponse;
+    /** the local changes up to tick were answered: no answer of the hub can carry a state older than them anymore */
+    private forgetAnswered;
     /** applied with a push: the models changed locally after tick get their local state back (undefined: none) */
     private protectLocal;
     private changedSince;

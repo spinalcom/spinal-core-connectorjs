@@ -40,6 +40,11 @@ export declare class ChangeOrder {
      * is applied (through apply) if the hub wrote it after the change
      */
     requestAnswered(taken: Model[], apply: (model: Model, calls: Call[]) => void): void;
+    /**
+     * the number of the last change of model id the hub answered to this client, or of a push of the hub numbered after
+     * it (undefined: none known)
+     */
+    answeredOrder(id: number | undefined): number | undefined;
     /** a new session: the numbers of the previous one say nothing anymore */
     reset(): void;
     /** models whose last answered change is remembered (the oldest are forgotten past it) */

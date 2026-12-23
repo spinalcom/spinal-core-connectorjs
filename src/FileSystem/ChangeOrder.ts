@@ -207,6 +207,14 @@ export class ChangeOrder {
     }
   }
 
+  /**
+   * the number of the last change of model id the hub answered to this client, or of a push of the hub numbered after
+   * it (undefined: none known)
+   */
+  answeredOrder(id: number | undefined): number | undefined {
+    return id == null ? undefined : this.answered.get(id);
+  }
+
   /** a new session: the numbers of the previous one say nothing anymore */
   reset(): void {
     this.inFlight = null;
