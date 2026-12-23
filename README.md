@@ -363,6 +363,97 @@ await conn.find_nodes(node, { parents: true, perParent: true, relationTypes: ['P
 
 Without the feature, a query using them rejects with `unsupported` before sending anything.
 
+## Nodes of a graph as models of the hub (2.9.0 alpha, SpinalHub 4.7.0 alpha)
+
+A node of spinal-model-graph is about 20 models of the hub, and a relation 12. A hub naming `graph-node` in its
+`PowerBy` header (SpinalHub 4.7.0 alpha) keeps a node as one model, `GraphNode`: its `info` (a model as before), its
+element, the contexts it is in, its parents and its relations with their children. The connector has the class and its
+operations behind an entry point of their own, for the graph library to build on:
+
+```js
+const { spinalCore } = require('spinal-core-connectorjs');
+const { GraphNode, graph } = require('spinal-core-connectorjs/graph');
+
+const conn = spinalCore.connect('http://168:password@127.0.0.1:7777/');
+const building = await spinalCore.load(conn, '/__users__/admin/building'); // a GraphNode
+const floor = new GraphNode({ id: 'floor-1', name: 'Floor 1' });            // info: a model with those fields
+await building.addChildren('hasFloor', [floor], context);                    // created and linked in one request
+building.relation('hasFloor'); // { name, count, contexts, listed: true, children: [ids], staticIds: ['floor-1'] }
+floor.parentLinks();           // [{ relation: 'hasFloor', id: <server id of building> }]
+```
+
+A program that does not load the entry point carries none of it (see the sizes below) and asks the hub for nothing
+more: it reads a node as a model with one attribute, `info`.
+
+**What a node gives**, without a request: `info` (its only attribute), `nodeVersion()` (`undefined` while the hub has
+not confirmed the node in this session), `elementId()` and `hasElement()`, `contextIds()`, `parentLinks()`,
+`relationNames()`, `relation(name)`, `hasChild(relation, child)`. A link is a server id; while the hub has not given
+its id to a node made here, the node itself stands in its place. A relation of at most 256 children
+(`--graph-list-max` of the hub) is *listed*: the node holds its children and the static id (`info.id`) of each. A
+larger one holds its count only: its children are read by page.
+
+**Changes**: `addChildren(relation, children, context?)`, `removeChildren(relation, children)`,
+`makeRelation(relation, context?)`, `removeRelation(relation)`, `addContexts(nodes)`, `removeContexts(nodes)`,
+`addRelationContexts(relation, nodes)`, `removeRelationContexts(relation, nodes)`, `setElement(model | id | null)`,
+`removeFromGraph()`. A child, a context is a `GraphNode` or a server id. A change is made at once on every node the
+program holds (the parent and each child), the `bind` callbacks of those nodes run as for any model, and one command
+leaves with the next request: the hub changes both sides of a link in one go, so two programs adding to the same
+relation at the same moment both add. Each call gives a promise of the answer of the hub, `{ status: 0, done }`
+(`done`: children added or removed). It rejects with a `GraphError` when the hub refuses, and the node is then the one
+the hub sends: `status` 1 a child is already in the relation (the whole call is refused; a child given twice or already
+listed is refused here, before any request: `local`), 2 an unknown id or a model that is not a node, 3 the request ran
+already (the change was made the first time), 4 a wrong argument. A promise nobody waits for does not stop the program
+when it rejects.
+
+```js
+try {
+  await room.addChildren('hasEquipment', [equipment]);
+} catch (error) {
+  if (error.status === 1) { /* already there */ }
+}
+// 100,000 new children: one call, one command for the links
+await context.addChildren('hasPoint', points);
+```
+
+**Reads**: `loadElement()`, `loadParents(relation?)`, `loadChildren(relation?, { offset, limit, staticIds, idsOnly })`
+gives a page `{ total, offset, ids, staticIds?, nodes? }` (every relation when none is named; at most 100,000 children
+per page; `idsOnly`: the nodes are not loaded). With nothing loaded, by server id:
+
+```js
+await graph.op(parentId, { kind: 'a', relation: 'hasFloor', children: [childId] });    // a change
+const { total, ids } = await graph.children(parentId, 'hasFloor', { offset: 200, limit: 100, idsOnly: true });
+const [rooms, none] = await graph.byStaticId(['room-12', 'no-such-id']);               // GraphNode[][], [] when none
+graph.native(conn);     // the hub holds its nodes this way (graph-native): a library creates GraphNode
+graph.supported(conn);  // the hub knows them (graph-node) and the answers are binary
+```
+
+The kinds of `graph.op`: `a` (`relation`, `children`, `context`), `x` (`relation`, `children`), `m` (`relation`,
+`context`), `r` (`relation`), `c` and `d` (`contexts`), `C` and `D` (`relation`, `contexts`), `e` and `i` (`model`), `g`.
+
+**A class of nodes** extends `GraphNode` and is registered as any model; the hub keeps its name:
+
+```js
+class SpinalNode extends GraphNode {}
+spinalCore.register_models(SpinalNode, 'SpinalNode');
+```
+
+A node of a class the program did not register is still a `GraphNode`.
+
+**Staying equal to the hub.** Each node keeps the version the hub gave it. The hub tells the programs following a node
+what changed (a child added: its id, its static id and the count), not the node; a change that does not fit the
+version of the node (one was missed, the hub started again) is never applied: the program asks the hub for the whole
+node. A change made here while another program changed the same node is made again on the node of the hub, in the
+order of the hub. Set `graph.listMax` when the hub was started with another `--graph-list-max`.
+
+**Older hubs** (no `graph-node`: 4.2, 4.5, 4.6) and answers that are not binary (`FileSystem.answer_format`): the
+connector asks for nothing, every change above rejects with a `GraphError` whose `code` is `unsupported`, and a
+`GraphNode` made here is written as a model with its `info`. A library tests `graph.native(conn)` and creates its
+classic nodes there, as before.
+
+Sizes, for an application bundled for a browser (esbuild, minified; gzip in brackets): the connector without the
+graph entry point 268.5 KB (95.1 KB), 6.0 KB (1.8 KB) more than 2.8.4; with it 294.4 KB (103.4 KB): the nodes cost
+25.9 KB (8.3 KB) to the programs that use them. Details: SpinalHub docs/feature-graph-node.md.
+
 ## Models in memory
 
 A program keeps every model it loaded from the hub. Since 2.5.27 it can keep
