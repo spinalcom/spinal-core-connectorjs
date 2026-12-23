@@ -1,0 +1,168 @@
+/*
+ * Copyright 2026 SpinalCom - www.spinalcom.com
+ *
+ * This file is part of SpinalCore.
+ *
+ * Please read all of the following terms and conditions
+ * of the Software license Agreement ("Agreement")
+ * carefully.
+ *
+ * This Agreement is a legally binding contract between
+ * the Licensee (as defined below) and SpinalCom that
+ * sets forth the terms and conditions that govern your
+ * use of the Program. By installing and/or using the
+ * Program, you agree to abide by all the terms and
+ * conditions stated or referenced herein.
+ *
+ * If you do not agree to abide by these terms and
+ * conditions, do not demonstrate your acceptance and do
+ * not install or use the Program.
+ * You should have received a copy of the license along
+ * with this file. If not, see
+ * <http://resources.spinalcom.com/licenses.pdf>.
+ */
+
+// The classes of the graph library (the entry point model-graph) without a hub: the same calls on the two layouts of
+// a node (classic: a model with the attributes parents, children, contextIds, element; native: a node of the hub),
+// and what differs by decision. With a real hub: modelGraphHub.test.js.
+
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const { execFileSync } = require('child_process');
+const path = require('path');
+const { Model, FileSystem } = require('..');
+const mg = require('../model-graph');
+const { SpinalNode, SpinalContext, SpinalGraph, SpinalRelationPtrLst, SpinalRelationLstPtr, SpinalRelationRef,
+  SpinalNodePointer, setGraphLayout } = mg;
+
+const names = (nodes) => nodes.map((n) => n.getName().get());
+
+async function twin() {
+  const graph = new SpinalGraph('twin');
+  const context = new SpinalContext('spatial');
+  await graph.addContext(context);
+  const building = new SpinalNode('building', 'geographicBuilding', new Model({ area: 12 }));
+  await context.addChildInContext(building, 'hasBuilding', 'PtrLst', context);
+  const floors = [];
+  for (let f = 0; f < 3; f++) {
+    floors.push(await building.addChildInContext(new SpinalNode(`floor${f}`, 'geographicFloor'), 'hasFloor', 'LstPtr', context));
+  }
+  const note = await building.addChild(new Model({ text: 'x' }), 'hasNote', 'Ref');
+  return { graph, context, building, floors, note };
+}
+
+for (const layout of ['classic', 'native']) {
+  describe(`the graph library without a hub, ${layout} layout`, () => {
+    it('builds and reads a graph with the calls of today', async () => {
+      setGraphLayout(layout);
+      const { graph, context, building, floors, note } = await twin();
+      assert.equal(mg.graphLayout(), layout);
+      assert.equal(building.getLayout(), layout);
+      assert.ok(context instanceof SpinalNode && graph instanceof SpinalNode);
+      assert.deepEqual(names(await graph.getChildren()), ['spatial']);
+      assert.equal(await graph.getContext('spatial'), context);
+      assert.deepEqual(names(await building.getChildren('hasFloor')), ['floor0', 'floor1', 'floor2']);
+      assert.deepEqual(names(await building.getChildren()), ['floor0', 'floor1', 'floor2', 'undefined']);
+      assert.deepEqual(names(await building.getChildrenInContext(context)), ['floor0', 'floor1', 'floor2']);
+      assert.deepEqual(names(await floors[1].getParents()), ['building']);
+      assert.deepEqual(names(await building.getParentsInContext(context)), ['spatial']);
+      assert.deepEqual(building.getRelationNames().sort(), ['hasFloor', 'hasNote']);
+      assert.equal(building.getNbChildren(), 4);
+      assert.equal(building.getChildrenIds().length, 4);
+      assert.deepEqual(floors[0].getContextIds(), [context.getId().get()]);
+      assert.equal(floors[0].belongsToContext(context), true);
+      assert.equal((await building.getElement()).area.get(), 12);
+      assert.equal((await note.getElement()).text.get(), 'x');
+      const found = await context.findInContext(context, (n) => n.getType().get() === 'geographicFloor');
+      assert.deepEqual(names(found), ['floor0', 'floor1', 'floor2']);
+      // a child is in a relation once
+      await assert.rejects(building.addChild(floors[0], 'hasFloor', 'LstPtr'), /Cannot add a child twice/);
+      await assert.rejects(building.addChild(building, 'hasFloor'), /child of itself/);
+      await assert.rejects(building.addChild(floors[0], 'hasFloor', 'no such type'));
+      // removals
+      await building.removeChild(floors[0], 'hasFloor', 'LstPtr');
+      await assert.rejects(building.removeChild(floors[0], 'hasFloor', 'LstPtr'));
+      assert.deepEqual(names(await building.getChildren('hasFloor')), ['floor1', 'floor2']);
+      assert.deepEqual(names(await floors[0].getParents()), []);
+      await building.removeRelation('hasNote', 'Ref');
+      assert.equal(building.hasRelation('hasNote'), false);
+      await floors[1].removeFromGraph();
+      assert.deepEqual(names(await building.getChildren()), ['floor2']);
+      setGraphLayout('auto');
+    });
+  });
+}
+
+describe('the graph library without a hub: what differs on a node of the hub', () => {
+  it('the type of a relation is ignored, a relation is no model, the attributes are views', async () => {
+    setGraphLayout('native');
+    const { context, building, floors } = await twin();
+    const relation = building._getRelation('hasFloor');
+    assert.equal(relation.getType(), 'PtrLst');
+    assert.equal(relation._server_id, 0);
+    assert.ok(relation instanceof SpinalRelationPtrLst);
+    assert.ok(!(relation instanceof SpinalRelationLstPtr) && !(relation instanceof SpinalRelationRef));
+    assert.ok(!(relation instanceof Model));
+    assert.equal(typeof relation.getId().get(), 'string');
+    assert.equal(building.children.LstPtr.hasFloor, relation);
+    assert.equal(building.children.PtrLst.hasFloor, relation);
+    assert.equal(building.children.getElement('Ref').getElement('hasFloor'), relation);
+    assert.deepEqual(building.children.keys(), ['PtrLst']);
+    assert.equal(relation.children.info.ids.length, 3);
+    assert.equal(new SpinalRelationRef(building, 'hasFloor'), relation);
+    assert.deepEqual(building._attribute_names, ['info']);
+    assert.equal(await relation.getParent(), building);
+    // parents: pointers to the relations of the parents
+    const pointer = floors[0].parents.hasFloor[0];
+    assert.equal(await pointer.load(), relation);
+    assert.equal(await (await pointer.ptr.load()).parent.ptr.load(), building);
+    assert.deepEqual(floors[0].parents.keys(), ['hasFloor']);
+    // context ids: a set of the info.id of the context nodes
+    assert.equal(floors[0].contextIds.has(context.getId().get()), true);
+    assert.deepEqual(Object.keys(floors[0].contextIds.get()), [context.getId().get()]);
+    assert.equal(floors[0].contextIds._attribute_names[0], context.getId().get());
+    // the element as an attribute
+    floors[0].add_attr('element', new SpinalNodePointer(new Model({ level: 3 })));
+    assert.equal((await floors[0].element.load()).level.get(), 3);
+    assert.equal((await floors[0].getElement()).level.get(), 3);
+    floors[0].rem_attr('element');
+    assert.equal(floors[0].element, undefined);
+    // children that are not children: the others are removed, then the error
+    await assert.rejects(relation.removeChildren([floors[0], new SpinalNode('other')]), /Could not remove all nodes/);
+    assert.deepEqual(names(await building.getChildren('hasFloor')), ['floor1', 'floor2']);
+    setGraphLayout('auto');
+  });
+
+  it('a node made classic is made a node of the hub with the new nodes it leads to', async () => {
+    setGraphLayout('classic');
+    const { graph, context, building, floors } = await twin();
+    assert.equal(building.getLayout(), 'classic');
+    require('../dist/model-graph/Nodes/NativeNode').toNative(floors[1]);
+    for (const node of [graph, context, building, ...floors]) assert.equal(node.getLayout(), 'native');
+    assert.deepEqual(names(await building.getChildren('hasFloor')), ['floor0', 'floor1', 'floor2']);
+    assert.deepEqual(names(await building.getChildrenInContext(context)), ['floor0', 'floor1', 'floor2']);
+    assert.deepEqual(names(await floors[2].getParentsInContext(context)), ['building']);
+    assert.deepEqual(names(await graph.getChildren()), ['spatial']);
+    assert.equal((await building.getElement()).area.get(), 12);
+    assert.deepEqual(floors[0].getContextIds(), [context.getId().get()]);
+    setGraphLayout('auto');
+  });
+});
+
+describe('the entry points of the connector', () => {
+  const loaded = (code) =>
+    JSON.parse(execFileSync(process.execPath, ['-e', `${code}; console.log(JSON.stringify(Object.keys(require.cache).filter((f) => /dist.(graph|model-graph)./.test(f)).length))`],
+      { cwd: path.join(__dirname, '..'), encoding: 'utf8' }));
+
+  it('a program that asks for neither graph entry point loads none of their code', () => {
+    assert.equal(loaded("const c = require('.'); if (c.FileSystem._graph !== undefined) throw new Error('graph hooks set')"), 0);
+    assert.ok(loaded("require('./graph')") > 0);
+    assert.ok(loaded("require('./model-graph')") > loaded("require('./graph')"));
+  });
+
+  it('no layout is forced and no connection exists: the nodes are classic', () => {
+    assert.equal(Object.keys(FileSystem._insts).length, 0);
+    assert.equal(mg.graphLayout(), 'classic');
+    assert.equal(new SpinalNode('a').getLayout(), 'classic');
+  });
+});

@@ -5,7 +5,7 @@ import type { IFsData } from '../interfaces/IFsData';
 import { Model } from '../Models/Model';
 /**
  * The node of a graph as one model of the hub (SpinalHub 4.7.0 alpha, docs/feature-graph-node.md of SpinalHub): the
- * class GraphNode, what a program does with its links, and what the core of the connector needs to follow them
+ * class HubNode, what a program does with its links, and what the core of the connector needs to follow them
  * (FileSystem._graph). Loaded on demand, by require('spinal-core-connectorjs/graph'): nothing of the core imports it.
  *
  * How the links are kept in step with the hub. A node holds what the program sees (its state) and, while changes
@@ -24,8 +24,8 @@ import { Model } from '../Models/Model';
  * on a node that lacks them (flats); and where it cannot be told, the node is asked (Z). From its first version on,
  * the versions tell everything.
  */
-/** a node: its server id, or the GraphNode itself while the hub has not given it an id */
-export type NodeRef = number | GraphNode;
+/** a node: its server id, or the HubNode itself while the hub has not given it an id */
+export type NodeRef = number | HubNode;
 /** a model: its server id, or the model itself */
 export type ModelRef = number | Model;
 /**
@@ -82,7 +82,7 @@ export type GraphChange = {
 } | {
     kind: 'g';
 };
-/** what graph.children and GraphNode.loadChildren ask */
+/** what graph.children and HubNode.loadChildren ask */
 export interface ChildrenOptions {
     offset?: number;
     /** 0 or over 100,000: 100,000 */
@@ -100,7 +100,7 @@ export interface ChildrenPage {
     ids: NodeRef[];
     staticIds?: string[];
     /** the nodes of the page, unless idsOnly */
-    nodes?: GraphNode[];
+    nodes?: HubNode[];
 }
 /**
  * The error of a change the hub refused, or that could not be made. status: 1 a child is already in the relation (the
@@ -167,7 +167,7 @@ interface Op {
 }
 interface Effect {
     op: Op;
-    node: GraphNode;
+    node: HubNode;
     changes: Change[];
     at?: number;
     e?: unknown;
@@ -223,24 +223,68 @@ declare class Fifo<T> {
     forEach(fn: (item: T) => void): void;
     find(fn: (item: T) => boolean): T | undefined;
 }
+/** the id of a model when the hub gave it one, the model otherwise */
+declare function norm(ref: Ref | 0): Ref | 0;
+declare function same(a: Ref | 0, b: Ref | 0): boolean;
+/** the id to write in a command: the server id, or the temporary one */
+declare function idNow(ref: Ref | 0): number;
+declare function indexOfRef(list: Ref[], ref: Ref): number;
+declare function relHas(rel: Rel, ref: Ref): boolean;
+/** the connection the nodes are followed on: the first one */
+declare function theFs(): any;
 /**
- * The node of a graph, one model of the hub: `info` is its only attribute, its element, contexts, parents and
- * relations are kept by the hub and changed by the methods below. A class of a library extends it (SpinalNode...):
- * it is created on the hub with its own type name, as a GraphNode.
+ * What a node of the hub is for the connector, without the methods a program calls: the links of the node and how
+ * they are written and followed. GraphNode adds the methods; the classes of the graph library (SpinalNode...,
+ * spinal-core-connectorjs/model-graph) extend this one with the methods programs know, so that no name of theirs
+ * meets one of GraphNode. A class is created on the hub with its own type name, as a GraphNode.
  * @export
- * @class GraphNode
+ * @class HubNode
  * @extends {Model}
  */
-export declare class GraphNode extends Model {
-    static _constructorName: string;
+export declare class HubNode extends Model {
     /** @private the links of the node (see the top of the file) */
     _gn: NodeData;
     /**
      * @param {*} [info] the model `info` of the node (an object becomes a Model)
      */
     constructor(info?: any);
+    /**
+     * @private true for a node of this class that is laid out as models with attributes (the layout of a hub that was
+     * not converted: a class of the graph library holds both): nothing of this file applies to it, it is a model
+     */
+    _node_is_models(): boolean;
+    /**
+     * @private called for a node laid out as models when the hub is about to create it: true when the class made it
+     * a node of the hub (the graph library, for a node built before the program knew what its hub holds)
+     */
+    _node_to_hub(): boolean;
     /** @private the type the hub creates a subclass as; a plain GraphNode has none to tell */
     get _underlying_fs_type(): (() => string) | undefined;
+    /**
+     * @private its creation on the hub and what was made on it before, or info when the program gave it another model
+     */
+    _get_fs_data(out: IFsData): void;
+    /**
+     * @private the value of the node in a resync hash (kind N): the element, the contexts, the parents, the relations
+     * with their contexts, their count and, when listed, their children (FileSystem/ResyncHash.ts)
+     */
+    _node_record(rec: {
+        u8(v: number): void;
+        u32(v: number): void;
+        u64(v: number): void;
+        text(s: string): void;
+    }): void;
+}
+/**
+ * The node of a graph, one model of the hub: `info` is its only attribute, its element, contexts, parents and
+ * relations are kept by the hub and changed by the methods below. A program can extend it: its class is created on
+ * the hub with its own type name, as a GraphNode.
+ * @export
+ * @class GraphNode
+ * @extends {HubNode}
+ */
+export declare class GraphNode extends HubNode {
+    static _constructorName: string;
     /**
      * the version of the node the hub confirmed to this session, the links read here being the node of the hub at that
      * version (with the changes made here since); undefined: not confirmed (a node the hub does not know yet, a new
@@ -279,37 +323,40 @@ export declare class GraphNode extends Model {
     /** the element, loaded when needed; undefined when the node has none */
     loadElement<T extends Model = Model>(): Promise<T | undefined>;
     /** the parent nodes (of that relation), in the order of the links, each once */
-    loadParents(relation?: string): Promise<GraphNode[]>;
+    loadParents(relation?: string): Promise<HubNode[]>;
     /** a page of the children of a relation (of every relation, without a name), read on the hub */
     loadChildren(relation?: string, options?: ChildrenOptions): Promise<ChildrenPage>;
-    /**
-     * @private its creation on the hub and what was made on it before, or info when the program gave it another model
-     */
-    _get_fs_data(out: IFsData): void;
-    /**
-     * @private the value of the node in a resync hash (kind N): the element, the contexts, the parents, the relations
-     * with their contexts, their count and, when listed, their children (FileSystem/ResyncHash.ts)
-     */
-    _node_record(rec: {
-        u8(v: number): void;
-        u32(v: number): void;
-        u64(v: number): void;
-        text(s: string): void;
-    }): void;
 }
+/** the HubNode of a reference, when the program holds it */
+declare function nodeOf(ref: Ref | 0): HubNode | undefined;
+/**
+ * A model the hub sends as a node: of a HubNode class already, or made one. A type the program registered no class
+ * for got a plain class when it was created (FileSystem._create_model_by_name): it becomes a class of nodes, and its
+ * models with it. A class of the program that is not a HubNode stays what it is: its nodes are read without links.
+ */
+declare function adopt(model: Model): HubNode | undefined;
 /** stands in the changed models of the connector for the changes of nodes waiting: written with the next request */
 declare class NodeQueue extends Model {
     static _constructorName: string;
     _get_fs_data(out: IFsData): void;
 }
+/** the text of info.id of a node the program holds; undefined when it does not hold it */
+declare function staticIdOf(ref: Ref): string | undefined;
+/** the nodes the program holds that have the node `home` as a parent (in that relation, or in any) */
+declare function childrenHeld(home: Ref, relation?: string): HubNode[];
 /**
- * A change of the links of a node, by a command K. node: a GraphNode, or a server id: nothing needs to be loaded.
+ * A change of the links of a node, by a command K. node: a HubNode, or a server id: nothing needs to be loaded.
  * The nodes the program holds are changed at once (the node, its children, its parents), their binds run, and the
  * command leaves with the next request. The promise gives the answer of the hub ({status, done}); it rejects with
  * a GraphError carrying the status when the hub refuses the change (1, 2, 4 or 5): the nodes are then the ones the
  * hub sends.
  */
 declare function op(node: NodeRef | Model, change: GraphChange): Promise<GraphAnswer>;
+declare function loadModel(id: number): Promise<Model | undefined>;
+/** the nodes of references, loaded when needed, in order; one the hub has no more is left out */
+declare function loadNodes(refs: Ref[]): Promise<HubNode[]>;
+/** the connection, once the hub said what it knows; rejects when it does not know the nodes */
+declare function ready(): Promise<any>;
 /**
  * A page of the children of a node (M), read on the hub where it is. relation: a name, or none for every relation (one
  * entry per link). The nodes of the page are loaded (nodes) unless idsOnly; staticIds: the text of info.id of each.
@@ -319,32 +366,66 @@ declare function children(node: NodeRef | Model, relation?: string, options?: Ch
  * The nodes of static ids (J): for each id, in order, the nodes that have it as the text of info.id (none: an empty
  * array; two nodes with the same static id are both given). load false: their server ids only.
  */
-declare function byStaticId(ids: string[], load?: true): Promise<GraphNode[][]>;
+declare function byStaticId(ids: string[], load?: true): Promise<HubNode[][]>;
 declare function byStaticId(ids: string[], load: false): Promise<number[][]>;
 /**
  * What a program and a graph library do with the nodes of the hub beyond a node they hold.
  */
 export declare const graph: {
-    /** the hub holds its nodes as models of the hub (it names graph-native): a library creates its nodes as GraphNode */
+    /** the hub holds its nodes as models of the hub (it names graph-native): a library creates its nodes as HubNode */
     native(fs?: FileSystem): boolean;
     /** the hub knows the nodes as models (graph-node) and this session gets their operations (binary answers) */
     supported(fs?: FileSystem): boolean;
     op: typeof op;
     children: typeof children;
     byStaticId: typeof byStaticId;
-    /** the GraphNode of a server id when the program holds it (a GraphNode is given back as it is) */
-    node(ref: NodeRef): GraphNode | undefined;
+    /** the HubNode of a server id when the program holds it (a HubNode is given back as it is) */
+    node(ref: NodeRef): HubNode | undefined;
     /** @private (tests) */
     _internals: {
         hooks: GraphHooks;
         queue: Fifo<Op>;
         flying: Fifo<Op>;
-        watch: Map<GraphNode, number>;
+        watch: Map<HubNode, number>;
         sentinel: NodeQueue;
         setFs(fs: any): void;
         setNodeWait(ms: number): void;
         /** no node is waited for any more (tests) */
         resetWatch(): void;
     };
+};
+/** the links of a node as this file keeps them (for the graph library of this package, model-graph) */
+export type NodeLinks = State;
+export type NodeLinksRelation = Rel;
+export type LinkRef = Ref;
+/**
+ * @private For the graph library of this package (src/model-graph): the links of a node the program holds, as kept
+ * here (read only: they change through op), and what this file already has to load nodes.
+ */
+export declare const nodeInternals: {
+    /** the links the program sees of a node of the hub */
+    links(node: HubNode): NodeLinks;
+    norm: typeof norm;
+    same: typeof same;
+    idNow: typeof idNow;
+    isReal: (id: unknown) => id is number;
+    nodeOf: typeof nodeOf;
+    adopt: typeof adopt;
+    loadNodes: typeof loadNodes;
+    loadModel: typeof loadModel;
+    theFs: typeof theFs;
+    ready: typeof ready;
+    staticIdOf: typeof staticIdOf;
+    relHas: typeof relHas;
+    indexOfRef: typeof indexOfRef;
+    op: typeof op;
+    children: typeof children;
+    byStaticId: typeof byStaticId;
+    childrenHeld: typeof childrenHeld;
+    /** called with each node the hub sends whole, once it is taken (the graph library loads its contexts) */
+    /** no change of links is waiting to leave nor waiting for its answer (those of a node the hub does not have yet,
+     * and that nothing sent names, wait with the node: they are not counted) */
+    idle(): boolean;
+    onNode: ((node: HubNode) => void) | undefined;
 };
 export {};

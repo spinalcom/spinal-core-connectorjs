@@ -23,7 +23,7 @@
  * <http://resources.spinalcom.com/licenses.pdf>.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.graph = exports.GraphNode = exports.GraphError = void 0;
+exports.nodeInternals = exports.graph = exports.GraphNode = exports.HubNode = exports.GraphError = void 0;
 const FileSystem_1 = require("../FileSystem/FileSystem");
 const HubCommands_1 = require("../FileSystem/HubCommands");
 const ModelProcessManager_1 = require("../ModelProcessManager");
@@ -464,14 +464,15 @@ function refused(status) {
 }
 const underlying = () => 'GraphNode';
 /**
- * The node of a graph, one model of the hub: `info` is its only attribute, its element, contexts, parents and
- * relations are kept by the hub and changed by the methods below. A class of a library extends it (SpinalNode...):
- * it is created on the hub with its own type name, as a GraphNode.
+ * What a node of the hub is for the connector, without the methods a program calls: the links of the node and how
+ * they are written and followed. GraphNode adds the methods; the classes of the graph library (SpinalNode...,
+ * spinal-core-connectorjs/model-graph) extend this one with the methods programs know, so that no name of theirs
+ * meets one of GraphNode. A class is created on the hub with its own type name, as a GraphNode.
  * @export
- * @class GraphNode
+ * @class HubNode
  * @extends {Model}
  */
-class GraphNode extends Model_1.Model {
+class HubNode extends Model_1.Model {
     /**
      * @param {*} [info] the model `info` of the node (an object becomes a Model)
      */
@@ -480,10 +481,129 @@ class GraphNode extends Model_1.Model {
         if (info != null)
             this.add_attr('info', info);
     }
+    /**
+     * @private true for a node of this class that is laid out as models with attributes (the layout of a hub that was
+     * not converted: a class of the graph library holds both): nothing of this file applies to it, it is a model
+     */
+    _node_is_models() {
+        return false;
+    }
+    /**
+     * @private called for a node laid out as models when the hub is about to create it: true when the class made it
+     * a node of the hub (the graph library, for a node built before the program knew what its hub holds)
+     */
+    _node_to_hub() {
+        return false;
+    }
     /** @private the type the hub creates a subclass as; a plain GraphNode has none to tell */
     get _underlying_fs_type() {
+        if (this._node_is_models() && !((this._server_id == null || !isReal(this._server_id)) && this._node_to_hub()))
+            return undefined;
         return ModelProcessManager_1.ModelProcessManager.get_object_class(this) === 'GraphNode' ? undefined : underlying;
     }
+    /**
+     * @private its creation on the hub and what was made on it before, or info when the program gave it another model
+     */
+    _get_fs_data(out) {
+        if (this._node_is_models())
+            return Model_1.Model.prototype._get_fs_data.call(this, out);
+        if (this._server_id == null) {
+            // (comes back here, with its id)
+            FileSystem_1.FileSystem.set_server_id_if_necessary(out, this);
+            return;
+        }
+        const g = data(this);
+        const id = this._server_id;
+        if (out.graph === undefined) {
+            // a hub that does not know the nodes: a model with its info, as a session that does not ask sees a node
+            if ((id & 3) !== 0)
+                Model_1.Model.prototype._get_fs_data.call(this, out);
+            const log = g.log;
+            g.log = null;
+            if (log !== null)
+                log.forEach((made) => fail(made, unsupported()));
+            return;
+        }
+        if ((id & 3) !== 0 && g.reg !== id) {
+            // created by this request: at version 0 on the hub, with nothing
+            g.reg = id;
+            g.e = out.graph.epoch;
+            g.v = isEmpty(g.base !== null ? g.base : g.st) ? 0 : undefined;
+        }
+        const info = this.info;
+        if (info instanceof Model_1.Model && !same(g.st.info, info)) {
+            if (!FileSystem_1.FileSystem._register(out, info)) {
+                out.later.push(this);
+                return;
+            }
+            const made = newOp(this, { kind: 'i', ref: info });
+            made.effects.push({ op: made, node: this, changes: [{ kind: 12, id: info }] });
+            applyHere(made.effects[0]);
+            writeOp(out, made);
+        }
+        const log = g.log;
+        if (log === null)
+            return;
+        while (log.length > 0) {
+            const made = log.first();
+            let written;
+            try {
+                written = writeOp(out, made);
+            }
+            catch (error) {
+                log.shift();
+                fail(made, error);
+                throw error;
+            }
+            if (!written) {
+                // the batch is full: the rest in the next one
+                out.later.push(this);
+                return;
+            }
+            log.shift();
+        }
+        if (g.log === log)
+            g.log = null;
+    }
+    /**
+     * @private the value of the node in a resync hash (kind N): the element, the contexts, the parents, the relations
+     * with their contexts, their count and, when listed, their children (FileSystem/ResyncHash.ts)
+     */
+    _node_record(rec) {
+        const st = data(this).st;
+        rec.u64(idNow(st.element));
+        rec.u32(st.contexts.length);
+        for (const context of st.contexts)
+            rec.u64(idNow(context));
+        rec.u32(st.parents.length);
+        for (const link of st.parents) {
+            rec.text(link.relation);
+            rec.u64(idNow(link.id));
+        }
+        rec.u32(st.rels.size);
+        st.rels.forEach((rel) => {
+            rec.text(rel.name);
+            rec.u32(rel.contexts.length);
+            for (const context of rel.contexts)
+                rec.u64(idNow(context));
+            rec.u32(rel.count);
+            rec.u8(rel.children !== null ? 1 : 0);
+            if (rel.children !== null)
+                for (const child of rel.children)
+                    rec.u64(idNow(child));
+        });
+    }
+}
+exports.HubNode = HubNode;
+/**
+ * The node of a graph, one model of the hub: `info` is its only attribute, its element, contexts, parents and
+ * relations are kept by the hub and changed by the methods below. A program can extend it: its class is created on
+ * the hub with its own type name, as a GraphNode.
+ * @export
+ * @class GraphNode
+ * @extends {HubNode}
+ */
+class GraphNode extends HubNode {
     /**
      * the version of the node the hub confirmed to this session, the links read here being the node of the hub at that
      * version (with the changes made here since); undefined: not confirmed (a node the hub does not know yet, a new
@@ -597,96 +717,6 @@ class GraphNode extends Model_1.Model {
     loadChildren(relation, options) {
         return children(this, relation, options);
     }
-    /**
-     * @private its creation on the hub and what was made on it before, or info when the program gave it another model
-     */
-    _get_fs_data(out) {
-        if (this._server_id == null) {
-            // (comes back here, with its id)
-            FileSystem_1.FileSystem.set_server_id_if_necessary(out, this);
-            return;
-        }
-        const g = data(this);
-        const id = this._server_id;
-        if (out.graph === undefined) {
-            // a hub that does not know the nodes: a model with its info, as a session that does not ask sees a node
-            if ((id & 3) !== 0)
-                Model_1.Model.prototype._get_fs_data.call(this, out);
-            const log = g.log;
-            g.log = null;
-            if (log !== null)
-                log.forEach((made) => fail(made, unsupported()));
-            return;
-        }
-        if ((id & 3) !== 0 && g.reg !== id) {
-            // created by this request: at version 0 on the hub, with nothing
-            g.reg = id;
-            g.e = out.graph.epoch;
-            g.v = isEmpty(g.base !== null ? g.base : g.st) ? 0 : undefined;
-        }
-        const info = this.info;
-        if (info instanceof Model_1.Model && !same(g.st.info, info)) {
-            if (!FileSystem_1.FileSystem._register(out, info)) {
-                out.later.push(this);
-                return;
-            }
-            const made = newOp(this, { kind: 'i', ref: info });
-            made.effects.push({ op: made, node: this, changes: [{ kind: 12, id: info }] });
-            applyHere(made.effects[0]);
-            writeOp(out, made);
-        }
-        const log = g.log;
-        if (log === null)
-            return;
-        while (log.length > 0) {
-            const made = log.first();
-            let written;
-            try {
-                written = writeOp(out, made);
-            }
-            catch (error) {
-                log.shift();
-                fail(made, error);
-                throw error;
-            }
-            if (!written) {
-                // the batch is full: the rest in the next one
-                out.later.push(this);
-                return;
-            }
-            log.shift();
-        }
-        if (g.log === log)
-            g.log = null;
-    }
-    /**
-     * @private the value of the node in a resync hash (kind N): the element, the contexts, the parents, the relations
-     * with their contexts, their count and, when listed, their children (FileSystem/ResyncHash.ts)
-     */
-    _node_record(rec) {
-        const st = data(this).st;
-        rec.u64(idNow(st.element));
-        rec.u32(st.contexts.length);
-        for (const context of st.contexts)
-            rec.u64(idNow(context));
-        rec.u32(st.parents.length);
-        for (const link of st.parents) {
-            rec.text(link.relation);
-            rec.u64(idNow(link.id));
-        }
-        rec.u32(st.rels.size);
-        st.rels.forEach((rel) => {
-            rec.text(rel.name);
-            rec.u32(rel.contexts.length);
-            for (const context of rel.contexts)
-                rec.u64(idNow(context));
-            rec.u32(rel.count);
-            rec.u8(rel.children !== null ? 1 : 0);
-            if (rel.children !== null)
-                for (const child of rel.children)
-                    rec.u64(idNow(child));
-        });
-    }
 }
 exports.GraphNode = GraphNode;
 GraphNode._constructorName = 'GraphNode';
@@ -699,33 +729,33 @@ function data(node) {
     }
     return g;
 }
-/** the GraphNode of a reference, when the program holds it */
+/** the HubNode of a reference, when the program holds it */
 function nodeOf(ref) {
-    if (ref instanceof GraphNode)
-        return ref;
+    if (ref instanceof HubNode)
+        return ref._node_is_models() ? undefined : ref;
     if (typeof ref !== 'number' || ref === 0)
         return undefined;
     const model = FileSystem_1.FileSystem._models.get(ref);
-    return model instanceof GraphNode ? model : undefined;
+    return model instanceof HubNode && !model._node_is_models() ? model : undefined;
 }
 /**
- * A model the hub sends as a node: of a GraphNode class already, or made one. A type the program registered no class
+ * A model the hub sends as a node: of a HubNode class already, or made one. A type the program registered no class
  * for got a plain class when it was created (FileSystem._create_model_by_name): it becomes a class of nodes, and its
- * models with it. A class of the program that is not a GraphNode stays what it is: its nodes are read without links.
+ * models with it. A class of the program that is not a HubNode stays what it is: its nodes are read without links.
  */
 function adopt(model) {
-    if (model instanceof GraphNode)
-        return model;
+    if (model instanceof HubNode)
+        return model._node_is_models() ? undefined : model;
     if (model._hub_stand_in === true)
         return undefined;
     const name = ModelProcessManager_1.ModelProcessManager.get_object_class(model);
     const registered = ModelProcessManager_1.ModelProcessManager._def[name];
     let ctor;
     if (registered !== undefined) {
-        if (!(registered.prototype instanceof GraphNode)) {
+        if (!(registered.prototype instanceof HubNode)) {
             if (!warned.has(name)) {
                 warned.add(name);
-                console.warn(`[hub] the class registered for the type "${name}" is not a GraphNode: the hub keeps its nodes as models of the hub, their links are not read (the program needs a library made for it)`);
+                console.warn(`[hub] the class registered for the type "${name}" is not a HubNode: the hub keeps its nodes as models of the hub, their links are not read (the program needs a library made for it)`);
             }
             return undefined;
         }
@@ -1187,7 +1217,7 @@ function newOp(home, cmd) {
  */
 function attach(made) {
     const take = (ref) => {
-        if (!(ref instanceof GraphNode) || ref._server_id != null)
+        if (!(ref instanceof HubNode) || ref._server_id != null)
             return;
         const g = data(ref);
         if (g.due)
@@ -1367,11 +1397,11 @@ function staticIdOf(ref) {
 /** every node the program holds: the ones of the hub, and the new ones the changes that wait name */
 function eachNode(fn) {
     FileSystem_1.FileSystem._models.forEach((model) => {
-        if (model instanceof GraphNode && model._gn !== undefined)
+        if (model instanceof HubNode && model._gn !== undefined)
             fn(model);
     });
     const fresh = (ref) => {
-        if (ref instanceof GraphNode && ref._gn !== undefined && !isReal(ref._server_id))
+        if (ref instanceof HubNode && ref._gn !== undefined && !isReal(ref._server_id))
             fn(ref);
     };
     const waiting = (made) => {
@@ -1447,7 +1477,7 @@ function childrenHeld(home, relation) {
     if (isReal(id))
         read(kidsById.get(id));
     const node = typeof home === 'number' ? FileSystem_1.FileSystem._models.get(home) : home;
-    if (node instanceof GraphNode)
+    if (node instanceof HubNode)
         read(kidsByNode.get(node));
     return out;
 }
@@ -1607,7 +1637,7 @@ function effectsOf(made) {
     byNode.forEach((changes, node) => made.effects.push({ op: made, node, changes }));
 }
 /**
- * A change of the links of a node, by a command K. node: a GraphNode, or a server id: nothing needs to be loaded.
+ * A change of the links of a node, by a command K. node: a HubNode, or a server id: nothing needs to be loaded.
  * The nodes the program holds are changed at once (the node, its children, its parents), their binds run, and the
  * command leaves with the next request. The promise gives the answer of the hub ({status, done}); it rejects with
  * a GraphError carrying the status when the hub refuses the change (1, 2, 4 or 5): the nodes are then the ones the
@@ -1717,7 +1747,7 @@ function op(node, change) {
     for (const effect of made.effects)
         applyHere(effect);
     const home = made.home;
-    const homeData = home instanceof GraphNode ? data(home) : undefined;
+    const homeData = home instanceof HubNode ? data(home) : undefined;
     const waits = homeData !== undefined && homeData.due && homeData.log === null;
     if (typeof home !== 'number' && !waits && (home._server_id == null || (homeData !== undefined && homeData.log !== null))) {
         // a node the hub does not know yet, that nothing names: written when it is created there, after its creation
@@ -1967,6 +1997,9 @@ async function ready() {
     const startedAt = Date.now();
     let fs = theFs();
     while ((!fs || fs._hub_version == null) && Date.now() - startedAt < FileSystem_1.FileSystem._callback_wait_timeout) {
+        // (a connection given its session has no opening request to learn the hub from: it is asked)
+        if (fs && fs._hub && typeof fs._hub.learnHub === 'function')
+            fs._hub.learnHub();
         await sleep(20);
         fs = theFs();
     }
@@ -2270,6 +2303,8 @@ const hooks = {
             return false;
         }
         refresh(node);
+        if (exports.nodeInternals.onNode !== undefined)
+            exports.nodeInternals.onNode(node);
         return true;
     },
     nodeOp(fs, id, version, changes) {
@@ -2381,7 +2416,7 @@ const hooks = {
     },
     askedAgain(fs, id) {
         const model = FileSystem_1.FileSystem._models.get(id);
-        if (model instanceof GraphNode && model._gn !== undefined && model._gn.e === fs._node_epoch())
+        if (model instanceof HubNode && model._gn !== undefined && model._gn.e === fs._node_epoch())
             model._gn.owed++;
     },
     answered(fs, ops) {
@@ -2414,7 +2449,7 @@ const hooks = {
                     writtenSeq = made.seq - 1;
                 made.late = false;
                 const home = made.home;
-                if (home instanceof GraphNode && home._server_id == null) {
+                if (home instanceof HubNode && home._server_id == null) {
                     // its node is created again with the next request that names it: the changes made on it go with it
                     made.state = 0;
                     if (made.cmd.kind === 'i' && made.resolve === null) {
@@ -2453,7 +2488,7 @@ const hooks = {
  * What a program and a graph library do with the nodes of the hub beyond a node they hold.
  */
 exports.graph = {
-    /** the hub holds its nodes as models of the hub (it names graph-native): a library creates its nodes as GraphNode */
+    /** the hub holds its nodes as models of the hub (it names graph-native): a library creates its nodes as HubNode */
     native(fs) {
         const inst = fs || theFs();
         return !!inst && inst._hub_has('graph-native');
@@ -2466,7 +2501,7 @@ exports.graph = {
     op,
     children,
     byStaticId,
-    /** the GraphNode of a server id when the program holds it (a GraphNode is given back as it is) */
+    /** the HubNode of a server id when the program holds it (a HubNode is given back as it is) */
     node(ref) {
         return nodeOf(ref);
     },
@@ -2502,4 +2537,38 @@ exports.graph = {
 ModelProcessManager_1.ModelProcessManager.spinal.GraphNode = GraphNode;
 ModelProcessManager_1.ModelProcessManager.register_models(GraphNode, 'GraphNode');
 FileSystem_1.FileSystem._graph = hooks;
+/**
+ * @private For the graph library of this package (src/model-graph): the links of a node the program holds, as kept
+ * here (read only: they change through op), and what this file already has to load nodes.
+ */
+exports.nodeInternals = {
+    /** the links the program sees of a node of the hub */
+    links(node) {
+        return data(node).st;
+    },
+    norm,
+    same,
+    idNow,
+    isReal,
+    nodeOf,
+    adopt,
+    loadNodes,
+    loadModel,
+    theFs,
+    ready,
+    staticIdOf,
+    relHas,
+    indexOfRef,
+    op,
+    children,
+    byStaticId,
+    childrenHeld,
+    /** called with each node the hub sends whole, once it is taken (the graph library loads its contexts) */
+    /** no change of links is waiting to leave nor waiting for its answer (those of a node the hub does not have yet,
+     * and that nothing sent names, wait with the node: they are not counted) */
+    idle() {
+        return queue.length === 0 && flying.length === 0;
+    },
+    onNode: undefined,
+};
 //# sourceMappingURL=GraphNode.js.map

@@ -67,6 +67,10 @@ export declare class HubConnection {
     private settled;
     private pendingLoads;
     private deferring;
+    /** the empty request that learns what the hub is, for a connection given its session (see learnHub), is on its way */
+    private learning;
+    /** the hub answered a request of this connection (it then said what it is, as far as it says it) */
+    private hubSeen;
     private deferred;
     private probing;
     private probeTimer;
@@ -130,6 +134,20 @@ export declare class HubConnection {
      * answer before them (FileSystem._send_data_to_hub_func)
      */
     acceptsChanges(): boolean;
+    /**
+     * A program that loaded the graph entry point asks nothing and writes nothing before it knows what its hub is
+     * (PowerBy: its version, whether it keeps the nodes of a graph): a load would be answered with models where nodes
+     * are expected, a new node would be written in the wrong layout. The request that opens a session tells it. A
+     * connection given an existing session id (spinalCore.connectWithSessionId: the pages opened after a sign-in)
+     * opens none: true until the hub answered a request of it.
+     */
+    private hubUnknown;
+    /**
+     * Learns what the hub is with an empty request, sent alone, for a connection given its session (see hubUnknown):
+     * what waits leaves right after its answer. One request more at the start of such a connection, and only for a
+     * program that loaded the graph entry point.
+     */
+    learnHub(): void;
     /**
      * Keeps a command issued while the hub does not answer. It is sent after the
      * last state of the models changed meanwhile, so that a load answered by the

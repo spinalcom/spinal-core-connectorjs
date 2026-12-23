@@ -201,6 +201,10 @@ export class HubConnection {
   // FileSystem._objects_to_send (only their last state will be sent) and what
   // the program asks waits here, to be sent after them
   private deferring = false;
+  /** the empty request that learns what the hub is, for a connection given its session (see learnHub), is on its way */
+  private learning = false;
+  /** the hub answered a request of this connection (it then said what it is, as far as it says it) */
+  private hubSeen = false;
   private deferred = '';
   // an empty request asks whether the hub answers again (probeIfWaiting)
   private probing = false;
@@ -385,8 +389,52 @@ export class HubConnection {
       !this.deferring &&
       this.unanswered === null &&
       isOpenSession(this.fs._session_num) &&
-      Date.now() >= this.retryAt
+      Date.now() >= this.retryAt &&
+      !this.hubUnknown()
     );
+  }
+
+  /**
+   * A program that loaded the graph entry point asks nothing and writes nothing before it knows what its hub is
+   * (PowerBy: its version, whether it keeps the nodes of a graph): a load would be answered with models where nodes
+   * are expected, a new node would be written in the wrong layout. The request that opens a session tells it. A
+   * connection given an existing session id (spinalCore.connectWithSessionId: the pages opened after a sign-in)
+   * opens none: true until the hub answered a request of it.
+   */
+  private hubUnknown(): boolean {
+    return (
+      FileSystem._graph !== undefined &&
+      this.fs._hub_version === null &&
+      !this.hubSeen &&
+      isOpenSession(this.fs._session_num)
+    );
+  }
+
+  /**
+   * Learns what the hub is with an empty request, sent alone, for a connection given its session (see hubUnknown):
+   * what waits leaves right after its answer. One request more at the start of such a connection, and only for a
+   * program that loaded the graph entry point.
+   */
+  learnHub(): void {
+    if (this.learning || this.closed || !this.hubUnknown()) return;
+    const fs = this.fs;
+    const session = fs._session_num;
+    this.learning = true;
+    this.request('post', '', `s ${session} E `, Math.min(FileSystem.poll_timeout, 15000))
+      .then(() => {
+        this.hubSeen = true;
+        if (session === fs._session_num) this.onHubAnswered();
+      })
+      .catch((error) => {
+        if (session !== fs._session_num || this.closed) return;
+        // (a session the hub does not know: a new one is opened, and its opening tells what the hub is)
+        if (classify(error) === 'rejected') this.onSessionRejected(session, error);
+        else this.backOff();
+      })
+      .finally(() => {
+        this.learning = false;
+        if (!this.closed) FileSystem._send_data_to_hub_debounced();
+      });
   }
 
   /**
@@ -478,6 +526,8 @@ export class HubConnection {
     if (fs._session_num === OPENING_SESSION) return;
     // the hub did not answer the last attempt, the data waits for the next one
     if (Date.now() < this.retryAt) return this.scheduleRetry();
+    // what the hub is comes first, for a connection given its session
+    if (this.hubUnknown()) return this.learnHub();
 
     // while resyncing, the hub answers the loads with the state of the models
     // at the end of the batch : the changes made before it leaves are in it,

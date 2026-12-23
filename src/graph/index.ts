@@ -28,6 +28,7 @@
  * that does not load it carries none of it.
  */
 export {
+  HubNode,
   GraphNode,
   GraphError,
   graph,
