@@ -263,9 +263,12 @@ brings the whole list back (a root list of 20,000 nodes: 287 KB instead of 12.8 
 Each program writes the whole value of a model: two programs pushing to the same list at once kept one item, two
 adding 1 to the same value gave one more. With SpinalHub 4.5.0 (`list-ops`, `add`), `push`, `remove` and `remove_ref`
 on a list and `add` on a `Val` go to the hub as such, and every change is kept (six programs pushing at once: six
-items; five adding 1 forty times: 200). Any other change of a list (`splice`, `insert`, `set`...) writes it whole,
-as before; so does a `set` of the value. Only with binary or JSON requests (the default). To write whole values
-always:
+items; five adding 1 forty times: 200). Any other change of a list (`splice`, `insert`, `set`, an item replaced...)
+writes it whole, as before; so does a `set` of the value. Only with binary or JSON requests (the default). Before
+2.7.9, an item replaced (`mod_attr`, `set_state`) while pushes waited left as those pushes only (the new item never
+reached the hub), and the push of an item the list held already followed by the remove of that item was dropped as if
+nothing had changed (the remove takes out the first occurrence: the order changed here, not on the hub). To write whole
+values always:
 
 ```js
 FileSystem.merge_ops = false;

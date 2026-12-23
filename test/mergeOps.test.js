@@ -78,6 +78,43 @@ describe('merge ops, in the connector', () => {
     assert.match(written(l).sent, /^s S A /);
   });
 
+  it('a push of an item the list held already, then its remove, go as they were made', () => {
+    // (the remove takes out the first occurrence of the item, not the one pushed: dropping both as "push + remove =
+    // nothing" left the hub with its order, a b a, while the list here is b a a)
+    const l = known(new Lst([new Str('a'), new Str('b'), new Str('a')]));
+    l._merge_ops = undefined;
+    const a = l[0];
+    l.push(a); // a b a a
+    l.remove(a); // b a a
+    assert.equal(written(l).sent, `s S A ${l._server_id} ${a._server_id} X ${l._server_id} ${a._server_id} E `);
+    // an item the list did not hold: pushed then removed, nothing changed
+    const m = known(new Lst([new Str('a'), new Str('b')]));
+    m._merge_ops = undefined;
+    const x = known(new Str('x'));
+    m.push(x);
+    m.remove(x);
+    assert.equal(written(m).sent, 's S E ');
+  });
+
+  it('an item replaced while pushes wait writes the whole list (the new item reaches the hub)', () => {
+    const l = known(new Lst([new Str('a'), new Str('b'), new Str('c')]));
+    l._merge_ops = undefined;
+    const d = known(new Str('d'));
+    const x = known(new Str('x'));
+    l.push(d);
+    l.mod_attr('1', x); // a x c d
+    const items = [l[0], x, l[2], d].map((m) => m._server_id).join(',');
+    assert.equal(written(l).sent, `s S C ${l._server_id} ${items} E `);
+    // and the other way: replaced first, then pushed
+    const m = known(new Lst([new Str('a'), new Str('b')]));
+    m._merge_ops = undefined;
+    const y = known(new Str('y'));
+    const e = known(new Str('e'));
+    m.mod_attr('0', y);
+    m.push(e);
+    assert.equal(written(m).sent, `s S C ${m._server_id} ${[y, m[1], e].map((o) => o._server_id).join(',')} E `);
+  });
+
   it('a hub without list-ops, a new list, a folder: the whole list', () => {
     const l = known(new Lst([new Str('a')]));
     l._merge_ops = undefined;

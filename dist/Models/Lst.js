@@ -162,7 +162,7 @@ class Lst extends Model_1.Model {
         if (again || this._holds_twice === true)
             this._hold(value, again);
         this[this.length++] = value;
-        this._merge_op('A', value);
+        this._merge_op('A', value, again);
         this._signal_change();
     }
     /**
@@ -235,13 +235,13 @@ class Lst extends Model_1.Model {
         if (ModelArrays_1.ModelArrays.removeParent(item, this) && item._par === undefined)
             item.destructor();
     }
-    /** a push or a remove made here (not one the hub sends) */
-    _merge_op(op, item) {
+    /** a push or a remove made here (not one the hub sends); again: the push of an item the list held already */
+    _merge_op(op, item, again) {
         if (!FileSystem_1.FileSystem._sig_server || this._merge_ops === null)
             return;
         if (this._merge_ops === undefined)
             this._merge_ops = [];
-        this._merge_ops.push({ op, item });
+        this._merge_ops.push(again ? { op, item, again } : { op, item });
     }
     /** another change made here: the whole list is written */
     _merge_off() {
@@ -580,6 +580,9 @@ class Lst extends Model_1.Model {
             return;
         FileSystem_1.FileSystem.before_change(this);
         const model = ModelProcessManager_1.ModelProcessManager.conv(instanceOfModel);
+        // (an item replaced here is no push nor remove: the whole list is written. Called directly or by set_state it was
+        // not noted: the pushes waiting left alone, and the new item never reached a hub taking the pushes as such)
+        this._merge_off();
         const again = ModelArrays_1.ModelArrays.hasParent(model, this);
         if (!again)
             ModelArrays_1.ModelArrays.addParent(model, this);
@@ -736,7 +739,9 @@ class Lst extends Model_1.Model {
         const ops = this._merge_ops;
         const w = out.w;
         if (w && w.listOps && known && ops && ops.length > 0 && !this.constructor._whole_lists_only) {
-            const merged = Lst._merged(ops);
+            // (after the push of an item the list held already, as they were made: the remove of that item takes out its
+            // first occurrence, not the one pushed. The two were dropped as if nothing had changed: the hub kept its order)
+            const merged = Lst._pushed_again(ops) ? Lst._grouped(ops) : Lst._merged(ops);
             for (const group of merged) {
                 for (const item of group.items) {
                     if (!FileSystem_1.FileSystem._register(out, item)) {
@@ -752,6 +757,25 @@ class Lst extends Model_1.Model {
         else
             out.mod += `C ${this._server_id} ${res.join(',')} `;
         this._merge_ops = undefined;
+    }
+    /** one of the changes is the push of an item the list held already */
+    static _pushed_again(ops) {
+        for (const o of ops)
+            if (o.op === 'A' && o.again === true)
+                return true;
+        return false;
+    }
+    /** the pushes and removes in commands, as they were made: the consecutive pushes in one, the consecutive removes in one */
+    static _grouped(ops) {
+        const groups = [];
+        for (const o of ops) {
+            const last = groups[groups.length - 1];
+            if (last !== undefined && last.op === o.op)
+                last.items.push(o.item);
+            else
+                groups.push({ op: o.op, items: [o.item] });
+        }
+        return groups;
     }
     /**
      * the pushes and removes in commands: a remove of an item pushed since cancels that push, a remove of an item the

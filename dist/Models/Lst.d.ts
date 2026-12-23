@@ -30,6 +30,7 @@ export declare class Lst<T extends Model = any> extends Model {
     _merge_ops?: {
         op: 'A' | 'X';
         item: Model;
+        again?: boolean;
     }[] | null;
     /** a list of this class is always written whole (a Directory: the hub keeps its names unique) */
     static _whole_lists_only: boolean;
@@ -95,7 +96,7 @@ export declare class Lst<T extends Model = any> extends Model {
      * to be held elsewhere without searching the list.
      */
     protected _unlink(item: Model, name: string): void;
-    /** a push or a remove made here (not one the hub sends) */
+    /** a push or a remove made here (not one the hub sends); again: the push of an item the list held already */
     private _merge_op;
     /** another change made here: the whole list is written */
     private _merge_off;
@@ -279,6 +280,10 @@ export declare class Lst<T extends Model = any> extends Model {
      * @memberof Lst
      */
     _get_fs_data(out: IFsData): void;
+    /** one of the changes is the push of an item the list held already */
+    private static _pushed_again;
+    /** the pushes and removes in commands, as they were made: the consecutive pushes in one, the consecutive removes in one */
+    private static _grouped;
     /**
      * the pushes and removes in commands: a remove of an item pushed since cancels that push, a remove of an item the
      * hub never had (no id) is dropped, the consecutive ones of the same kind go in one command

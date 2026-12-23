@@ -65,7 +65,7 @@ export class Lst<T extends Model = any> extends Model {
    * the pushes and removes made here since the list was last written, sent as such to the hubs that take them
    * (SpinalHub 4.5.0, docs/feature-merge-ops.md); undefined: none; null: another change, the whole list is written
    */
-  public _merge_ops?: { op: 'A' | 'X'; item: Model }[] | null;
+  public _merge_ops?: { op: 'A' | 'X'; item: Model; again?: boolean }[] | null;
   /** a list of this class is always written whole (a Directory: the hub keeps its names unique) */
   public static _whole_lists_only = false;
 
@@ -182,7 +182,7 @@ export class Lst<T extends Model = any> extends Model {
     if (again || this._holds_twice === true) this._hold(value, again);
 
     this[this.length++] = value;
-    this._merge_op('A', value);
+    this._merge_op('A', value, again);
     this._signal_change();
   }
 
@@ -244,11 +244,11 @@ export class Lst<T extends Model = any> extends Model {
     if (ModelArrays.removeParent(item, this) && item._par === undefined) item.destructor();
   }
 
-  /** a push or a remove made here (not one the hub sends) */
-  private _merge_op(op: 'A' | 'X', item: Model): void {
+  /** a push or a remove made here (not one the hub sends); again: the push of an item the list held already */
+  private _merge_op(op: 'A' | 'X', item: Model, again?: boolean): void {
     if (!FileSystem._sig_server || this._merge_ops === null) return;
     if (this._merge_ops === undefined) this._merge_ops = [];
-    this._merge_ops.push({ op, item });
+    this._merge_ops.push(again ? { op, item, again } : { op, item });
   }
 
   /** another change made here: the whole list is written */
@@ -589,6 +589,9 @@ export class Lst<T extends Model = any> extends Model {
     if (old === instanceOfModel) return;
     FileSystem.before_change(this);
     const model: Model = ModelProcessManager.conv(instanceOfModel);
+    // (an item replaced here is no push nor remove: the whole list is written. Called directly or by set_state it was
+    // not noted: the pushes waiting left alone, and the new item never reached a hub taking the pushes as such)
+    this._merge_off();
     const again = ModelArrays.hasParent(model, this);
     if (!again) ModelArrays.addParent(model, this);
     // (before model takes the place: old is counted in it)
@@ -749,7 +752,9 @@ export class Lst<T extends Model = any> extends Model {
     const ops = this._merge_ops;
     const w = out.w;
     if (w && w.listOps && known && ops && ops.length > 0 && !(this.constructor as typeof Lst)._whole_lists_only) {
-      const merged = Lst._merged(ops);
+      // (after the push of an item the list held already, as they were made: the remove of that item takes out its
+      // first occurrence, not the one pushed. The two were dropped as if nothing had changed: the hub kept its order)
+      const merged = Lst._pushed_again(ops) ? Lst._grouped(ops) : Lst._merged(ops);
       for (const group of merged) {
         for (const item of group.items) {
           if (!FileSystem._register(out, item)) {
@@ -762,6 +767,23 @@ export class Lst<T extends Model = any> extends Model {
     } else if (w) w.list(this._server_id, res);
     else out.mod += `C ${this._server_id} ${res.join(',')} `;
     this._merge_ops = undefined;
+  }
+
+  /** one of the changes is the push of an item the list held already */
+  private static _pushed_again(ops: { op: 'A' | 'X'; item: Model; again?: boolean }[]): boolean {
+    for (const o of ops) if (o.op === 'A' && o.again === true) return true;
+    return false;
+  }
+
+  /** the pushes and removes in commands, as they were made: the consecutive pushes in one, the consecutive removes in one */
+  private static _grouped(ops: { op: 'A' | 'X'; item: Model }[]): { op: 'A' | 'X'; items: Model[] }[] {
+    const groups: { op: 'A' | 'X'; items: Model[] }[] = [];
+    for (const o of ops) {
+      const last = groups[groups.length - 1];
+      if (last !== undefined && last.op === o.op) last.items.push(o.item);
+      else groups.push({ op: o.op, items: [o.item] });
+    }
+    return groups;
   }
 
   /**
