@@ -109,6 +109,12 @@ function eventEmitter() {
 }
 const waiting = new Set();
 let refusedChanges = [];
+/** the graphSettled calls waiting for a change of `waiting`: each is called once, then dropped */
+const wakers = new Set();
+function wake() {
+    for (const fn of Array.from(wakers))
+        fn();
+}
 /**
  * The classes of this library apply a change of links here at once and return, as they always did; the hub answers
  * later. A refusal (a child another program added meanwhile, a model the hub does not know) is taken back here by
@@ -119,8 +125,10 @@ function track(promise, what) {
     waiting.add(promise);
     promise.then(() => {
         waiting.delete(promise);
+        wake();
     }, (error) => {
         waiting.delete(promise);
+        wake();
         // (refused here before any request: the caller was told already)
         if (error != null && error.local === true)
             return;
@@ -141,10 +149,18 @@ async function graphSettled() {
     // of a model that is never stored. They are not waited for)
     let quiet = 0;
     while (waiting.size > 0 && quiet < 3) {
-        await Promise.race([
-            Promise.allSettled(Array.from(waiting)),
-            new Promise((resolve) => setTimeout(resolve, 15)),
-        ]);
+        // (woken by a change that ends, or after 15 ms. Not Promise.allSettled(waiting) at each turn: each turn hung a
+        // handler on every change still waiting, kept until it ends; a hub that does not answer for a while made a
+        // program that waits here grow by hundreds of MB a second)
+        await new Promise((resolve) => {
+            const done = () => {
+                clearTimeout(timer);
+                wakers.delete(done);
+                resolve();
+            };
+            const timer = setTimeout(done, 15);
+            wakers.add(done);
+        });
         quiet = GraphNode_1.nodeInternals.idle() && !FileSystem_1.FileSystem._sending_data && FileSystem_1.FileSystem._objects_to_send.size === 0 ? quiet + 1 : 0;
     }
     const out = refusedChanges;

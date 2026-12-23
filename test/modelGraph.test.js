@@ -215,3 +215,40 @@ describe('the entry points of the connector', () => {
     assert.equal(new SpinalNode('a').getLayout(), 'classic');
   });
 });
+
+// graphSettled while the hub does not answer (down, or a test that gives nodes ids of a hub it does not run): it
+// waits, as it should, but its loop hung a handler on every change still waiting at each turn (every 15 ms), kept
+// until the change ends: hundreds of MB a second with some hundreds of changes waiting (the unit tests of the API
+// server ran out of their 4 GB heap so).
+describe('graphSettled while changes wait for the hub', () => {
+  it('waits without hanging more and more on the changes waiting', async () => {
+    const { track } = require('../dist/model-graph/layout');
+    let thens = 0;
+    class Counted extends Promise {
+      then(...args) {
+        thens++;
+        return super.then(...args);
+      }
+    }
+    const ends = [];
+    for (let i = 0; i < 500; i++) {
+      const p = new Counted((resolve) => ends.push(resolve));
+      track(p, 'a change of the test');
+    }
+    // (as a program whose data is on its way to a hub that does not answer: graphSettled waits)
+    const { FileSystem } = require('..');
+    const sending = FileSystem._sending_data;
+    FileSystem._sending_data = true;
+    const before = thens;
+    let settled = false;
+    const all = mg.graphSettled().then(() => (settled = true));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.equal(settled, false);
+    // (before: 500 for each turn of 15 ms, about 10,000)
+    assert.ok(thens - before < 50, `${thens - before} handlers hung on the changes waiting`);
+    FileSystem._sending_data = sending;
+    for (const end of ends) end();
+    await all;
+    assert.equal(settled, true);
+  });
+});
