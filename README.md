@@ -451,8 +451,8 @@ connector asks for nothing, every change above rejects with a `GraphError` whose
 classic nodes there, as before.
 
 Sizes, for an application bundled for a browser (esbuild, minified; gzip in brackets): the connector without the
-graph entry point 268.5 KB (95.1 KB), 6.0 KB (1.8 KB) more than 2.8.4; with it 294.4 KB (103.4 KB): the nodes cost
-25.9 KB (8.3 KB) to the programs that use them. Details: SpinalHub docs/feature-graph-node.md.
+graph entry point 268.6 KB (95.1 KB), 6.1 KB (1.8 KB) more than 2.8.4; with it 296.2 KB (104.0 KB): the nodes cost
+27.6 KB (8.9 KB) to the programs that use them. Details: SpinalHub docs/feature-graph-node.md.
 
 ## Models in memory
 
