@@ -461,101 +461,11 @@ connector asks for nothing, every change above rejects with a `GraphError` whose
 `GraphNode` made here is written as a model with its `info`. A library tests `graph.native(conn)` and creates its
 classic nodes there, as before.
 
-Sizes, for an application bundled for a browser (esbuild, minified; gzip in brackets): the connector without the
-graph entry point 268.8 KB (95.2 KB), 6.3 KB (1.9 KB) more than 2.8.4; with it 303.2 KB (106.5 KB): the nodes cost
-34.4 KB (11.3 KB) to the programs that use them. Details: SpinalHub docs/feature-graph-node.md.
-
-## The graph library on both layouts (2.10.0 alpha, SpinalHub 4.7.0 alpha)
-
-The classes of spinal-model-graph (`SpinalNode`, `SpinalContext`, `SpinalGraph`, the relation classes, `SpinalMap`,
-`SpinalSet`, `SpinalNodePointer`, the constants) live here from 2.10.0, behind a second entry point. On the alpha
-line the package spinal-model-graph (4.0.0) only gives them again under the names programs import today:
-
-```js
-const { SpinalGraph, SpinalContext, SpinalNode } = require('spinal-model-graph');             // as today
-const { SpinalNode, graphReady, graphSettled } = require('spinal-core-connectorjs/model-graph'); // the same classes
-```
-
-One program works on both kinds of hub, with the calls it makes today:
-
-- a hub that keeps a node as a model with attributes (every hub before 4.7.0, and a 4.7.0 hub that was not
-  converted): the classes are the code of spinal-model-graph 3.1.0, unchanged; a node has its attributes `info`,
-  `parents`, `children`, `contextIds`, `element`;
-- a hub that keeps its nodes (it names `graph-native`: started with `--graph-native`, or converted with
-  `--convert-graph to-native`): a node is one model of the hub with one attribute, `info`; its links are read from what
-  the hub sent with the node and changed with one small command each.
-
-The library chooses by the hub of the connection (`graphLayout()` answers `'classic'` or `'native'`,
-`node.getLayout()` for one node). A hub is converted as a whole: the two layouts never mix in one graph.
-
-### What a program author must know: migration note
-
-**Nothing changes on a hub that was not converted.** The rest of this note is about a converted hub.
-
-**What keeps working as it is called today**: `addChild`, `addChildInContext`, `getChildren`, `getChildrenInContext`,
-`getChildrenGen`, `getParents`, `getParentsInContext`, `find*`, `forEach*`, `map*`, `visit*`, `browseAndClassify*`,
-the `...OnHub` methods, `removeChild`, `removeChildren`, `removeRelation`, `removeFromGraph`, `getElement`,
-`getRelationNames`, `hasRelation(s)`, `getNbChildren`, the context methods, `SpinalGraph.addContext / getContext`,
-`SpinalContext`. The internals programs read are answered too: `node.children.PtrLst.<name>`,
-`node.children.getElement(type).getElement(name)`, `for (const [, map] of node.children)`,
-`relation.children.info.ids.length`, `relation.getParent()`, `node.parents.<name>` (a list of pointers:
-`pointer.load()`, `pointer.ptr.load()`), `node.contextIds.has(id)`, `Object.keys(node.contextIds.get())`,
-`node.element.load()`, `node.element.ptr.data.value`, `node.add_attr('element', new SpinalNodePointer(model))`.
-
-**What differs, by decision:**
-
-| Today | On a converted hub | Do instead |
-| --- | --- | --- |
-| A relation has a type (`Ref`, `LstPtr`, `PtrLst`, `LstPtrLst`) | A relation is its name. The type given to a call is checked and ignored; `relation.getType()` answers `'PtrLst'`; `node.children.Ref`, `.LstPtr`, `.LstPtrLst` and `.PtrLst` all give every relation of the node; `instanceof SpinalRelationPtrLst` is true, the three others false; nothing is upgraded to `LstPtrLst` | Name a relation by its name only |
-| A relation is a model: it has a server id (`relation._server_id`, the "dynamic id" of a relation) | A relation is no model: its `_server_id` is 0. `relation.getId()` still gives a text (computed from the node and the name: the id the hub gives the relation if it is converted back) | Name a relation by the server id of its node and its name |
-| `relation.getChildrenIds()` and `node.getChildrenIds()` always answer | They answer for a relation of at most 256 children (the hub lists those with the node, `--graph-list-max`), and for a longer one once the program holds all its children (after `getChildren`). Else they throw a `SpinalGraphDataError` whose `code` is `'children-not-listed'` | `relation.getNbChildren()` for the count (always exact, nothing loaded); `await relation.getChildrenIdsAsync()`; `await node.getChildren(name)`; one page: `await childrenPage(node, name, offset, limit)` |
-| `addChild` resolves when the models are changed in the program | The same: it resolves when the change is made in the program and on its way (10,000 `addChild` in a loop leave in a few requests). A child already in the relation, by its node or by its `info.id`, is refused at once with the error of today. What only the hub can refuse (another program added the same child meanwhile) is taken back in the program, logged, and given by `await graphSettled()` | `await graphSettled()` where the program must know the hub took everything: it gives the changes refused since the last call |
-| Two programs adding children to one relation at the same moment write the same list | Each `addChild` is one command of the hub, which changes both sides of the link: both add, nothing is lost | |
-| `node.getContextIds()`, `node.contextIds`: texts kept in the node | A node names its contexts by their nodes. The texts are the `info.id` of those context nodes: the library loads the contexts a node names when the node arrives, and every node a call of the library gives has them. For a node got another way (`FileSystem._objects`, a load by server id) the call throws a `SpinalGraphDataError`, `code` `'context-not-loaded'`, until they came | `node.belongsToContext(context)` never needs a load; `await ensureContextsLoaded(nodes)` before the calls by id |
-| `addContextId('any text')` keeps the text | A context id that names no node of the hub is not kept (a warning is logged) | Give the id of a context node |
-| The children of several relations come by relation type, then by relation | They come by relation, in the order the relations were made | Name the relations in the order wanted |
-| `relation.getChildren(offset, reverse, context)` of a `SpinalRelationLstPtrLst` counts the offset among the children of the context | As the three other classes: the offset is counted among all the children, then those of the context are kept | |
-| `relation.removeChildren([nodes])` of a `SpinalRelationPtrLst` passes over a node that is no child | As the three other classes and the documentation: the children are removed, then an error is thrown | |
-| `node._attribute_names` holds `parents`, `children`, `contextIds`, `element` | It holds `info`. `node.children`, `node.parents`, `node.contextIds` are made when read: they cannot be bound, and writing in them is an error, but `node.element` (`add_attr`, `rem_attr`, `=`, `setElement`). Reordering children by rewriting `relation.children.info.ids` does nothing | `bind` the node: it runs when a link of the node changes. Use the methods |
-| A new relation object can live alone: `new SpinalRelationPtrLst(node, name)` | It gives the relation of that name of the node (made empty if missing) | `node._createRelation` is not needed: `addChild` makes the relation |
-| `new SpinalNode()` before the connection answers is a node like another | It is made classic, and becomes a node of the hub when it gets its first link or is first written to the hub (with the new nodes it leads to). A node the hub already has as a classic model cannot be linked to a node of the hub | `await graphReady(conn)` after `spinalCore.connect` makes every node in its final layout from the start |
-
-**New, on both layouts**: `graphReady(conn)` (the layout, once the hub is known), `graphLayout()`,
-`node.getLayout()`, `graphSettled()`, `ensureContextsLoaded(nodes)`, `setGraphLayout('classic' | 'native' | 'auto')`
-for tests without a hub, `SpinalGraphDataError`. **On a converted hub only** (they reject with an error whose `code`
-is `'unsupported'` elsewhere): `nodesByStaticId(ids)` gives, for each `info.id`, the nodes that have it, from the
-index of the hub and with nothing walked; `childrenPage(node, relationName, offset, limit)` gives one page of a
-relation where it is on the hub (`{ total, offset, nodes, ids }`); `relation.getChildrenIdsAsync()`,
-`relation.isListed()`.
-
-```js
-const conn = spinalCore.connect(url);
-await graphReady(conn);                       // optional: see the last line of the table
-const graph = await spinalCore.load(conn, '/__users__/admin/graph');
-const [context] = await graph.getChildren();
-const room = new SpinalNode('Room 12', 'geographicRoom');
-await floor.addChildInContext(room, 'hasGeographicRoom', 'PtrLst', context);  // one command, nothing loaded
-const refused = await graphSettled();         // [] when the hub took every change
-const [[equipment]] = await nodesByStaticId(['SpinalNode-…']);                // on a converted hub
-```
-
-**A connection given an existing session id** (`spinalCore.connectWithSessionId`, the pages opened after a sign-in)
-has no opening request to learn what the hub is: with one of the two graph entry points loaded, an empty request is
-sent first, alone, and what the program asked leaves right after its answer (one request more at the start of such a
-connection).
-
-**Classes.** `SpinalNode` extends `HubNode`, the part of `GraphNode` that holds the links and talks to the hub; the
-public methods of `GraphNode` (`contextIds()`, `removeChildren(relation, children)`...) are not on a `SpinalNode`,
-whose own methods have those names. One class serves both layouts: an instance is classic when it has the attribute
-`children`, a node of the hub otherwise. The three classes are registered under their names as before
-(`SpinalNode`, `SpinalContext`, `SpinalGraph`): the hub keeps the name of the class of a node, and a program that
-loaded this entry point gets its nodes as instances of them. The events of the nodes (`info.activeEventSender`) go to
-the emitter given with `setEventEmitter` (spinal-model-graph gives the one of spinal-env-viewer-plugin-event-emitter).
-
-Sizes, for an application bundled for a browser (esbuild, minified; gzip in brackets): the connector alone SIZE_MAIN;
-with the graph entry point SIZE_GRAPH; with the model-graph entry point SIZE_MODEL. A program that loads neither
-carries none of the graph code. An application that bundled spinal-model-graph 3.1.0 with the connector 2.9.0 weighed
-SIZE_OLD; with the thin package 4.0.0 and this connector SIZE_NEW.
+Sizes, for an application bundled for a browser (esbuild, minified; gzip in brackets): the connector alone 269,530
+bytes (95,337); with the graph entry point 304,759 bytes (106,872); with the model-graph entry point 386,140 bytes
+(126,582). A program that loads neither carries none of the graph code. An application that bundled
+spinal-model-graph 3.1.0 with the connector 2.9.0 weighed 389,843 bytes (132,521); with the thin package 4.0.0 and
+this connector 387,462 bytes (126,974).
 
 ## Models in memory
 
