@@ -50,6 +50,12 @@ export declare class HubConnection {
      * the same hub, which followed some of them, closed
      */
     private loadBackWanted;
+    /**
+     * this connection may have made the hub follow models for its session: it sent a command other than the opening of
+     * a session (U, S) through FileSystem.send, changed or created models, or loaded models back. Only such a connection
+     * hands the models in memory over when it closes (handOver)
+     */
+    private followsModels;
     private closed;
     private readonly inFlight;
     private answeredAt;
@@ -106,6 +112,12 @@ export declare class HubConnection {
      * connection to another hub does not: its server ids are not those of the models in memory.
      */
     private static handOver;
+    /**
+     * a command queued by FileSystem.send for this connection: any but the opening of a session (U, S) counts as one that
+     * may make the hub follow models for it (when in doubt, counted: a load by path L, by id l, by type R, a list asked
+     * whole Z, a right r, a search F, a share, the commands of the time series and of the graph nodes...)
+     */
+    noteSent(data: string): void;
     /** the models in memory are to be loaded back through this connection (handOver) */
     private modelsLeft;
     /** another connection to this hub closed (handOver): its models are loaded back through this one */

@@ -989,6 +989,7 @@ export class FileSystem {
     for (const share of this._waiting_shares) {
       FileSystem.set_server_id_if_necessary(out, share.model);
       this._data_to_send += share_command(share.model._server_id, share.share_type, share.targetName, share.file_name);
+      this._hub?.noteSent?.('share');
     }
     this._waiting_shares = [];
     return out;
@@ -1003,6 +1004,8 @@ export class FileSystem {
    * @memberof FileSystem
    */
   send(data: string, asks: boolean = false): void {
+    // the connection that sends it may make the hub follow models for its session (HubConnection.handOver)
+    this._hub?.noteSent?.(data);
     // while the hub does not answer, what is asked waits behind the last state
     // of the models changed meanwhile (see HubConnection.defer)
     if (this._hub && this._hub.isDeferring()) this._hub.defer(data);

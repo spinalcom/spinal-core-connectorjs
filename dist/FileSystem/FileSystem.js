@@ -426,12 +426,14 @@ class FileSystem {
         return this._waiting_shares.length > 0;
     }
     _write_waiting_shares(changes) {
+        var _a, _b;
         if (this._waiting_shares.length === 0)
             return changes;
         const out = changes || { cre: '', mod: '', later: [], taken: [], registered: [] };
         for (const share of this._waiting_shares) {
             FileSystem.set_server_id_if_necessary(out, share.model);
             this._data_to_send += share_command(share.model._server_id, share.share_type, share.targetName, share.file_name);
+            (_b = (_a = this._hub) === null || _a === void 0 ? void 0 : _a.noteSent) === null || _b === void 0 ? void 0 : _b.call(_a, 'share');
         }
         this._waiting_shares = [];
         return out;
@@ -445,6 +447,9 @@ class FileSystem {
      * @memberof FileSystem
      */
     send(data, asks = false) {
+        var _a, _b;
+        // the connection that sends it may make the hub follow models for its session (HubConnection.handOver)
+        (_b = (_a = this._hub) === null || _a === void 0 ? void 0 : _a.noteSent) === null || _b === void 0 ? void 0 : _b.call(_a, data);
         // while the hub does not answer, what is asked waits behind the last state
         // of the models changed meanwhile (see HubConnection.defer)
         if (this._hub && this._hub.isDeferring())
