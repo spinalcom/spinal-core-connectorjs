@@ -30,7 +30,7 @@
 
 const { describe, it, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { FileSystem } = require('..');
+const { FileSystem, Ptr } = require('..');
 const HC = require('../dist/FileSystem/HubConnection');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -85,6 +85,8 @@ function connection(session, port = PORT) {
   fs._hub.loadBack = (ids) => Promise.resolve(ids.map(() => true));
   return fs;
 }
+/** fs sends a command that makes the hub follow a model for its session (a load by id) */
+const asks = (fs) => fs.send(`l 0 ${(lastId += 16)} `);
 const close = (fs) => {
   fs._hub.close();
   delete FileSystem._insts[fs._num_inst];
@@ -104,6 +106,7 @@ describe('the models in memory when a connection closes', () => {
     quietly(async () => {
       hubVals(3);
       const a = connection('sa');
+      asks(a);
       const b = connection('sb');
       await sleep(0);
       // the models are followed by a: nothing to load back
@@ -158,6 +161,7 @@ describe('the models in memory when a connection closes', () => {
       await sleep(0);
       assert.deepEqual(j.resyncs, [], 'h still follows them');
       close(j);
+      assert.deepEqual(h.resyncs, ['left'], 'j asked nothing: nothing handed over');
       close(h);
     }));
 
@@ -196,6 +200,62 @@ describe('the models in memory when a connection closes', () => {
       close(l);
     }));
 
+  it('a second connection that only opens a session and closes hands nothing over: the first one stays as it is', () =>
+    quietly(async () => {
+      const m = connection('sm');
+      await sleep(0);
+      assert.deepEqual(m.resyncs, ['left'], 'l left them');
+      const resynced = m._hub.getStatus().lastResync;
+      const n = connection('sn');
+      await sleep(0);
+      close(n);
+      await sleep(0);
+      assert.deepEqual(m.resyncs, ['left']);
+      assert.equal(m._hub.getStatus().state, 'connected');
+      assert.equal(m._hub.getStatus().lastResync, resynced);
+      // and nothing is left for the next one
+      close(m);
+      const o = connection('so');
+      await sleep(0);
+      assert.deepEqual(o.resyncs, ['left'], 'm left them (it had loaded them back)');
+      const p = connection('sp');
+      await sleep(0);
+      close(p);
+      const q = connection('sq');
+      await sleep(0);
+      assert.deepEqual(q.resyncs, [], 'p left nothing');
+      close(q);
+      assert.deepEqual(o.resyncs, ['left'], 'q asked nothing');
+    }));
+
+  it('a second connection that loaded something and closes: the models are loaded back through the first one', () =>
+    quietly(async () => {
+      const o = Object.values(FileSystem._insts).find((fs) => fs._session_num === 'so');
+      const r = connection('sr');
+      asks(r);
+      close(r);
+      assert.deepEqual(o.resyncs, ['left', 'left']);
+      await sleep(0);
+      assert.equal(o._hub.getStatus().state, 'connected');
+    }));
+
+  it('a load by pointer leaves through the first connection (FileSystem.get_inst): that one counts', () =>
+    quietly(async () => {
+      const o = Object.values(FileSystem._insts).find((fs) => fs._session_num === 'so');
+      const t = connection('st');
+      assert.equal(FileSystem.get_inst(), o, 'o is the first connection');
+      const callbacks = new Set(Object.keys(FileSystem._callbacks));
+      // a model not in memory, through a pointer: asked by o (never answered here)
+      void new Ptr((lastId += 16)).load();
+      assert.equal(t._hub.followsModels, false);
+      assert.equal(o._hub.followsModels, true);
+      close(t);
+      assert.deepEqual(o.resyncs, ['left', 'left'], 't sent nothing: nothing handed over');
+      for (const k of Object.keys(FileSystem._callbacks)) if (!callbacks.has(k)) delete FileSystem._callbacks[k];
+      // o closes: the next connection takes them
+      close(o);
+    }));
+
   // last: the program uses a second hub from here on
   it('a program that used several hubs: nothing loaded back on its own, said once', () =>
     quietly(async (warned) => {
@@ -204,7 +264,7 @@ describe('the models in memory when a connection closes', () => {
       assert.deepEqual(other.resyncs, [], 'the models in memory are not those of this hub');
       const m = connection('sm');
       await sleep(0);
-      assert.deepEqual(m.resyncs, [], 'l left them, but the program used two hubs');
+      assert.deepEqual(m.resyncs, [], 'o left them, but the program used two hubs');
       assert.equal(warned.filter((line) => /several hubs/.test(line)).length, 1);
       close(m);
       close(other);

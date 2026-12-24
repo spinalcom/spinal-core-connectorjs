@@ -9,8 +9,10 @@
   as it was when the first connection closed (`/etc/Status` frozen after a restart and a second connect; any model,
   with or without a restart of the hub). Now another open connection to the same hub loads them back at once; with
   none, the next connection to that hub does once its session is open, as after a restart of the hub (state
-  `resyncing`, then `connected`; `lastResync` filled). A program that used several hubs (another url) loads nothing
-  back on its own and says so once. The automatic reconnection of one connection was not affected.
+  `resyncing`, then `connected`; `lastResync` filled). Only a connection that sent something besides opening its
+  session (a load, a change, any command) hands them over: one that only opened a session and closed hands nothing
+  over. A program that used several hubs (another url) loads nothing back on its own and says so once. The automatic
+  reconnection of one connection was not affected.
 - Tests: `test/staleModels.test.js` (a real hub), `test/modelsLeft.test.js` (no hub).
 
 ## 2.7.10 (2026-12-23)

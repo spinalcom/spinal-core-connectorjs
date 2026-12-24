@@ -154,6 +154,12 @@ class HubConnection {
          * the same hub, which followed some of them, closed
          */
         this.loadBackWanted = false;
+        /**
+         * this connection may have made the hub follow models for its session: it sent a command other than the opening of
+         * a session (U, S) through FileSystem.send, changed or created models, or loaded models back. Only such a connection
+         * hands the models in memory over when it closes (handOver)
+         */
+        this.followsModels = false;
         // the hub refused a binary or JSON request (a hub before 4.4.0 after a restart...) : text until a new session
         this.commandsRefused = false;
         // the states the recently changed models had, see Tracked
@@ -309,8 +315,9 @@ class HubConnection {
      * connection to another hub does not: its server ids are not those of the models in memory.
      */
     static handOver(closing) {
-        // a connection that never opened a session followed nothing, unless the models were handed to it
-        if (closing.sessionsOpened === 0 && !closing.loadBackWanted)
+        // a connection that asked nothing (a session opened and closed, a check of the credentials) followed nothing,
+        // unless the models were handed to it
+        if (!closing.followsModels && !closing.loadBackWanted)
             return;
         for (const other of FileSystem_1.FileSystem._open_hubs()) {
             if (other === closing || other.closed || other.hubUrl !== closing.hubUrl)
@@ -319,6 +326,15 @@ class HubConnection {
             return;
         }
         modelsLeftBy = closing.hubUrl;
+    }
+    /**
+     * a command queued by FileSystem.send for this connection: any but the opening of a session (U, S) counts as one that
+     * may make the hub follow models for it (when in doubt, counted: a load by path L, by id l, by type R, a list asked
+     * whole Z, a right r, a search F, a share, the commands of the time series and of the graph nodes...)
+     */
+    noteSent(data) {
+        if (!this.followsModels && !/^\s*[US] /.test(data))
+            this.followsModels = true;
     }
     /** the models in memory are to be loaded back through this connection (handOver) */
     modelsLeft() {
@@ -358,6 +374,9 @@ class HubConnection {
         let writer = changes ? changes.w : undefined;
         let written = changes && !writer ? changes.cre + changes.mod : '';
         const wrote = writer ? writer.size() > 0 : written.length > 0;
+        // the hub follows the models this session creates or changes
+        if (wrote)
+            this.followsModels = true;
         if (!this.unanswered && !wrote && fs._data_to_send.length === 0 && this.pendingLoads.length === 0) {
             return;
         }
@@ -1175,6 +1194,9 @@ class HubConnection {
         this.ackedTick = 0;
         this.setState('resyncing');
         const roots = collectRoots();
+        // loaded back: the hub follows them for this session
+        if (roots.length > 0 || FileSystem_1.FileSystem._type_callbacks.length > 0)
+            this.followsModels = true;
         console.log(why === 'left'
             ? `[hub] loading back ${roots.length} models in memory that a closed connection to this hub had loaded, to follow their changes...`
             : `[hub] loading back ${roots.length} models to follow their changes again...`);

@@ -30,7 +30,9 @@
 //   pointer, one of a list of pointers, and /etc/Status (written by the hub itself);
 // - a second connection opened by the program after closing the first, the hub still running;
 // - the same after a restart of the hub (the sequence of the finding);
-// - two connections open, the one that loaded the models closes.
+// - two connections open, the one that loaded the models closes;
+// - a second connection that only opens a session and closes (nothing handed over), one that loads a model and closes
+//   (that model followed again through the first one).
 // Every connection goes through the same address (a proxy, to cut the first one from the hub): the models in memory
 // are those of the hub at that address. Another program changes the models with raw requests. The Status pushes come at second 0 of each minute: each case
 // waits for one (up to 70 s).
@@ -65,6 +67,7 @@ describe('the models in memory follow the hub after a reconnection or a new conn
   let target;
   let node;
   let status;
+  let race;
 
   /** the values the hub has, read by another program */
   const hubValues = async () => {
@@ -142,7 +145,7 @@ describe('the models in memory follow the hub after a reconnection or a new conn
     const conn = connect(proxy.port);
     root = await spinalCore.load(conn, '/__users__/admin/reconnection');
     target = await root.ptr.load();
-    const race = await spinalCore.load(conn, '/__users__/admin/race');
+    race = await spinalCore.load(conn, '/__users__/admin/race');
     node = await race.items[7].load();
     status = await statusOf(conn);
     assert.ok(status.boot_timestamp && status.elapsed_time, 'Status has boot_timestamp and elapsed_time');
@@ -205,6 +208,46 @@ describe('the models in memory follow the hub after a reconnection or a new conn
     assert.equal(conn.getConnectionStatus().state, 'connected');
     await change(701, 702, 703);
     assert.ok(await same([701, 702, 703]), `the changes pushed to the connection left: ${local()}`);
+  });
+
+  it('a second connection that only opens a session and closes: the first one stays connected, nothing loaded back', async () => {
+    const first = conns[3];
+    const before = first.getConnectionStatus().lastResync;
+    const states = [];
+    const saved = FileSystem.onConnectionStateChange;
+    FileSystem.onConnectionStateChange = (s, fs) => {
+      if (fs === first) states.push(s.state);
+    };
+    try {
+      const conn = connect(proxy.port);
+      assert.ok(await connected(conn, 1));
+      conn.close();
+      await sleep(1500);
+    } finally {
+      FileSystem.onConnectionStateChange = saved;
+    }
+    assert.deepEqual(states, [], 'no change of state of the first connection');
+    assert.equal(first.getConnectionStatus().state, 'connected');
+    assert.equal(first.getConnectionStatus().lastResync, before);
+    await change(801, 802, 803);
+    assert.ok(await same([801, 802, 803]), `still followed: ${local()}`);
+  });
+
+  it('a second connection that loaded a model by its path and closes: that model is followed again through the first one', async () => {
+    const first = conns[3];
+    // a model no connection of this program asked for yet: a node of the list behind its pointer
+    const id = race.items[9].data.value;
+    assert.equal(FileSystem._models.get(id), undefined);
+    const before = first.getConnectionStatus().lastResync;
+    const conn = connect(proxy.port);
+    assert.ok(await connected(conn, 1));
+    // its directory by path, the model by id, both sent by this connection
+    await conn.load('/__users__/admin');
+    const node9 = await conn.load_ptr(id);
+    conn.close();
+    assert.ok(await until(() => first.getConnectionStatus().lastResync !== before && first.getConnectionStatus().state === 'connected', 10000), 'loaded back through the first one');
+    await other.send(`C ${node9.value._server_id} 909 `);
+    assert.ok(await until(() => node9.value.get() === 909, 8000), `the model the closed connection loaded: ${node9.value.get()}`);
   });
 
   it('never gave up', () => {
