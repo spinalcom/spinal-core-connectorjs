@@ -261,7 +261,8 @@ class TimeSeries extends Model_1.Model {
      * A page of rows: the buckets of `step` ms (default 15 minutes; it divides a day) from start to end, folded by the
      * hub over the values it keeps at full resolution, its buckets where it reduced: never narrower than what it keeps
      * (a step of 15 minutes over 1-hour buckets gives 1-hour rows). A row is in the range when its bucket meets it.
-     * Numbers and booleans (1 / 0); a text series has none. At most `limit` rows (default and most: 25,000).
+     * Numbers and booleans (1 / 0); a text series has none. At most `limit` rows (default and most: 25,000); the hub
+     * may give fewer with `more` set (ask again from the end of the last row, as rowsGen does).
      */
     async rows(start = 0, end = Date.now(), options = {}) {
         await needLong(hubOf(), 'TimeSeries.rows');
@@ -269,8 +270,9 @@ class TimeSeries extends Model_1.Model {
             throw new TimeSeriesLong_1.TimeSeriesError('refused', 'a text series has no rows (its changes: range)');
         const step = options.step === undefined || options.step === 0 ? 0 : (0, TimeSeriesLong_1.widthMs)(options.step, 'step');
         const limit = Math.max(1, Math.min(ROWS_PAGE, Math.floor(options.limit || ROWS_PAGE)));
-        // the hub counts 4 values a row
-        const flat = await this._ask('Q', `${toMs(start)},${toMs(end)},16,${4 * limit},${step}`);
+        // the limit counts rows (docs/feature-timeseries.md); a hub may give fewer a page (982c8a4: limit / 4): `more`
+        // says so, rowsGen and read page on whatever size comes
+        const flat = await this._ask('Q', `${toMs(start)},${toMs(end)},16,${limit},${step}`);
         return { rows: (0, TimeSeriesLong_1.rowsOf)(flat.values), more: flat.more };
     }
     /** every row from start to end (see rows), page after page */

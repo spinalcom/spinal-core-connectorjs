@@ -159,7 +159,8 @@ export declare class TimeSeries<V extends number | boolean | string = number> ex
      * A page of rows: the buckets of `step` ms (default 15 minutes; it divides a day) from start to end, folded by the
      * hub over the values it keeps at full resolution, its buckets where it reduced: never narrower than what it keeps
      * (a step of 15 minutes over 1-hour buckets gives 1-hour rows). A row is in the range when its bucket meets it.
-     * Numbers and booleans (1 / 0); a text series has none. At most `limit` rows (default and most: 25,000).
+     * Numbers and booleans (1 / 0); a text series has none. At most `limit` rows (default and most: 25,000); the hub
+     * may give fewer with `more` set (ask again from the end of the last row, as rowsGen does).
      */
     rows(start?: number | string | Date, end?: number | string | Date, options?: {
         step?: number | string;

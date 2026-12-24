@@ -7,7 +7,7 @@
   - `TimeSeries.range()` page: optional `reduced` (the widest bucket of the range, -1 for kept changes), asked with
     `G r` in the same request on such a hub only (`TimeSeries.say_reduced`); the values and types as before.
   - `read(start, end, { resolution: 'auto' | 'raw' | 'buckets', step })` → `{ values, rows, reduced }`; `rows()`,
-    `rowsGen()` (Q flag 16 with a step: binary code 35), `reducedSpans()` (GET /ts/<id>?figures=r), `reducedWidth()`.
+    `rowsGen()` (Q flag 16 with a step: binary code 35; the limit in rows, any page size paged), `reducedSpans()` (GET /ts/<id>?figures=r), `reducedWidth()`.
   - `getRule()`, `setRule(rule)`, `clearRule()` (the fifth word of C, read back from GET /ts/<id>?info=1; refused:
     `TimeSeriesError` `'rule-refused'`), `info()`.
   - `TimeSeries.addMany(items, { timeout })`: command B (text, JSON, binary code 34), results per item with typed

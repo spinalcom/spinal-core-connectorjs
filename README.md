@@ -517,7 +517,8 @@ and writes that past; nothing changes for a program that does not call the calls
   buckets (`{ start, width, count, min, max, first, last, mean }`) where it reduced, and the reduced parts
   (`{ from, to, width, form: 'buckets' | 'changes' | 'unknown' }`). `resolution: 'raw'` gives the values at full
   resolution only, `'buckets'` rows over the whole range (`step`: their width, `'15m'`, `'1h'`, `900000`...).
-  `rows()` / `rowsGen()` read the rows themselves, `reducedSpans()` and `reducedWidth()` the parts.
+  `rows()` / `rowsGen()` read the rows themselves (`rows({ limit })`: at most `limit` rows a page, maybe fewer with
+  `more`; `rowsGen` pages until the end), `reducedSpans()` and `reducedWidth()` the parts.
 
   ```js
   const { values, rows, reduced } = await ts.read(Date.now() - 90 * 86400000, Date.now());

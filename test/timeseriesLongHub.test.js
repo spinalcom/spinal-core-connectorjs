@@ -62,6 +62,14 @@ function fold(values, width) {
 
 const close = (a, b) => a === b || Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b));
 
+function sameRows(got, want, what) {
+  assert.equal(got.length, want.length, `${what}: ${got.length} rows, ${want.length} wanted`);
+  got.forEach((r, i) => {
+    for (const k of ['start', 'width', 'count', 'min', 'max', 'first', 'last']) assert.equal(r[k], want[i][k], `${what} row ${i} ${k}`);
+    assert.ok(close(r.mean, want[i].mean), `${what} row ${i} mean ${r.mean} / ${want[i].mean}`);
+  });
+}
+
 describe('long retention of the time series, with a real hub', { skip, timeout: 240000 }, () => {
   let dir, hub, conn, stage2;
 
@@ -215,10 +223,17 @@ describe('long retention of the time series, with a real hub', { skip, timeout: 
         assert.ok(close(r.mean, w.mean), `${width} row ${i} mean ${r.mean} ${w.mean}`);
       });
     }
-    // pages of 10 rows
-    const page = await ts.rows(d0, d0 + 2 * DAY - 1, { step: '15m', limit: 10 });
-    assert.equal(page.rows.length, 10);
-    assert.equal(page.more, true);
+    // pages of at most 10 rows (a hub may give fewer): read from the end of the last row, every row once
+    const paged = [];
+    for (let from = d0, more = true; more; ) {
+      const page = await ts.rows(from, d0 + 2 * DAY - 1, { step: '15m', limit: 10 });
+      assert.ok(page.rows.length <= 10, `${page.rows.length} rows in a page of 10`);
+      if (page.rows.length === 0) break;
+      paged.push(...page.rows);
+      more = page.more;
+      from = page.rows[page.rows.length - 1].start + page.rows[page.rows.length - 1].width;
+    }
+    sameRows(paged, fold(values, 900000), 'pages of 10');
     // the 'buckets' read: the same rows, nothing reduced
     const read = await ts.read(d0, d0 + 2 * DAY - 1, { resolution: 'buckets', step: 3600000 });
     assert.equal(read.rows.length, 48);

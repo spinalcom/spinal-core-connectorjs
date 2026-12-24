@@ -299,17 +299,47 @@ describe('long retention: the calls of TimeSeries', () => {
     const rows = [];
     for await (const r of ts.rowsGen(0, 2000000, { step: '15m' })) rows.push(r);
     assert.deepEqual(rows.map((r) => [r.start, r.count, r.mean]), [[0, 2, 1.5], [900000, 1, 3]]);
-    assert.match(conn.sent[0], /^Q \d+ 8 0,2000000,16,100000,900000 $/);
-    assert.match(conn.sent[1], /^Q \d+ 8 900000,2000000,16,100000,900000 $/, 'next page from the end of the last row');
-    assert.match(conn.sent[2], /^Q \d+ 8 900000,2000000,16,100000,900000 $/, 'asked again');
+    assert.match(conn.sent[0], /^Q \d+ 8 0,2000000,16,25000,900000 $/);
+    assert.match(conn.sent[1], /^Q \d+ 8 900000,2000000,16,25000,900000 $/, 'next page from the end of the last row');
+    assert.match(conn.sent[2], /^Q \d+ 8 900000,2000000,16,25000,900000 $/, 'asked again');
     pages.push({ values: [0, 3600000, 4, 0, 1, 0, 1, 0.5], more: false });
     const page = await ts.rows(0, 1, { limit: 10 });
-    assert.match(conn.sent[3], /^Q \d+ 8 0,1,16,40,0 $/, 'default step 0 (the hub: 15 minutes), 4 values a row');
+    assert.match(conn.sent[3], /^Q \d+ 8 0,1,16,10,0 $/, 'default step 0 (the hub: 15 minutes), the limit in rows');
     assert.deepEqual(page.rows[0], { start: 0, width: 3600000, count: 4, min: 0, max: 1, first: 0, last: 1, mean: 0.5 });
     await assert.rejects(series('text').rows(0, 1), (e) => e instanceof TimeSeriesError && e.code === 'refused');
     await assert.rejects(ts.rows(0, 1, { step: '7m' }), RangeError);
     pages.push({ error: true });
     await assert.rejects(ts.rows(0, 1), (e) => e instanceof TimeSeriesError && e.code === 'refused');
+  });
+
+  it('rowsGen and read give every row once whatever the page size the hub returns', async () => {
+    // 40 rows of 15 minutes; the hub cuts its pages at 1, 3, 7 rows or at the limit / 4 (SpinalHub 982c8a4)
+    const all = Array.from({ length: 40 }, (_, i) => [i * 900000, 900000, 1, i, i, i, i, i]);
+    for (const cut of [(limit) => 1, () => 3, () => 7, (limit) => Math.max(1, Math.floor(limit / 4)), (limit) => limit]) {
+      const asked = [];
+      const conn = use(fakeHub(STAGE2, {
+        http: () => ({ data: { figures: { r: 900000 }, reduced: [[0, 40 * 900000 - 1, 900000]] } }),
+        answer: (c) => {
+          if (c[0] !== 'Q') return { values: [900000] };
+          const [from, to, flags, limit] = c.trim().split(' ')[3].split(',').map(Number);
+          if (!(flags & 16)) return { values: [] };
+          asked.push(limit);
+          const rows = all.filter(([s, w]) => s + w > from && s <= to);
+          const n = cut(limit);
+          return { values: rows.slice(0, n).flat(), more: rows.length > n };
+        },
+      }));
+      const got = [];
+      for await (const r of series().rowsGen(0, 40 * 900000 - 1)) got.push(r.start);
+      assert.deepEqual(got, all.map(([s]) => s), String(cut));
+      const read = await series().read(0, 40 * 900000 - 1);
+      assert.deepEqual(read.rows.map((r) => r.start), all.map(([s]) => s), String(cut));
+      assert.ok(asked.every((l) => l === 25000), 'the limit as asked');
+      const page = await series().rows(0, 40 * 900000 - 1, { limit: 10 });
+      assert.ok(page.rows.length >= 1 && page.rows.length <= 10 && page.more);
+      assert.equal(asked[asked.length - 1], 10);
+      void conn;
+    }
   });
 
   it('read: values where the hub has them, buckets where it reduced, the parts said', async () => {
@@ -336,7 +366,7 @@ describe('long retention: the calls of TimeSeries', () => {
     assert.deepEqual(got.values, [{ date: 2 * DAY + 1000, value: 7 }, { date: 2 * DAY + 2000, value: 8 }], 'the point of a bucket left out');
     assert.match(conn.gets[0].url, /^http:\/\/127\.0\.0\.1:8888\/ts\/8\?start=0&end=259200000&figures=r$/);
     assert.deepEqual(conn.gets[0].headers, { 'X-Spinal-Session': 'S7' });
-    assert.ok(q.some((c) => /^Q \d+ 8 1000,172740000,16,100000,900000 $/.test(c)), 'rows of the span at its width');
+    assert.ok(q.some((c) => /^Q \d+ 8 1000,172740000,16,25000,900000 $/.test(c)), 'rows of the span at its width');
     assert.ok(q.some((c) => /^Q \d+ 8 172740000,259200000,0,0 $/.test(c)), 'values after the span');
     assert.ok(!q.some((c) => /^G /.test(c)), 'no G r for the pages of read');
     // raw: the values only
@@ -348,7 +378,7 @@ describe('long retention: the calls of TimeSeries', () => {
     const b = await ts.read(0, 3 * DAY, { resolution: 'buckets', step: '1h' });
     assert.equal(b.values.length, 0);
     assert.equal(b.rows.length, 2);
-    assert.ok(/^Q \d+ 8 0,259200000,16,100000,3600000 $/.test(q[0]));
+    assert.ok(/^Q \d+ 8 0,259200000,16,25000,3600000 $/.test(q[0]));
     await assert.rejects(ts.read(0, 1, { resolution: 'x' }), RangeError);
   });
 
