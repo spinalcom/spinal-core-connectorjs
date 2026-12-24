@@ -456,6 +456,37 @@ by a change made here stays listed until the node the hub then sends says it is 
 (a refusal, a relation that stops being listed or is listed again), `nodeVersion()` is `undefined` and the node shows
 what was made here.
 
+**Children added and removed** (not released): `node.onChildren([relation,] callback)` calls back once per relation
+whose children changed, in the round the `bind` callbacks of the node run in, and gives the function that stops it.
+`node.onParents([relation,] callback)` does the same for the parent links (`{ node, relation, added, removed, local,
+refused? }`).
+
+```js
+const stop = building.onChildren('hasFloor', (e) => {
+  // e: { node, relation, added, removed, addedStaticIds, removedStaticIds, count, listed, local,
+  //      refused?, created?, deleted? }
+  if (e.added === undefined) return reload(e.node, e.relation); // not known: read the relation again
+  for (const id of e.added) console.log('floor added', id, e.local ? 'here' : 'by another program');
+  for (const id of e.removed) console.log('floor removed', id);
+});
+await building.addChildren('hasFloor', [floor]); // told once, now; not again when the hub confirms it
+stop();
+```
+
+The ids are those of `relation()`: server ids, or the node itself while the hub has not given it one; the static ids
+come with them (`''` for a child the program does not hold). A change of another program is told with its ids, listed
+relation or not: the hub sends them. A change made here is told when it is made, except the removal from a relation
+that is not listed, told when the hub says which children it removed; one the hub refuses is told undone (`local`,
+`refused`). `created`: the relation was made in that round (by a change, or a node the hub sent with it); `deleted`:
+it was removed (`removeRelation`, `removeFromGraph`), `removed` then holds the children it had when listed. A node the
+hub sends whole (after a restart of the hub, a missed change, a refusal, a change of more than 4,096 links, a relation
+listed again) is compared with what was told: nothing when it is the same, its differences otherwise; for a relation
+that is not listed on both sides, or that stopped being listed in that round, the ids are not known: `added` and
+`removed` are `undefined` and `count` is the new count (such an event comes last for its relation in its round). Cost:
+nothing until a node is followed; then a note per change of the node and, per round, one comparison of the relations
+that changed. `SpinalNode.onChildren` of the model-graph entry point gives the same events with static ids on both
+layouts (see the changelog). On an older hub a `GraphNode` has no links: it never calls back.
+
 **Older hubs** (no `graph-node`: 4.2, 4.5, 4.6) and answers that are not binary (`FileSystem.answer_format`): the
 connector asks for nothing, every change above rejects with a `GraphError` whose `code` is `unsupported`, and a
 `GraphNode` made here is written as a model with its `info`. A library tests `graph.native(conn)` and creates its

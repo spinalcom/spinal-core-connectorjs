@@ -263,6 +263,18 @@ function suite(kind) {
       assert.equal(got.refused, 0);
     });
 
+    test('SpinalNode.onChildren: the child another program adds, then one of this program, each told once', async () => {
+      const at = Date.now() + 4000;
+      const [watched, added] = await Promise.all([run(hub, 'watchNotes'), run(hub, 'addNote', { at })]);
+      assert.equal(watched.refused + added.refused, 0);
+      assert.deepEqual(watched.events.map((e) => [e.added, e.removed, e.local, e.listed, e.layout]), [
+        [[added.theirs], [], false, true, nodes ? 'native' : 'classic'],
+        [[watched.mine], [], true, true, nodes ? 'native' : 'classic'],
+      ], JSON.stringify(watched.events));
+      assert.equal(watched.events[1].count, watched.events[0].count + 1);
+      assert.deepEqual(watched.all, ['hasNote', 'hasNote'], 'no event for the relations that did not change');
+    });
+
     test('removals, the element as an attribute, contexts by id: read back by another program', async () => {
       const changed = await run(hub, 'change');
       assert.ok(changed.notAChild, 'removing a node that is no child is an error');

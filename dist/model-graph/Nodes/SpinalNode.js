@@ -62,6 +62,7 @@ const GraphNode_1 = require("../../graph/GraphNode");
 const layout_1 = require("../layout");
 const native = __importStar(require("./NativeNode"));
 const NativeNode_1 = require("./NativeNode");
+const childrenEvents_1 = require("../childrenEvents");
 const constants_1 = require("../constants");
 const SpinalRelationFactory_1 = require("../Relations/SpinalRelationFactory");
 const SpinalMap_1 = require("../SpinalMap");
@@ -448,6 +449,9 @@ class SpinalNode extends GraphNode_1.HubNode {
             }
         }
         return true;
+    }
+    onChildren(a, b) {
+        return (0, childrenEvents_1.watchChildren)(this, a, b);
     }
     /**
      * Returns all the relation names of the node.

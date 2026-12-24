@@ -3,6 +3,7 @@ import type { NodeChange } from '../FileSystem/HubAnswer';
 import { type NodeCommand } from '../FileSystem/HubCommands';
 import type { IFsData } from '../interfaces/IFsData';
 import { Model } from '../Models/Model';
+import { BindProcess } from '../Processes/BindProcess';
 /**
  * The node of a graph as one model of the hub (SpinalHub 4.7.0 alpha, docs/feature-graph-node.md of SpinalHub): the
  * class HubNode, what a program does with its links, and what the core of the connector needs to follow them
@@ -207,6 +208,7 @@ interface NodeData {
     dirty: boolean;
     reg: number;
     due: boolean;
+    kw: LinksWatch | null;
 }
 /** a queue read from its start, without moving its items at each one taken */
 declare class Fifo<T> {
@@ -326,6 +328,17 @@ export declare class GraphNode extends HubNode {
     loadParents(relation?: string): Promise<HubNode[]>;
     /** a page of the children of a relation (of every relation, without a name), read on the hub */
     loadChildren(relation?: string, options?: ChildrenOptions): Promise<ChildrenPage>;
+    /**
+     * Calls back once per relation whose children changed in a round of the binds (the round the binds of the node run
+     * in): which children were added and removed, by this program (local) or by another one (the hub sent it). A change
+     * made here is told when it is made, not again when the hub confirms it; one the hub refuses is told undone
+     * (refused). With a relation name: that relation only. Gives the function that stops it.
+     */
+    onChildren(callback: (event: ChildrenEvent) => void): () => void;
+    onChildren(relation: string, callback: (event: ChildrenEvent) => void): () => void;
+    /** the same for the parent links of the node: which parents it gained or lost, by relation name */
+    onParents(callback: (event: ParentsEvent) => void): () => void;
+    onParents(relation: string, callback: (event: ParentsEvent) => void): () => void;
 }
 /** the HubNode of a reference, when the program holds it */
 declare function nodeOf(ref: Ref | 0): HubNode | undefined;
@@ -378,6 +391,85 @@ declare function children(node: NodeRef | Model, relation?: string, options?: Ch
  */
 declare function byStaticId(ids: string[], load?: true): Promise<HubNode[][]>;
 declare function byStaticId(ids: string[], load: false): Promise<number[][]>;
+/**
+ * What onChildren gives, once per relation changed in a round of the binds (the same round as the binds of the node):
+ * the children the relation gained and lost since the last event, as relation() names them (server ids, or the node
+ * itself while the hub has not given it one).
+ */
+export interface ChildrenEvent {
+    node: HubNode;
+    relation: string;
+    /** undefined: not known (a relation that is not listed, whose change the hub sent as the whole node: see count) */
+    added: NodeRef[] | undefined;
+    removed: NodeRef[] | undefined;
+    /** the text of info.id of each child of added / removed, '' when not known (a child the program does not hold) */
+    addedStaticIds?: string[];
+    removedStaticIds?: string[];
+    /** the children of the relation after the change (0 once it is removed) */
+    count: number;
+    /** the relation is listed after the change (for a relation removed: it was listed) */
+    listed: boolean;
+    /** made by this program (a change of its own, or one taken back: refused) */
+    local: boolean;
+    /** a change of this program the hub refused, or that was given up: what it had done is undone */
+    refused?: boolean;
+    /** the relation was made in this round */
+    created?: boolean;
+    /** the relation was removed in this round (by removeRelation, or the node taken out of the graph) */
+    deleted?: boolean;
+}
+/** What onParents gives, once per relation name of the parent links changed in a round */
+export interface ParentsEvent {
+    node: HubNode;
+    relation: string;
+    added: NodeRef[];
+    removed: NodeRef[];
+    local: boolean;
+    refused?: boolean;
+}
+interface LinksNote {
+    rel: string | null;
+    what: 'a' | 'x' | 'm' | 'r' | '*' | 'M';
+    ids?: Ref[];
+    n?: number;
+    statics?: string[];
+    names?: string[];
+    who: number;
+}
+interface ParentNote {
+    relation: string | null;
+    id: Ref | 0 | null;
+    add: boolean;
+    who: number;
+}
+interface Snap {
+    ids: Ref[] | null;
+    statics: string[] | null;
+    count: number;
+}
+interface LinksSub {
+    relation: string | undefined;
+    parents: boolean;
+    callback: (event: any) => void;
+}
+/** what a program follows of a node (NodeData.kw): kept only while it follows something */
+interface LinksWatch {
+    node: HubNode;
+    subs: LinksSub[];
+    snap: Map<string, Snap> | null;
+    psnap: {
+        relation: string;
+        id: Ref;
+    }[] | null;
+    notes: LinksNote[];
+    pnotes: ParentNote[];
+    process: BindProcess;
+}
+/**
+ * Follows the children (parents false) or the parents of a node: callback(event) once per relation changed in a round
+ * of the binds. Gives the function that stops it.
+ */
+declare function watchLinks(node: HubNode, parents: boolean, a: unknown, b?: unknown): () => void;
 /**
  * What a program and a graph library do with the nodes of the hub beyond a node they hold.
  */
@@ -434,6 +526,8 @@ export declare const nodeInternals: {
     childrenHeld: typeof childrenHeld;
     childrenHeldAtMost: typeof childrenHeldAtMost;
     childrenHeldKept: typeof childrenHeldKept;
+    /** onChildren / onParents of a node (the graph library calls them for its SpinalNode) */
+    watchLinks: typeof watchLinks;
     /** called with each node the hub sends whole, once it is taken (the graph library loads its contexts) */
     /** no change of links is waiting to leave nor waiting for its answer (those of a node the hub does not have yet,
      * and that nothing sent names, wait with the node: they are not counted) */

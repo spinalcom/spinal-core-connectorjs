@@ -28,6 +28,7 @@ import { encodeName, nodeCommandText, type NodeCommand } from '../FileSystem/Hub
 import type { IFsData } from '../interfaces/IFsData';
 import { ModelProcessManager } from '../ModelProcessManager';
 import { Model } from '../Models/Model';
+import { BindProcess } from '../Processes/BindProcess';
 
 /**
  * The node of a graph as one model of the hub (SpinalHub 4.7.0 alpha, docs/feature-graph-node.md of SpinalHub): the
@@ -271,6 +272,8 @@ interface NodeData {
   reg: number;
   // a new node that a change waiting to be written names: it is created with that change
   due: boolean;
+  // what onChildren / onParents follow of the node (null: nothing)
+  kw: LinksWatch | null;
 }
 
 /** a queue read from its start, without moving its items at each one taken */
@@ -940,12 +943,31 @@ export class GraphNode extends HubNode {
   public loadChildren(relation?: string, options?: ChildrenOptions): Promise<ChildrenPage> {
     return children(this, relation, options);
   }
+
+  /**
+   * Calls back once per relation whose children changed in a round of the binds (the round the binds of the node run
+   * in): which children were added and removed, by this program (local) or by another one (the hub sent it). A change
+   * made here is told when it is made, not again when the hub confirms it; one the hub refuses is told undone
+   * (refused). With a relation name: that relation only. Gives the function that stops it.
+   */
+  public onChildren(callback: (event: ChildrenEvent) => void): () => void;
+  public onChildren(relation: string, callback: (event: ChildrenEvent) => void): () => void;
+  public onChildren(a: string | ((event: ChildrenEvent) => void), b?: (event: ChildrenEvent) => void): () => void {
+    return watchLinks(this, false, a, b);
+  }
+
+  /** the same for the parent links of the node: which parents it gained or lost, by relation name */
+  public onParents(callback: (event: ParentsEvent) => void): () => void;
+  public onParents(relation: string, callback: (event: ParentsEvent) => void): () => void;
+  public onParents(a: string | ((event: ParentsEvent) => void), b?: (event: ParentsEvent) => void): () => void {
+    return watchLinks(this, true, a, b);
+  }
 }
 
 function data(node: HubNode): NodeData {
   let g = node._gn;
   if (g === undefined) {
-    g = { st: emptyState(), base: null, v: undefined, e: undefined, top: undefined, pend: new Fifo(), acked: 0, log: null, wait: null, waitE: undefined, flats: null, flatsE: undefined, flatsFrom: 0, zOut: false, told: false, asked: 0, wSeq: 0, owed: 0, prov: false, skip: 0, skipAt: 0, doubt: false, flatAt: 0, cnt: undefined, ups: null, upsAt: 0, dirty: false, reg: 0, due: false };
+    g = { st: emptyState(), base: null, v: undefined, e: undefined, top: undefined, pend: new Fifo(), acked: 0, log: null, wait: null, waitE: undefined, flats: null, flatsE: undefined, flatsFrom: 0, zOut: false, told: false, asked: 0, wSeq: 0, owed: 0, prov: false, skip: 0, skipAt: 0, doubt: false, flatAt: 0, cnt: undefined, ups: null, upsAt: 0, dirty: false, reg: 0, due: false, kw: null };
     // (not an attribute, not listed with them)
     Object.defineProperty(node, '_gn', { value: g, writable: true, enumerable: false, configurable: true });
   }
@@ -1015,6 +1037,7 @@ function applyHere(effect: Effect): void {
   }
   let changed = false;
   let info = false;
+  if (g.kw !== null) noteChanges(g.kw, g.st, effect.changes, LOCAL);
   for (const change of effect.changes) {
     if (applyChange(g.st, change, false) > 0) {
       changed = true;
@@ -1037,6 +1060,8 @@ function applyToBase(g: NodeData, effect: Effect): boolean {
   for (const change of effect.changes) {
     const made = applyChange(base, changeNow(change, effect.shared), false, effect.op.done);
     if (made > 0) baseChanged = true;
+    // (children removed here from a relation that is not listed: the count moves once the hub said how many)
+    if (made === 2 && change.kind === 2 && g.kw !== null) noteRemoved(g.kw, change, effect.op.done);
     if (made >= 2) g.dirty = true;
     if (made === 3) ask = true;
   }
@@ -1165,7 +1190,10 @@ function advance(node: HubNode, fs: any): void {
 function applyHubChanges(g: NodeData, changes: NodeChange[]): boolean {
   const base = g.base !== null ? g.base : g.st;
   g.dirty = true;
-  for (const change of changes) if (applyChange(base, change, true) < 0) return false;
+  for (const change of changes) {
+    if (applyChange(base, change, true) < 0) return false;
+    if (g.kw !== null) noteChanges(g.kw, null, [change], HUB);
+  }
   return true;
 }
 
@@ -1432,6 +1460,7 @@ function fail(made: Op, error: any): void {
   made.state = 2;
   for (const effect of made.effects) {
     const g = effect.node._gn;
+    if (g.kw !== null && g.pend.indexOf(effect) >= 0) noteUndone(g.kw, effect);
     forget(g, effect);
     g.dirty = true;
     refresh(effect.node);
@@ -2052,6 +2081,7 @@ function settle(fs: any, made: Op, status: number, done: number, nodes: number[]
     // command names that the session follows, and names them here (step 0)
     for (const effect of made.effects) {
       const g = effect.node._gn;
+      if (g.kw !== null && g.pend.indexOf(effect) >= 0) noteUndone(g.kw, effect);
       forget(g, effect);
       g.dirty = true;
     }
@@ -2329,6 +2359,514 @@ async function byStaticId(ids: string[], load: boolean = true): Promise<(HubNode
   const out: HubNode[][] = [];
   for (const group of found) out.push(await loadNodes(group));
   return out;
+}
+
+// ---- onChildren, onParents: the children (the parents) a node gained or lost ---------------------------------------
+
+/**
+ * What onChildren gives, once per relation changed in a round of the binds (the same round as the binds of the node):
+ * the children the relation gained and lost since the last event, as relation() names them (server ids, or the node
+ * itself while the hub has not given it one).
+ */
+export interface ChildrenEvent {
+  node: HubNode;
+  relation: string;
+  /** undefined: not known (a relation that is not listed, whose change the hub sent as the whole node: see count) */
+  added: NodeRef[] | undefined;
+  removed: NodeRef[] | undefined;
+  /** the text of info.id of each child of added / removed, '' when not known (a child the program does not hold) */
+  addedStaticIds?: string[];
+  removedStaticIds?: string[];
+  /** the children of the relation after the change (0 once it is removed) */
+  count: number;
+  /** the relation is listed after the change (for a relation removed: it was listed) */
+  listed: boolean;
+  /** made by this program (a change of its own, or one taken back: refused) */
+  local: boolean;
+  /** a change of this program the hub refused, or that was given up: what it had done is undone */
+  refused?: boolean;
+  /** the relation was made in this round */
+  created?: boolean;
+  /** the relation was removed in this round (by removeRelation, or the node taken out of the graph) */
+  deleted?: boolean;
+}
+
+/** What onParents gives, once per relation name of the parent links changed in a round */
+export interface ParentsEvent {
+  node: HubNode;
+  relation: string;
+  added: NodeRef[];
+  removed: NodeRef[];
+  local: boolean;
+  refused?: boolean;
+}
+
+// who made a change a watch is told of: the hub (another program), this program, a change of this program undone
+const HUB = 0;
+const LOCAL = 1;
+const UNDONE = 2;
+
+interface LinksNote {
+  // the relation; null: every relation of the node (kind 20: the child left the graph)
+  rel: string | null;
+  // a: children added, x: removed, m: relation made, r: removed, *: every relation removed, M: relations back
+  what: 'a' | 'x' | 'm' | 'r' | '*' | 'M';
+  ids?: Ref[];
+  // children that went without their ids being known (a removal the hub made of `n` of the children asked)
+  n?: number;
+  statics?: string[];
+  // (kind 20) the relations of the node the child was in, as known: those that are not listed lose one child each
+  names?: string[];
+  who: number;
+}
+
+interface ParentNote {
+  // null: every relation
+  relation: string | null;
+  // null: every parent
+  id: Ref | 0 | null;
+  add: boolean;
+  who: number;
+}
+
+interface Snap {
+  ids: Ref[] | null;
+  statics: string[] | null;
+  count: number;
+}
+
+interface LinksSub {
+  relation: string | undefined;
+  parents: boolean;
+  callback: (event: any) => void;
+}
+
+/** what a program follows of a node (NodeData.kw): kept only while it follows something */
+interface LinksWatch {
+  node: HubNode;
+  subs: LinksSub[];
+  // the relations as last told (children followed), the parent links (parents followed)
+  snap: Map<string, Snap> | null;
+  psnap: { relation: string; id: Ref }[] | null;
+  notes: LinksNote[];
+  pnotes: ParentNote[];
+  process: BindProcess;
+}
+
+/** the watch runs in the next round of the binds, even if the node did not signal (a change that left it the same) */
+function plan(w: LinksWatch): void {
+  ModelProcessManager._n_processes.set(w.process.process_id, w.process);
+  ModelProcessManager._need_sync_processes();
+}
+
+/** changes of links of the node a watch follows: by the hub (st null) or made here on st, before it is changed */
+function noteChanges(w: LinksWatch, st: State | null, changes: Change[] | NodeChange[], who: number): void {
+  let any = false;
+  for (const c of changes as Change[]) {
+    switch (c.kind) {
+      case 1:
+        w.notes.push({ rel: c.relation, what: 'a', ids: c.ids || [], statics: c.staticIds, who });
+        break;
+      case 2: {
+        // (removed here from a relation that is not listed: its count moves once the hub said how many, noteRemoved)
+        const rel = st !== null ? st.rels.get(c.relation) : undefined;
+        if (st !== null && (rel === undefined || rel.children === null)) continue;
+        w.notes.push({ rel: c.relation, what: 'x', ids: c.ids || [], who });
+        break;
+      }
+      case 3:
+        w.notes.push({ rel: c.relation, what: 'r', who });
+        break;
+      case 4:
+        w.notes.push({ rel: c.relation, what: 'm', who });
+        break;
+      case 14:
+        w.notes.push({ rel: null, what: '*', who });
+        break;
+      case 20:
+        w.notes.push({ rel: null, what: 'x', ids: [c.id as Ref], names: c.names, who });
+        w.pnotes.push({ relation: null, id: c.id as Ref, add: false, who });
+        break;
+      case 5:
+      case 6:
+        w.pnotes.push({ relation: c.relation, id: c.id as Ref, add: c.kind === 5, who });
+        break;
+      case 13:
+        w.pnotes.push({ relation: null, id: null, add: false, who });
+        break;
+      default:
+        continue;
+    }
+    any = true;
+  }
+  if (any) plan(w);
+}
+
+/** the hub removed `done` of the children a change made here named, from a relation that is not listed */
+function noteRemoved(w: LinksWatch, change: Change, done: number | undefined): void {
+  if (!done) return;
+  const ids = change.ids || [];
+  if (done === ids.length) w.notes.push({ rel: change.relation, what: 'x', ids, who: LOCAL });
+  else w.notes.push({ rel: change.relation, what: 'x', n: done, who: LOCAL });
+  plan(w);
+}
+
+/** a change made here is taken back (refused, given up): what it did is undone */
+function noteUndone(w: LinksWatch, effect: Effect): void {
+  for (const c of effect.changes) {
+    switch (c.kind) {
+      case 1:
+        w.notes.push({ rel: c.relation, what: 'x', ids: c.ids || [], who: UNDONE });
+        break;
+      case 2:
+        w.notes.push({ rel: c.relation, what: 'a', ids: c.ids || [], who: UNDONE });
+        break;
+      case 3:
+        w.notes.push({ rel: c.relation, what: 'm', who: UNDONE });
+        break;
+      case 4:
+        w.notes.push({ rel: c.relation, what: 'r', who: UNDONE });
+        break;
+      case 14:
+        w.notes.push({ rel: null, what: 'M', who: UNDONE });
+        break;
+      case 20:
+        w.notes.push({ rel: null, what: 'a', ids: [c.id as Ref], names: c.names, who: UNDONE });
+        w.pnotes.push({ relation: null, id: c.id as Ref, add: true, who: UNDONE });
+        break;
+      case 5:
+      case 6:
+        w.pnotes.push({ relation: c.relation, id: c.id as Ref, add: c.kind === 6, who: UNDONE });
+        break;
+      case 13:
+        w.pnotes.push({ relation: null, id: null, add: true, who: UNDONE });
+        break;
+    }
+  }
+  plan(w);
+}
+
+function snapOf(st: State): Map<string, Snap> {
+  const out = new Map<string, Snap>();
+  st.rels.forEach((rel, name) => {
+    out.set(name, {
+      ids: rel.children === null ? null : rel.children.slice(),
+      statics: rel.statics === null ? null : rel.statics.slice(),
+      count: rel.count,
+    });
+  });
+  return out;
+}
+
+interface Group {
+  added: Ref[];
+  addedS: string[];
+  removed: Ref[];
+  removedS: string[];
+  unknown: boolean;
+}
+
+/** who made a relation (what: m) or removed it (r, *) in this round: the last note that says so */
+function whoOfRelation(notes: LinksNote[], name: string, made: boolean): number {
+  for (let i = notes.length - 1; i >= 0; i--) {
+    const n = notes[i];
+    if (made ? n.what === 'm' && n.rel === name : (n.what === 'r' && n.rel === name) || n.what === '*') return n.who;
+    if (made && n.what === 'M') return n.who;
+    if (made && n.what === 'a' && n.rel === name) return n.who;
+  }
+  return HUB;
+}
+
+/** the events of one relation of a node, from what was last told (prev) to what the program sees (cur) */
+function relationEvents(w: LinksWatch, name: string, prev: Snap | undefined, cur: Rel | undefined, notes: LinksNote[], out: ChildrenEvent[]): void {
+  if (prev === undefined && cur === undefined) return;
+  const created = prev === undefined;
+  const deleted = cur === undefined;
+  const before: Snap = prev !== undefined ? prev : { ids: [], statics: [], count: 0 };
+  const after: Snap =
+    cur !== undefined
+      ? { ids: cur.children, statics: cur.statics, count: cur.count }
+      : before.ids !== null
+        ? { ids: [], statics: [], count: 0 }
+        : { ids: null, statics: null, count: 0 };
+  const fallback = created ? whoOfRelation(notes, name, true) : deleted ? whoOfRelation(notes, name, false) : HUB;
+  const groups = new Map<number, Group>();
+  const group = (who: number): Group => {
+    let found = groups.get(who);
+    if (found === undefined) groups.set(who, (found = { added: [], addedS: [], removed: [], removedS: [], unknown: false }));
+    return found;
+  };
+  if (before.ids !== null && after.ids !== null) {
+    // both listed: what changed is told by the lists, the notes say who made it
+    const whoAdd = new Map<Ref | 0, number>();
+    const whoRem = new Map<Ref | 0, number>();
+    for (const n of notes) {
+      if ((n.what !== 'a' && n.what !== 'x') || n.ids === undefined || (n.rel !== null && n.rel !== name)) continue;
+      const map = n.what === 'a' ? whoAdd : whoRem;
+      for (const id of n.ids) map.set(norm(id), n.who);
+    }
+    // (as multisets: a new node shown before the hub gave it its id can be told once more under that id, when another
+    // program's change with that id came before the answer that gives it; the two become one later, told removed once)
+    const had = new Map<Ref | 0, number>();
+    for (const id of before.ids) {
+      const key = norm(id);
+      had.set(key, (had.get(key) || 0) + 1);
+    }
+    for (let i = 0; i < after.ids.length; i++) {
+      const key = norm(after.ids[i]);
+      const n = had.get(key);
+      if (n !== undefined && n > 0) {
+        had.set(key, n - 1);
+        continue;
+      }
+      const to = group(whoAdd.has(key) ? whoAdd.get(key) : fallback);
+      to.added.push(key as Ref);
+      to.addedS.push((after.statics !== null && after.statics[i]) || '');
+    }
+    for (let i = 0; i < before.ids.length; i++) {
+      const key = norm(before.ids[i]);
+      const n = had.get(key);
+      if (!n) continue;
+      had.set(key, n - 1);
+      const to = group(whoRem.has(key) ? whoRem.get(key) : fallback);
+      to.removed.push(key as Ref);
+      to.removedS.push((before.statics !== null && before.statics[i]) || '');
+    }
+  } else {
+    // one side is not listed: the ids are the ones the changes carried, the counts tell what came without them
+    const nets = new Map<number, Map<Ref | 0, { d: number; s: string }>>();
+    let explained = 0;
+    // Listed before, not after: the hub listed it no more, by a change of another program (its ids are told) or by
+    // sending the node whole (then which children it has is not known here, even with the same count: told as not
+    // known). A change made here in the same round was made on the list or on the count, which the order of the
+    // changes on the node of the hub and on the program's own decides: not told either
+    const unlisted = before.ids !== null;
+    let mine = false;
+    let carried = false;
+    for (const n of notes) {
+      if (n.what !== 'a' && n.what !== 'x') continue;
+      if (n.rel !== null ? n.rel !== name : n.names === undefined || n.names.indexOf(name) < 0) continue;
+      const sign = n.what === 'a' ? 1 : -1;
+      if (n.who !== HUB) mine = true;
+      else if (n.ids !== undefined) carried = true;
+      if (n.ids === undefined) {
+        explained += sign * (n.n || 0);
+        group(n.who).unknown = true;
+        continue;
+      }
+      let net = nets.get(n.who);
+      if (net === undefined) nets.set(n.who, (net = new Map()));
+      for (let i = 0; i < n.ids.length; i++) {
+        const key = norm(n.ids[i]);
+        let entry = net.get(key);
+        if (entry === undefined) net.set(key, (entry = { d: 0, s: '' }));
+        entry.d += sign;
+        if (n.statics !== undefined && n.statics[i]) entry.s = n.statics[i];
+        explained += sign;
+      }
+    }
+    // what the changes carried does not make the count: the hub sent the node whole (none of them can be trusted)
+    nets.forEach((net, who) => {
+      const to = group(who);
+      net.forEach((entry, key) => {
+        if (entry.d === 0) return;
+        const text = entry.s || staticIdOf(key as Ref) || '';
+        // (a child added twice here to a relation that is not listed counts twice until the hub refuses it)
+        for (let k = 0; k < Math.abs(entry.d); k++) {
+          if (entry.d > 0) {
+            to.added.push(key as Ref);
+            to.addedS.push(text);
+          } else {
+            to.removed.push(key as Ref);
+            to.removedS.push(text);
+          }
+        }
+      });
+    });
+    if (after.count - before.count !== explained || (unlisted && (mine || !carried))) {
+      group(HUB).unknown = true;
+      groups.forEach((g) => (g.unknown = true));
+    }
+  }
+  if ((created || deleted) && groups.size === 0) group(fallback);
+  const listed = cur !== undefined ? cur.children !== null : before.ids !== null;
+  // (the events whose children are not known come last: a program that reads the relation again then has it all)
+  const order: [number, boolean][] = [[LOCAL, false], [UNDONE, false], [HUB, false], [LOCAL, true], [UNDONE, true], [HUB, true]];
+  for (const [who, unknown] of order) {
+    const g = groups.get(who);
+    if (g === undefined || g.unknown !== unknown) continue;
+    if (!g.unknown && g.added.length === 0 && g.removed.length === 0 && !created && !deleted) continue;
+    const event: ChildrenEvent = {
+      node: w.node,
+      relation: name,
+      added: g.unknown ? undefined : (g.added as NodeRef[]),
+      removed: g.unknown ? undefined : (g.removed as NodeRef[]),
+      count: after.count,
+      listed,
+      local: who !== HUB,
+    };
+    if (!g.unknown) {
+      event.addedStaticIds = g.addedS;
+      event.removedStaticIds = g.removedS;
+    }
+    if (who === UNDONE) event.refused = true;
+    if (created) event.created = true;
+    if (deleted) event.deleted = true;
+    out.push(event);
+  }
+}
+
+/** the events of the parent links of a node, by relation name */
+function parentsEvents(w: LinksWatch, prev: { relation: string; id: Ref }[], cur: { relation: string; id: Ref }[], notes: ParentNote[], out: ParentsEvent[]): void {
+  const byName = (links: { relation: string; id: Ref }[]): Map<string, Ref[]> => {
+    const map = new Map<string, Ref[]>();
+    for (const link of links) {
+      let list = map.get(link.relation);
+      if (list === undefined) map.set(link.relation, (list = []));
+      list.push(link.id);
+    }
+    return map;
+  };
+  const before = byName(prev);
+  const after = byName(cur);
+  const names: string[] = Array.from(after.keys());
+  before.forEach((_, name) => {
+    if (!after.has(name)) names.push(name);
+  });
+  const whoOf = (name: string, key: Ref | 0, add: boolean): number => {
+    for (let i = notes.length - 1; i >= 0; i--) {
+      const n = notes[i];
+      if (n.add !== add || (n.relation !== null && n.relation !== name)) continue;
+      if (n.id === null || norm(n.id) === key) return n.who;
+    }
+    return HUB;
+  };
+  for (const name of names) {
+    if (!wants(w, true, name)) continue;
+    const had = (before.get(name) || []).map(norm);
+    const has = (after.get(name) || []).map(norm);
+    const groups = new Map<number, { added: Ref[]; removed: Ref[] }>();
+    const group = (who: number): { added: Ref[]; removed: Ref[] } => {
+      let found = groups.get(who);
+      if (found === undefined) groups.set(who, (found = { added: [], removed: [] }));
+      return found;
+    };
+    // (as multisets, as the children)
+    const left = new Map<Ref | 0, number>();
+    for (const key of had) left.set(key, (left.get(key) || 0) + 1);
+    for (const key of has) {
+      const n = left.get(key);
+      if (n !== undefined && n > 0) left.set(key, n - 1);
+      else group(whoOf(name, key, true)).added.push(key as Ref);
+    }
+    for (const key of had) {
+      const n = left.get(key);
+      if (!n) continue;
+      left.set(key, n - 1);
+      group(whoOf(name, key, false)).removed.push(key as Ref);
+    }
+    for (const who of [LOCAL, UNDONE, HUB]) {
+      const g = groups.get(who);
+      if (g === undefined) continue;
+      const event: ParentsEvent = { node: w.node, relation: name, added: g.added as NodeRef[], removed: g.removed as NodeRef[], local: who !== HUB };
+      if (who === UNDONE) event.refused = true;
+      out.push(event);
+    }
+  }
+}
+
+function wants(w: LinksWatch, parents: boolean, name: string): boolean {
+  for (const sub of w.subs) if (sub.parents === parents && (sub.relation === undefined || sub.relation === name)) return true;
+  return false;
+}
+
+/** a round of the binds: the events since the last one, to the callbacks that want them */
+function linksRound(w: LinksWatch): void {
+  const g = w.node._gn;
+  if (g === undefined || g.kw !== w) return;
+  const st = g.st;
+  const notes = w.notes;
+  const pnotes = w.pnotes;
+  w.notes = [];
+  w.pnotes = [];
+  const kids: ChildrenEvent[] = [];
+  const ups: ParentsEvent[] = [];
+  if (w.snap !== null) {
+    const names: string[] = Array.from(st.rels.keys());
+    w.snap.forEach((_, name) => {
+      if (!st.rels.has(name)) names.push(name);
+    });
+    for (const name of names) if (wants(w, false, name)) relationEvents(w, name, w.snap.get(name), st.rels.get(name), notes, kids);
+    w.snap = snapOf(st);
+  }
+  if (w.psnap !== null) {
+    parentsEvents(w, w.psnap, st.parents, pnotes, ups);
+    w.psnap = st.parents.map((link) => ({ relation: link.relation, id: link.id }));
+  }
+  if (kids.length === 0 && ups.length === 0) return;
+  let failed: unknown[] | undefined;
+  const call = (parents: boolean, event: ChildrenEvent | ParentsEvent): void => {
+    // (a callback stopped by an earlier one of this round is not called)
+    for (const sub of w.subs.slice()) {
+      if (sub.parents !== parents || (sub.relation !== undefined && sub.relation !== event.relation)) continue;
+      if (w.subs.indexOf(sub) < 0) continue;
+      try {
+        sub.callback(event);
+      } catch (error) {
+        if (failed === undefined) failed = [];
+        failed.push(error);
+      }
+    }
+  };
+  for (const event of kids) call(false, event);
+  for (const event of ups) call(true, event);
+  // (thrown afterwards, uncaught, as the binds do: the other callbacks ran)
+  if (failed !== undefined) {
+    for (const error of failed) {
+      setTimeout((): never => {
+        throw error;
+      }, 0);
+    }
+  }
+}
+
+/**
+ * Follows the children (parents false) or the parents of a node: callback(event) once per relation changed in a round
+ * of the binds. Gives the function that stops it.
+ */
+function watchLinks(node: HubNode, parents: boolean, a: unknown, b?: unknown): () => void {
+  const relation = typeof a === 'function' ? undefined : a;
+  const callback = (typeof a === 'function' ? a : b) as (event: any) => void;
+  if (typeof callback !== 'function') throw new TypeError('a callback is expected');
+  if (relation !== undefined && (typeof relation !== 'string' || relation.length === 0)) throw new TypeError('a relation name is expected');
+  const g = data(node);
+  let w = g.kw;
+  if (w === null) {
+    const made: LinksWatch = { node, subs: [], snap: null, psnap: null, notes: [], pnotes: [], process: undefined as BindProcess };
+    made.process = new BindProcess(node, false, () => linksRound(made));
+    w = g.kw = made;
+  }
+  // what was told until now is the start
+  if (w.notes.length > 0 || w.pnotes.length > 0) linksRound(w);
+  if (!parents && w.snap === null) w.snap = snapOf(g.st);
+  if (parents && w.psnap === null) w.psnap = g.st.parents.map((link) => ({ relation: link.relation, id: link.id }));
+  const sub: LinksSub = { relation: relation as string | undefined, parents, callback };
+  w.subs.push(sub);
+  const watch = w;
+  return (): void => {
+    const at = watch.subs.indexOf(sub);
+    if (at < 0) return;
+    watch.subs.splice(at, 1);
+    if (!watch.subs.some((other) => other.parents === parents)) {
+      if (parents) watch.psnap = null;
+      else watch.snap = null;
+    }
+    if (watch.subs.length === 0) {
+      node.unbind(watch.process);
+      ModelProcessManager._n_processes.delete(watch.process.process_id);
+      if (node._gn !== undefined && node._gn.kw === watch) node._gn.kw = null;
+    }
+  };
 }
 
 /** what the core calls (FileSystem._graph) */
@@ -2707,6 +3245,8 @@ export const nodeInternals = {
   childrenHeld,
   childrenHeldAtMost,
   childrenHeldKept,
+  /** onChildren / onParents of a node (the graph library calls them for its SpinalNode) */
+  watchLinks,
   /** called with each node the hub sends whole, once it is taken (the graph library loads its contexts) */
   /** no change of links is waiting to leave nor waiting for its answer (those of a node the hub does not have yet,
    * and that nothing sent names, wait with the node: they are not counted) */

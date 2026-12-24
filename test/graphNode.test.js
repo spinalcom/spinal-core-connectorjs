@@ -2227,6 +2227,9 @@ describe('changes made here and by other programs at random, against a model of 
   /** one run, on a clock of its own (the waits of the nodes are part of it: the same run gives the same result) */
   async function run(seed, steps, trace) {
     drain();
+    // (a round of the binds an earlier test left waiting on the real clock: it runs first, the rounds of this run are
+    // then on its clock)
+    while (ModelProcessManager._timeout != null) await new Promise((resolve) => setTimeout(resolve, 2));
     mock.timers.enable({ apis: ['setTimeout', 'Date'] });
     try {
       return await runOnClock(seed, steps, trace);
@@ -2320,6 +2323,44 @@ describe('changes made here and by other programs at random, against a model of 
     });
     const fresh = [];
     const counts = { made: 0, refused: 0, others: 0, requests: 0, asked: 0, created: 0 };
+    // onChildren and onParents on every node held: what the events tell, from the node at the start, must end as the
+    // node (each child and each parent told once, nothing told twice, nothing missed)
+    const key = (ref) => (typeof ref === 'number' ? ref : ref._server_id && ref._server_id % 4 === 0 ? ref._server_id : ref);
+    const mirrors = new Map();
+    const stops = [];
+    for (const node of held) {
+      const kids = new Map();
+      const fill = (name) => {
+        const rel = node.relation(name);
+        const ids = rel.listed ? new Map(rel.children.map((id) => [key(id), 1])) : null;
+        kids.set(name, { ids, count: rel.count });
+      };
+      for (const name of node.relationNames()) fill(name);
+      // [relation, parent, n]
+      const ups = [];
+      const up = (relation, id, n) => ups.push([relation, id, n]);
+      for (const link of node.parentLinks()) up(link.relation, link.id, 1);
+      mirrors.set(node, { kids, ups });
+      stops.push(
+        node.onChildren((e) => {
+          note('  event', node._server_id, e.relation, e.added && e.added.map(key), e.removed && e.removed.map(key), e.count, e.local ? 'local' : 'hub', e.refused ? 'refused' : '', e.created ? 'created' : '', e.deleted ? 'deleted' : '');
+          if (e.deleted) return kids.delete(e.relation);
+          // (not known: read again; such an event comes after the others of its relation in the round)
+          if (e.added === undefined) return node.relation(e.relation) ? fill(e.relation) : kids.delete(e.relation);
+          let m = kids.get(e.relation);
+          if (m === undefined) kids.set(e.relation, (m = { ids: new Map(), count: 0 }));
+          m.count = e.count;
+          if (m.ids === null) return undefined;
+          for (const id of e.added) m.ids.set(key(id), (m.ids.get(key(id)) || 0) + 1);
+          for (const id of e.removed) m.ids.set(key(id), (m.ids.get(key(id)) || 0) - 1);
+          return undefined;
+        }),
+        node.onParents((e) => {
+          for (const id of e.added) up(e.relation, id, 1);
+          for (const id of e.removed) up(e.relation, id, -1);
+        })
+      );
+    }
     /** a change made by the program: on a node it holds, on a new one, or by id on one it does not hold */
     const change = () => {
       const where = random(10);
@@ -2469,6 +2510,35 @@ describe('changes made here and by other programs at random, against a model of 
       };
       assert.deepEqual(shown(node), expected, `seed ${seed}, ${steps} steps, node ${node._server_id} (${JSON.stringify(counts)})`);
     }
+    for (const [node, { kids, ups }] of mirrors) {
+      const where = `seed ${seed}, ${steps} steps, events of node ${node._server_id}`;
+      assert.deepEqual(Array.from(kids.keys()).sort(), node.relationNames().sort(), `${where}: the relations`);
+      for (const [name, m] of kids) {
+        const rel = node.relation(name);
+        assert.equal(m.count, rel.count, `${where}: the count of ${name}`);
+        if (m.ids === null) continue;
+        const told = [];
+        let sum = 0;
+        // (a new node is told as itself until the hub gives it its id)
+        const byKey = new Map();
+        m.ids.forEach((n, id) => byKey.set(key(id), (byKey.get(key(id)) || 0) + n));
+        byKey.forEach((n, id) => {
+          sum += n;
+          if (n !== 0) told.push(n === 1 ? id : `${id} x${n}`);
+        });
+        assert.equal(sum, rel.count, `${where}: the children told in ${name} (${told.join(' ')})`);
+        if (rel.listed) assert.deepEqual(told.sort(), rel.children.map(key).sort(), `${where}: the children of ${name}`);
+      }
+      const told = [];
+      const byLink = new Map();
+      for (const [relation, id, n] of ups) {
+        const link = `${relation} ${key(id)}`;
+        byLink.set(link, (byLink.get(link) || 0) + n);
+      }
+      byLink.forEach((n, link) => n !== 0 && told.push(n === 1 ? link : `${link} x${n}`));
+      assert.deepEqual(told.sort(), node.parentLinks().map((l) => `${l.relation} ${key(l.id)}`).sort(), `${where}: the parents`);
+    }
+    for (const stop of stops) stop();
     return counts;
   }
 
@@ -2818,5 +2888,278 @@ describe('the entry points', () => {
     // the hub sends one of that type: created as the class of the program
     const got = hubNode(fs, 0, {}, 'SpinalNodeTest');
     assert.ok(got instanceof SpinalNodeTest);
+  });
+});
+
+describe('onChildren and onParents: the children (the parents) a node gained or lost', () => {
+  afterEach(() => {
+    internals.setNodeWait(3000);
+    drain();
+  });
+  /** the events a node gives, kept; a round of the binds is waited for before they are read */
+  const follow = (node, relation, parents = false) => {
+    const events = [];
+    const callback = (event) => events.push(event);
+    const stop = parents ? (relation ? node.onParents(relation, callback) : node.onParents(callback)) : relation ? node.onChildren(relation, callback) : node.onChildren(callback);
+    return { events, stop };
+  };
+  /** an event without its node, the fields it has */
+  const plain = (event) => {
+    const out = { ...event };
+    delete out.node;
+    return out;
+  };
+  const round = () => sleep(20);
+
+  it('a change made here: told once, in the round of the binds, not again when the hub confirms it', async () => {
+    const fs = fakeFs();
+    internals.setFs(fs);
+    const parent = hubNode(fs, 2, { relations: [['r', [], [4000], ['a']]] });
+    const child = hubNode(fs, 0, { info: hubModel({ id: 'kid' })._server_id });
+    const [p, c] = [parent._server_id, child._server_id];
+    const { events } = follow(parent);
+    let binds = 0;
+    parent.bind(() => binds++, false);
+    const added = parent.addChildren('r', [child]);
+    assert.deepEqual(events, [], 'in the round of the binds, not in the call');
+    await round();
+    assert.equal(binds, 1);
+    assert.equal(events.length, 1);
+    assert.equal(events[0].node, parent);
+    assert.deepEqual(plain(events[0]), { relation: 'r', added: [c], removed: [], addedStaticIds: ['kid'], removedStaticIds: [], count: 2, listed: true, local: true });
+    const b = batch(fs);
+    fromHub(fs, answer(nodeAck(p, 0, 1, [[p, 4], [c, 2]])));
+    answered(fs, b.out);
+    await added;
+    await round();
+    assert.equal(parent.nodeVersion(), 3);
+    assert.equal(events.length, 1, 'confirmed: not told again');
+    // removed, and moved to another relation in one round: an event per relation
+    parent.removeChildren('r', [4000]);
+    parent.addChildren('s', [4000]);
+    await round();
+    assert.deepEqual(events.slice(1).map(plain), [
+      { relation: 'r', added: [], removed: [4000], addedStaticIds: [], removedStaticIds: ['a'], count: 1, listed: true, local: true },
+      { relation: 's', added: [4000], removed: [], addedStaticIds: [''], removedStaticIds: [], count: 1, listed: true, local: true, created: true },
+    ]);
+    const b2 = batch(fs);
+    fromHub(fs, answer(nodeAck(p, 0, 1, [[p, 5]]), nodeAck(p, 0, 1, [[p, 6]])));
+    answered(fs, b2.out);
+    await round();
+    assert.equal(events.length, 3, 'confirmed: not told again');
+  });
+
+  it('a change made here on a node nobody else follows (version 0, answered without the node): told once', async () => {
+    const fs = fakeFs();
+    internals.setFs(fs);
+    const parent = hubNode(fs, 0);
+    const child = hubNode(fs, 0);
+    const { events } = follow(parent);
+    parent.addChildren('r', [child]);
+    await round();
+    const b = batch(fs);
+    fromHub(fs, answer(nodeAck(parent._server_id, 0, 1)));
+    answered(fs, b.out);
+    await round();
+    assert.deepEqual(events.map(plain), [{ relation: 'r', added: [child._server_id], removed: [], addedStaticIds: [''], removedStaticIds: [], count: 1, listed: true, local: true, created: true }]);
+    // the node the hub sends again later is the same: nothing
+    fromHub(fs, answer(whole(parent._server_id, 0, { relations: [['r', [], [child._server_id], ['']]] })));
+    await round();
+    assert.equal(events.length, 1);
+  });
+
+  it('a change of another program (the hub sends it): local false, with the static ids', async () => {
+    const fs = fakeFs();
+    internals.setFs(fs);
+    const parent = hubNode(fs, 3, { relations: [['r', [], [4000], ['a']]] });
+    const p = parent._server_id;
+    const { events } = follow(parent);
+    fromHub(fs, answer(nodeOp(p, 4, [1, 'r', 3, 3, [4004, 4008], ['b', 'c']])));
+    await round();
+    fromHub(fs, answer(nodeOp(p, 5, [2, 'r', 2, [4000]]), nodeOp(p, 6, [4, 'n'])));
+    await round();
+    fromHub(fs, answer(nodeOp(p, 7, [3, 'n'])));
+    await round();
+    assert.deepEqual(events.map(plain), [
+      { relation: 'r', added: [4004, 4008], removed: [], addedStaticIds: ['b', 'c'], removedStaticIds: [], count: 3, listed: true, local: false },
+      { relation: 'r', added: [], removed: [4000], addedStaticIds: [], removedStaticIds: ['a'], count: 2, listed: true, local: false },
+      { relation: 'n', added: [], removed: [], addedStaticIds: [], removedStaticIds: [], count: 0, listed: true, local: false, created: true },
+      { relation: 'n', added: [], removed: [], addedStaticIds: [], removedStaticIds: [], count: 0, listed: true, local: false, deleted: true },
+    ]);
+    // a whole node that differs (the hub sent it again): what changed, by the lists
+    fromHub(fs, answer(whole(p, 9, { relations: [['r', [], [4008, 4012], ['c', 'd']]] })));
+    await round();
+    assert.deepEqual(plain(events[4]), { relation: 'r', added: [4012], removed: [4004], addedStaticIds: ['d'], removedStaticIds: ['b'], count: 2, listed: true, local: false });
+  });
+
+  it('a change the hub refuses: the reverse is told (refused), the node it sends again tells nothing more', async () => {
+    const fs = fakeFs();
+    internals.setFs(fs);
+    const parent = hubNode(fs, 3, { relations: [['r', [], [4000], ['a']], ['big', [], 300]] });
+    const child = hubNode(fs, 1);
+    const [p, c] = [parent._server_id, child._server_id];
+    const { events } = follow(parent);
+    const kid = follow(child, undefined, true);
+    const added = parent.addChildren('r', [child]);
+    const counted = parent.addChildren('big', [child]);
+    await round();
+    assert.deepEqual(events.map((e) => [e.relation, e.added, e.removed, e.count, e.local, e.refused]), [
+      ['r', [c], [], 2, true, undefined],
+      ['big', [c], [], 301, true, undefined],
+    ]);
+    assert.deepEqual(kid.events.map(plain), [{ relation: 'r', added: [p], removed: [], local: true }, { relation: 'big', added: [p], removed: [], local: true }]);
+    const b = batch(fs);
+    fromHub(fs, answer(nodeAck(p, 1, 0, [[p, 0], [c, 0]]), nodeAck(p, 1, 0, [[p, 0], [c, 0]])), true);
+    answered(fs, b.out);
+    await rejects(added);
+    await rejects(counted);
+    await round();
+    assert.deepEqual(events.slice(2).map(plain), [
+      { relation: 'r', added: [], removed: [c], addedStaticIds: [], removedStaticIds: [''], count: 1, listed: true, local: true, refused: true },
+      { relation: 'big', added: [], removed: [c], addedStaticIds: [], removedStaticIds: [''], count: 300, listed: false, local: true, refused: true },
+    ]);
+    assert.deepEqual(kid.events.slice(2).map((e) => [e.relation, e.removed, e.refused]), [['r', [p], true], ['big', [p], true]]);
+    fromHub(fs, answer(whole(p, 3, { relations: [['r', [], [4000], ['a']], ['big', [], 300]] }), whole(c, 1)));
+    await round();
+    assert.equal(events.length, 4, 'the node the hub sends again is the one shown');
+    assert.equal(kid.events.length, 4);
+  });
+
+  it('a relation that is not listed: the ids the hub sends with its change, the count; a removal made here is told once the hub said how many', async () => {
+    const fs = fakeFs();
+    internals.setFs(fs);
+    const parent = hubNode(fs, 3, { relations: [['big', [], 70000]] });
+    const child = hubNode(fs, 0, { info: hubModel({ id: 'kid' })._server_id });
+    const [p, c] = [parent._server_id, child._server_id];
+    const { events } = follow(parent);
+    // another program
+    fromHub(fs, answer(nodeOp(p, 4, [1, 'big', 70001, 0, [4000]])));
+    await round();
+    fromHub(fs, answer(nodeOp(p, 5, [2, 'big', 70000, [4000]])));
+    await round();
+    assert.deepEqual(events.map(plain), [
+      { relation: 'big', added: [4000], removed: [], addedStaticIds: [''], removedStaticIds: [], count: 70001, listed: false, local: false },
+      { relation: 'big', added: [], removed: [4000], addedStaticIds: [], removedStaticIds: [''], count: 70000, listed: false, local: false },
+    ]);
+    // made here: told at once, not again when confirmed
+    const added = parent.addChildren('big', [child]);
+    await round();
+    assert.deepEqual(plain(events[2]), { relation: 'big', added: [c], removed: [], addedStaticIds: ['kid'], removedStaticIds: [], count: 70001, listed: false, local: true });
+    let b = batch(fs);
+    fromHub(fs, answer(nodeAck(p, 0, 1, [[p, 7], [c, 2]])));
+    answered(fs, b.out);
+    await added;
+    await round();
+    assert.equal(events.length, 3);
+    assert.equal(parent.nodeVersion(), 6);
+    // removed here: the count moves when the hub said how many it removed
+    const removed = parent.removeChildren('big', [child]);
+    await round();
+    assert.equal(events.length, 3, 'not before the answer');
+    b = batch(fs);
+    fromHub(fs, answer(nodeAck(p, 0, 1, [[p, 8], [c, 3]])));
+    answered(fs, b.out);
+    await removed;
+    await round();
+    assert.deepEqual(plain(events[3]), { relation: 'big', added: [], removed: [c], addedStaticIds: [], removedStaticIds: ['kid'], count: 70000, listed: false, local: true });
+    // a removal of which the hub found none: nothing
+    const none = parent.removeChildren('big', [4444]);
+    b = batch(fs);
+    fromHub(fs, answer(nodeAck(p, 0, 0)));
+    answered(fs, b.out);
+    await none;
+    await round();
+    assert.equal(events.length, 4);
+    // the hub sends the node whole (a change of more than 4,096 children, a log forgotten): the count, no ids
+    fromHub(fs, answer(whole(p, 20, { relations: [['big', [], 75000]] })));
+    await round();
+    assert.deepEqual(plain(events[4]), { relation: 'big', added: undefined, removed: undefined, count: 75000, listed: false, local: false });
+    // listed again by a whole node: what was removed is not known, the count is
+    fromHub(fs, answer(whole(p, 21, { relations: [['big', [], [4000, 4004], ['a', 'b']]] })));
+    await round();
+    assert.deepEqual(plain(events[5]), { relation: 'big', added: undefined, removed: undefined, count: 2, listed: true, local: false });
+    // a relation that is listed no more by a change of another program: the ids it carried
+    const many = Array.from({ length: 300 }, (_, i) => 8000 + 4 * i);
+    fromHub(fs, answer(nodeOp(p, 22, [1, 'big', 302, 0, many])));
+    await round();
+    assert.deepEqual([events[6].added.length, events[6].removed, events[6].count, events[6].listed], [300, [], 302, false]);
+    assert.equal(events.length, 7);
+  });
+
+  it('a relation filter, the function that stops; relations made and removed, a node out of the graph', async () => {
+    const fs = fakeFs();
+    internals.setFs(fs);
+    const p = newId();
+    const child = hubNode(fs, 1, { parents: [['r', [p]]] });
+    fromHub(fs, answer(create(p, 'GraphNode'), whole(p, 3, { relations: [['r', [], [4000, child._server_id], ['a', '']], ['s', [], [4004], ['b']]] })));
+    const parent = FileSystem._models.get(p);
+    const onlyS = follow(parent, 's');
+    const all = follow(parent);
+    fromHub(fs, answer(nodeOp(p, 4, [1, 'r', 3, 1, [4008]]), nodeOp(p, 5, [1, 's', 2, 1, [4012]])));
+    await round();
+    assert.deepEqual(onlyS.events.map((e) => [e.relation, e.added]), [['s', [4012]]]);
+    assert.deepEqual(all.events.map((e) => [e.relation, e.added]), [['r', [4008]], ['s', [4012]]]);
+    all.stop();
+    all.stop();
+    assert.ok(parent._gn.kw !== null, 'one still follows');
+    parent.makeRelation('t');
+    parent.removeRelation('s');
+    await round();
+    assert.equal(all.events.length, 2, 'stopped');
+    assert.deepEqual(onlyS.events.slice(1).map(plain), [
+      { relation: 's', added: [], removed: [4004, 4012], addedStaticIds: [], removedStaticIds: ['b', ''], count: 0, listed: true, local: true, deleted: true },
+    ]);
+    onlyS.stop();
+    assert.equal(parent._gn.kw, null, 'nothing follows the node any more');
+    assert.ok(!parent._processes.some((process) => process.constructor.name === 'BindProcess'), 'unbound');
+    // a node out of the graph: its relations removed, its parents lose it
+    const own = follow(child);
+    const up = follow(child, undefined, true);
+    const kids = follow(parent, 'r');
+    child.addChildren('k', [4100]);
+    await round();
+    child.removeFromGraph();
+    await round();
+    assert.deepEqual(own.events.map((e) => [e.relation, e.added, e.removed, e.deleted, e.created]), [
+      ['k', [4100], [], undefined, true],
+      ['k', [], [4100], true, undefined],
+    ]);
+    assert.deepEqual(up.events.map(plain), [{ relation: 'r', added: [], removed: [p], local: true }]);
+    assert.deepEqual(kids.events.map((e) => [e.relation, e.removed, e.local]), [['r', [child._server_id], true]]);
+  });
+
+  it('a callback that throws: the others are called, the error is thrown afterwards', async () => {
+    const fs = fakeFs();
+    internals.setFs(fs);
+    const parent = hubNode(fs, 3, { relations: [['r', [], [], []]] });
+    const stopThrowing = parent.onChildren(() => {
+      throw new Error('callback');
+    });
+    const { events } = follow(parent);
+    fromHub(fs, answer(nodeOp(parent._server_id, 4, [1, 'r', 1, 1, [4000]])));
+    // (the error is thrown by a timer of its own, after the round: caught here)
+    const realSetTimeout = global.setTimeout;
+    const thrown = [];
+    global.setTimeout = (fn, ms, ...args) => {
+      if (ms === 0) {
+        try {
+          fn();
+        } catch (error) {
+          thrown.push(error);
+        }
+        return realSetTimeout(() => undefined, 0);
+      }
+      return realSetTimeout(fn, ms, ...args);
+    };
+    try {
+      await new Promise((resolve) => realSetTimeout(resolve, 20));
+    } finally {
+      global.setTimeout = realSetTimeout;
+    }
+    stopThrowing();
+    assert.equal(events.length, 1, 'the other callback ran');
+    assert.equal(thrown.length, 1);
+    assert.match(String(thrown[0]), /callback/);
+    assert.throws(() => parent.onChildren('r'), TypeError);
   });
 });

@@ -129,7 +129,41 @@ const page = (p) => {
   return { total: p.total, offset: p.offset, ids: p.ids, staticIds: p.staticIds, nodes: p.nodes ? p.nodes.map((n) => staticId(n)) : undefined };
 };
 
+/** what onChildren / onParents told, by the static id of the node followed */
+const told = new Map();
+const stops = new Map();
+const tellRef = (ref) => (typeof ref === 'number' ? ref : `new:${staticId(ref)}`);
+
 const commands = {
+  /** follows the children (or the parents) of a node: onChildren / onParents, what they tell is kept */
+  async watch({ name, relation, parents }) {
+    const node = named(name);
+    if (!told.has(name)) told.set(name, []);
+    const list = told.get(name);
+    const keep = (e) =>
+      list.push({
+        kind: parents ? 'parents' : 'children', relation: e.relation,
+        added: e.added && e.added.map(tellRef), removed: e.removed && e.removed.map(tellRef),
+        addedStaticIds: e.addedStaticIds, removedStaticIds: e.removedStaticIds, count: e.count, listed: e.listed,
+        local: e.local, refused: !!e.refused, created: !!e.created, deleted: !!e.deleted,
+      });
+    const on = parents ? node.onParents.bind(node) : node.onChildren.bind(node);
+    const stop = relation === undefined ? on(keep) : on(relation, keep);
+    stops.set(`${name} ${relation} ${!!parents}`, stop);
+    return {};
+  },
+  async unwatch({ name, relation, parents }) {
+    const stop = stops.get(`${name} ${relation} ${!!parents}`);
+    if (stop) stop();
+    return { stopped: !!stop };
+  },
+  /** what was told for that node since the watch (all of it), once the program is at rest and a round ran */
+  async told({ name }) {
+    await idle();
+    await sleep(50);
+    return { events: told.get(name) || [] };
+  },
+
   async connect() {
     conn = spinalCore.connect(`http://168:${password}@127.0.0.1:${port}/`);
     if (conn._axiosInst && conn._axiosInst.interceptors) {

@@ -1,5 +1,6 @@
 import { Lst, Model, Str, Val } from '../../index';
 import { HubNode } from '../../graph/GraphNode';
+import { type SpinalChildrenEvent } from '../childrenEvents';
 import type { AnySpinalRelation } from '../interfaces/AnySpinalRelation';
 import { RelationSearch } from '../interfaces/RelationSearch';
 import type { SpinalNodeFindOnePredicateFunc } from '../interfaces/SpinalNodeFindOnePredicateFunc';
@@ -180,6 +181,17 @@ declare class SpinalNode<T extends Model = any> extends HubNode {
      * @deprecated Use relationType is not used anymore, use hasRelations(relationNames) instead
      */
     hasRelations(relationNames: string[], relationType: string): boolean;
+    /**
+     * Calls back once per relation whose children changed in a round of the binds: the static ids of the children
+     * added and removed, by this program (local) or by another one, on both layouts (a node of the hub: the events of
+     * the connector, GraphNode.onChildren; a classic node: read from its relation models when one of them changed).
+     * With a relation name: that relation only. Gives the function that stops it.
+     * @param {string} relationName (optional) the relation followed
+     * @param {function} callback called with a SpinalChildrenEvent
+     * @returns {function} stops it
+     */
+    onChildren(callback: (event: SpinalChildrenEvent) => void): () => void;
+    onChildren(relationName: string, callback: (event: SpinalChildrenEvent) => void): () => void;
     /**
      * Returns all the relation names of the node.
      * @returns {string[]} The names of the relations of the node

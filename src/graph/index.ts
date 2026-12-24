@@ -39,4 +39,6 @@ export {
   type GraphChange,
   type ChildrenOptions,
   type ChildrenPage,
+  type ChildrenEvent,
+  type ParentsEvent,
 } from './GraphNode';

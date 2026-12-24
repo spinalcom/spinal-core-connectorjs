@@ -319,6 +319,46 @@ const scenarios = {
       notes: names(await building.getChildren('hasNote')), addedLayout: added.getLayout(), refused: refused.length };
   },
 
+  /** follows hasNote of the building (onChildren): the change of another program, then one of its own */
+  async watchNotes() {
+    const conn = spinalCore.connect(url);
+    const graph = await spinalCore.load(conn, PATH);
+    const spatial = (await graph.getChildren()).find((c) => name(c) === 'spatial');
+    const building = (await spatial.getChildren())[0];
+    await building.getChildren('hasNote');
+    const events = [];
+    const all = [];
+    const stop = building.onChildren('hasNote', (e) =>
+      events.push({ relation: e.relation, added: e.added, removed: e.removed, count: e.count, local: e.local, listed: e.listed, layout: e.layout }));
+    const stopAll = building.onChildren((e) => all.push(e.relation));
+    console.log('WATCHING');
+    const start = Date.now();
+    while (!events.some((e) => !e.local) && Date.now() - start < 30000) await sleep(20);
+    const mine = new SpinalNode('mine', 'note');
+    await building.addChild(mine, 'hasNote', 'Ref');
+    const refused = await flushed();
+    await sleep(500);
+    stop();
+    stopAll();
+    await building.removeChild(mine, 'hasNote', 'Ref');
+    await flushed();
+    await sleep(300);
+    return { events, all, mine: mine.getId().get(), refused: refused.length, layout: building.getLayout() };
+  },
+
+  /** adds a note to the building at arg.at */
+  async addNote() {
+    const conn = spinalCore.connect(url);
+    const graph = await spinalCore.load(conn, PATH);
+    const spatial = (await graph.getChildren()).find((c) => name(c) === 'spatial');
+    const building = (await spatial.getChildren())[0];
+    while (Date.now() < arg.at) await sleep(5);
+    const theirs = new SpinalNode('theirs', 'note');
+    await building.addChild(theirs, 'hasNote', 'Ref');
+    const refused = await flushed();
+    return { theirs: theirs.getId().get(), refused: refused.length };
+  },
+
   /** a node of arg.n children (PtrLst), alone at /__users__/admin/held */
   async heldBuild() {
     const conn = spinalCore.connect(url);

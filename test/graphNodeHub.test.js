@@ -759,4 +759,105 @@ describe('the nodes of a graph as models of a real hub', { skip, timeout: 900000
     ok((await other.ask('do', { changes: [['add', 'fifteen', 'r', ['fifteen-then']]] })).results, 'a change after');
     await converged(['fifteen'], all, 'a change after');
   });
+
+  // ---- onChildren / onParents with a real hub ----
+
+  /** the children told added (+1) and removed (-1) in a relation, by server id (a new node as new:<static id>) */
+  const sums = (events, relation, local) => {
+    const out = {};
+    for (const e of events) {
+      if (e.kind !== 'children' || e.relation !== relation || (local !== undefined && e.local !== local)) continue;
+      for (const id of e.added || []) out[id] = (out[id] || 0) + 1;
+      for (const id of e.removed || []) out[id] = (out[id] || 0) - 1;
+    }
+    for (const id of Object.keys(out)) if (out[id] === 0) delete out[id];
+    return out;
+  };
+  /** the static id of a node a program made, as it tells it before the hub gave it its id, or its server id */
+  const told = (hubState, name, events) => {
+    const id = hubState.nodes[name].id;
+    return events.some((e) => (e.added || []).concat(e.removed || []).includes(`new:${name}`)) ? `new:${name}` : String(id);
+  };
+
+  nodeIt('onChildren: a change of another program is told with its ids, one of this program once; past the list limit too; a refusal undone', async () => {
+    const writer = await seed('kids');
+    ok((await writer.ask('do', { changes: [['add', 'kids', 'r', ['kids-a', 'kids-b']], ['addNew', 'kids', 'big', LIST_MAX + 4, 'kids-big-']] })).results, 'at the start');
+    const reader = await follower('kids');
+    await reader.ask('hold', { name: 'kids', relation: 'r' });
+    const all = [writer, reader];
+    await converged(['kids'], all, 'at the start');
+    // (the ids of the children removed below: the hub frees a node no relation holds any more)
+    const first = await truth(['kids', 'kids-a', 'kids-big-0']);
+    for (const p of all) {
+      await p.ask('watch', { name: 'kids' });
+      await p.ask('watch', { name: 'kids-a', parents: true });
+    }
+    ok((await writer.ask('do', { changes: [['add', 'kids', 'r', ['kids-c']], ['remove', 'kids', 'r', ['kids-a']], ['add', 'kids', 'big', ['kids-big-x']], ['remove', 'kids', 'big', ['kids-big-0']]] })).results, 'the changes');
+    await converged(['kids'], all, 'after the changes');
+    const hubState = await truth(['kids-c', 'kids-big-x']);
+    const id = (name) => String((first.nodes[name] || hubState.nodes[name]).id);
+    const w = (await writer.ask('told', { name: 'kids' })).events;
+    const r = (await reader.ask('told', { name: 'kids' })).events;
+    // the reader: changes of another program, with the server ids, listed or not
+    assert.ok(r.every((e) => e.local === false), JSON.stringify(r));
+    assert.deepEqual(sums(r, 'r'), { [id('kids-c')]: 1, [id('kids-a')]: -1 }, JSON.stringify(r));
+    assert.deepEqual(sums(r, 'big'), { [id('kids-big-x')]: 1, [id('kids-big-0')]: -1 }, JSON.stringify(r));
+    const big = r.filter((e) => e.relation === 'big');
+    assert.ok(big.every((e) => e.listed === false && e.added !== undefined), 'past the limit: listed false, with the ids');
+    assert.equal(big[big.length - 1].count, LIST_MAX + 4);
+    const rel = r.filter((e) => e.relation === 'r');
+    assert.equal(rel[rel.length - 1].count, 2);
+    assert.ok(rel.some((e) => (e.addedStaticIds || []).includes('kids-c')), 'the static id of a listed child');
+    // the writer: its own changes, each told once, not again when the hub confirmed them
+    assert.ok(w.every((e) => e.local === true && !e.refused), JSON.stringify(w));
+    assert.deepEqual(sums(w, 'r'), { [told(hubState, 'kids-c', w)]: 1, [id('kids-a')]: -1 }, JSON.stringify(w));
+    assert.deepEqual(sums(w, 'big'), { [told(hubState, 'kids-big-x', w)]: 1, [id('kids-big-0')]: -1 }, JSON.stringify(w));
+    assert.equal(w.filter((e) => e.relation === 'r').length + w.filter((e) => e.relation === 'big').length <= 4, true, JSON.stringify(w));
+    // the parents of kids-a: it left r
+    for (const p of all) {
+      const ups = (await p.ask('told', { name: 'kids-a' })).events;
+      assert.deepEqual(ups.map((e) => [e.kind, e.relation, e.added, e.removed]), [['parents', 'r', [], [Number(id('kids'))]]], JSON.stringify(ups));
+      assert.equal(ups[0].local, p === writer);
+    }
+    // a child already in a relation that is not listed: the program cannot see it, the hub refuses, the event is undone
+    const before = r.length;
+    const one = (await truth(['kids-big-1'])).nodes['kids-big-1'].id;
+    const refused = await reader.ask('do', { changes: [['add', 'kids', 'big', [one]]] });
+    assert.equal(refused.results[0].error && refused.results[0].error.status, 1, JSON.stringify(refused.results));
+    await converged(['kids'], all, 'after the refusal');
+    const after = (await reader.ask('told', { name: 'kids' })).events.slice(before);
+    assert.deepEqual(after.map((e) => [e.relation, e.added, e.removed, e.local, e.refused]), [
+      ['big', [one], [], true, false],
+      ['big', [], [one], true, true],
+    ], JSON.stringify(after));
+    assert.equal((await writer.ask('told', { name: 'kids' })).events.length, w.length, 'nothing for the writer');
+  });
+
+  nodeIt('onChildren after a restart of the hub: the nodes sent whole again tell nothing, the changes after are told', async () => {
+    const writer = await seed('kidsr');
+    ok((await writer.ask('do', { changes: [['add', 'kidsr', 'r', ['kidsr-a', 'kidsr-b']], ['addNew', 'kidsr', 'big', LIST_MAX + 2, 'kidsr-big-']] })).results, 'before');
+    const reader = await follower('kidsr');
+    await reader.ask('hold', { name: 'kidsr', relation: 'r' });
+    const all = [writer, reader];
+    ok((await writer.ask('do', { changes: [['make', 'kidsr', 's']] })).results, 'followed');
+    const was = await converged(['kidsr'], all, 'before the restart');
+    for (const p of all) await p.ask('watch', { name: 'kidsr' });
+    await sleep(3500); // saved
+    await hub.stop();
+    await hub.start({}, hubArgs);
+    await sleep(1500);
+    const back = await converged(['kidsr'], all, 'after the restart');
+    assert.ok(back.states[1].stats.wholes > was.states[1].stats.wholes, 'the follower got its nodes whole');
+    await sleep(500);
+    for (const p of all) assert.deepEqual((await p.ask('told', { name: 'kidsr' })).events, [], 'no event: the same node');
+    ok((await reader.ask('do', { changes: [['add', 'kidsr', 'r', ['kidsr-after']], ['add', 'kidsr', 'big', ['kidsr-big-after']]] })).results, 'after');
+    const { hub: hubState } = await converged(['kidsr', 'kidsr-after', 'kidsr-big-after'], all, 'a change after the restart');
+    const w = (await writer.ask('told', { name: 'kidsr' })).events;
+    assert.deepEqual(sums(w, 'r'), { [hubState.nodes['kidsr-after'].id]: 1 }, JSON.stringify(w));
+    assert.deepEqual(sums(w, 'big'), { [hubState.nodes['kidsr-big-after'].id]: 1 }, JSON.stringify(w));
+    assert.ok(w.every((e) => !e.local));
+    const r = (await reader.ask('told', { name: 'kidsr' })).events;
+    assert.ok(r.every((e) => e.local), JSON.stringify(r));
+    assert.equal(r.length, 2, JSON.stringify(r));
+  });
 });

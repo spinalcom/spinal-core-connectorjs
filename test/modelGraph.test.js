@@ -300,3 +300,69 @@ describe('graphSettled while changes wait for the hub', () => {
     }
   });
 });
+
+for (const layout of ['classic', 'native']) {
+  describe(`SpinalNode.onChildren, ${layout} layout`, () => {
+    const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const plain = (e) => {
+      const out = { ...e };
+      delete out.node;
+      delete out.relationType;
+      delete out.addedServerIds;
+      delete out.removedServerIds;
+      return out;
+    };
+    it('the same call and the same events on both layouts: added, removed, relations made and removed, a filter, the stop', async () => {
+      setGraphLayout(layout);
+      try {
+        const parent = new SpinalNode('parent');
+        const [a, b, c] = [new SpinalNode('a'), new SpinalNode('b'), new SpinalNode('c')];
+        const [ia, ib, ic] = [a, b, c].map((n) => n.getId().get());
+        const events = [];
+        const stop = parent.onChildren((e) => events.push(e));
+        const only = [];
+        const stopOnly = parent.onChildren('hasB', (e) => only.push(e));
+        await parent.addChild(a, 'hasA', 'PtrLst');
+        await parent.addChild(b, 'hasB', 'LstPtr');
+        await sleep(20);
+        assert.deepEqual(events.map(plain), [
+          { relation: 'hasA', added: [ia], removed: [], count: 1, listed: true, local: true, created: true, layout },
+          { relation: 'hasB', added: [ib], removed: [], count: 1, listed: true, local: true, created: true, layout },
+        ]);
+        assert.equal(events[0].node, parent);
+        assert.equal(events[1].relationType, layout === 'classic' ? 'LstPtr' : 'PtrLst');
+        if (layout === 'native') assert.equal(events[0].addedServerIds[0], a, 'a node the hub has not given an id yet');
+        // in one round: added to one relation, removed from another
+        await parent.addChild(c, 'hasA', 'PtrLst');
+        await parent.removeChild(a, 'hasA', 'PtrLst');
+        await parent.removeChild(b, 'hasB', 'LstPtr');
+        await sleep(20);
+        assert.deepEqual(events.slice(2).map(plain), [
+          { relation: 'hasA', added: [ic], removed: [ia], count: 1, listed: true, local: true, layout },
+          { relation: 'hasB', added: [], removed: [ib], count: 0, listed: true, local: true, layout },
+        ]);
+        await parent.removeRelation('hasA', 'PtrLst');
+        await sleep(20);
+        assert.deepEqual(plain(events[4]), { relation: 'hasA', added: [], removed: [ic], count: 0, listed: true, local: true, deleted: true, layout });
+        assert.deepEqual(only.map((e) => e.relation), ['hasB', 'hasB'], 'the filter');
+        stop();
+        stopOnly();
+        await parent.addChild(new SpinalNode('d'), 'hasA', 'PtrLst');
+        await sleep(20);
+        assert.equal(events.length, 5, 'stopped');
+        if (layout === 'classic') {
+          // the hub changed it (another program): local false
+          const seen = [];
+          const stopSeen = parent.onChildren((e) => seen.push(e));
+          FileSystem._apply_from_hub(() => parent._getRelation('hasA').children.info.ids.push('from-hub'));
+          await sleep(20);
+          assert.deepEqual(seen.map(plain), [{ relation: 'hasA', added: ['from-hub'], removed: [], count: 2, listed: true, local: false, layout }]);
+          stopSeen();
+          assert.ok(!Object.prototype.hasOwnProperty.call(parent.children, '_signal_change'), 'nothing left on the models');
+        }
+      } finally {
+        setGraphLayout('auto');
+      }
+    });
+  });
+}

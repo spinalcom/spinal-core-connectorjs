@@ -34,6 +34,7 @@ import { HubNode } from '../../graph/GraphNode';
 import { _testHooks, eventEmitter, graphLayout, hubIsNative } from '../layout';
 import * as native from './NativeNode';
 import { isNative } from './NativeNode';
+import { watchChildren, type SpinalChildrenEvent } from '../childrenEvents';
 import {
   ADD_CHILD_EVENT,
   ADD_CHILD_IN_CONTEXT_EVENT,
@@ -526,6 +527,21 @@ class SpinalNode<T extends Model = any> extends HubNode {
       }
     }
     return true;
+  }
+
+  /**
+   * Calls back once per relation whose children changed in a round of the binds: the static ids of the children
+   * added and removed, by this program (local) or by another one, on both layouts (a node of the hub: the events of
+   * the connector, GraphNode.onChildren; a classic node: read from its relation models when one of them changed).
+   * With a relation name: that relation only. Gives the function that stops it.
+   * @param {string} relationName (optional) the relation followed
+   * @param {function} callback called with a SpinalChildrenEvent
+   * @returns {function} stops it
+   */
+  onChildren(callback: (event: SpinalChildrenEvent) => void): () => void;
+  onChildren(relationName: string, callback: (event: SpinalChildrenEvent) => void): () => void;
+  onChildren(a: string | ((event: SpinalChildrenEvent) => void), b?: (event: SpinalChildrenEvent) => void): () => void {
+    return watchChildren(this, a, b);
   }
 
   /**
