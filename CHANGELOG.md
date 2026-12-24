@@ -9,9 +9,11 @@
   session: it stayed as it was when the first connection closed (`/etc/Status` frozen at `elapsed_time` 0 after a
   restart and a second connect; any model, with or without a restart of the hub). Now another open connection to the
   same hub loads them back at once; with none, the next connection to that hub does once its session is open, as after
-  a restart of the hub (state `resyncing`, then `connected`; `lastResync` filled). A program that used several hubs
-  (another url) loads nothing back on its own and says so once. The automatic reconnection of one connection was not
-  affected (it already loaded every model back).
+  a restart of the hub (state `resyncing`, then `connected`; `lastResync` filled). Only a connection that sent
+  something besides opening its session (a load, a change, any command) hands them over: one that only opened a
+  session and closed hands nothing over. A program that used several hubs (another url) loads nothing back on its own
+  and says so once. The automatic reconnection of one connection was not affected (it already loaded every model
+  back).
 - Tests: `test/staleModels.test.js` (a real hub: the reconnection, a second connection with and without a restart,
   two connections), `test/modelsLeft.test.js` (no hub); the todo of `test/timeseriesReducedHub.test.js` (the counters
   after a restart) removed: it passes.
