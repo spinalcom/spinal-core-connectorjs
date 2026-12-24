@@ -42,6 +42,18 @@ const LIST_ASK_AGAIN = 5000;
 const LIST_ASK_TRIES = 6;
 const NO_SESSION = -2;
 const OPENING_SESSION = -1;
+/**
+ * the models in memory are followed by no open connection since the last connection to the hub closed: the next
+ * connection to it that opens a session loads them back (HubConnection.handOver)
+ */
+let modelsLeftBy;
+/**
+ * the hubs (their url) the program made a connection to. The table of the models in memory is one for the program, by
+ * server id, whatever the hub: with several hubs, nothing is loaded back on its own (the ids of one hub sent to
+ * another may name other models there), as before 2026-12-24
+ */
+const hubsUsed = new Set();
+let severalHubsSaid = false;
 // http errors in a row before the hub is asked whether it still knows the session
 const MAX_HTTP_ERRORS = 3;
 // http errors for this long while the hub cannot be asked (a proxy answers its own errors to every request): the
@@ -139,6 +151,13 @@ class HubConnection {
          * them (the state of a load, the state the restarted hub had)
          */
         this.pollFrom = undefined;
+        /** the long poll on its way, with the tick it protects from (see pollChannel), null when none is */
+        this.pollOut = null;
+        /**
+         * the models in memory are loaded back through this connection once it can (see handOver): another connection to
+         * the same hub, which followed some of them, closed
+         */
+        this.loadBackWanted = false;
         // the hub refused a binary or JSON request (a hub before 4.4.0 after a restart...) : text until a new session
         this.commandsRefused = false;
         // the states the recently changed models had, see Tracked
@@ -177,9 +196,16 @@ class HubConnection {
         this.listsAskedAgain = 0;
         const url = (0, getUrlPath_1.getUrlPath)(fs._protocol, fs._url, fs._port);
         this.hubUrl = url.slice(0, url.length - FileSystem_1.FileSystem.url_com.length);
+        hubsUsed.add(this.hubUrl);
         if (isOpenSession(fs._session_num)) {
             this.state = 'connected';
             this.sessionsOpened = 1;
+            // once the FileSystem holds this connection (it is built in its constructor)
+            if (this.modelsLeft())
+                queueMicrotask(() => {
+                    if (!this.closed && !this.resyncing && !this.reopening)
+                        void this.resync(this.generation, 'left');
+                });
         }
     }
     getStatus() {
@@ -441,6 +467,50 @@ class HubConnection {
         this.held.clear();
         this.tracked.clear();
         this.setState('closed');
+        HubConnection.handOver(this);
+    }
+    /**
+     * A connection closes (close(), or it gave up). The models it loaded stay in memory: FileSystem._models is one table
+     * for the whole program, a load by pointer or by id (load_ptr, load_ptrs, File.load, spinalCore.load) of a model
+     * in it gives it without asking the hub. The hub sends their changes to no session anymore: they would stay as they
+     * were when it closed (/etc/Status frozen after a second connect, 2026-12-24). Another open connection to the same
+     * hub loads them back now; with none, the next connection to this hub that opens a session does, as after a restart
+     * of the hub. A connection to another hub does not: its server ids are not those of the models in memory.
+     */
+    static handOver(closing) {
+        // a connection that never opened a session followed nothing, unless the models were handed to it
+        if (closing.sessionsOpened === 0 && !closing.loadBackWanted)
+            return;
+        for (const other of FileSystem_1.FileSystem._open_hubs()) {
+            if (other === closing || other.closed || other.hubUrl !== closing.hubUrl)
+                continue;
+            other.followModelsLeft();
+            return;
+        }
+        modelsLeftBy = closing.hubUrl;
+    }
+    /** the models in memory are to be loaded back through this connection (handOver) */
+    modelsLeft() {
+        if (!(this.loadBackWanted || modelsLeftBy === this.hubUrl) || FileSystem_1.FileSystem._models.count() === 0)
+            return false;
+        if (hubsUsed.size === 1)
+            return true;
+        if (!severalHubsSaid) {
+            severalHubsSaid = true;
+            console.warn(`[hub] a connection to ${this.hubUrl} closed: the models it loaded are kept in memory, the hub does not send their changes anymore. Not loaded back on their own: this program used several hubs (${[...hubsUsed].join(', ')}), whose models share one table by server id. Load them again through an open connection.`);
+        }
+        return false;
+    }
+    /** another connection to this hub closed (handOver): its models are loaded back through this one */
+    followModelsLeft() {
+        this.loadBackWanted = true;
+        if (!this.modelsLeft())
+            return;
+        // a session being opened loads them back once open; a resync on its way does it again once done (it may have
+        // collected the models in memory before the other connection loaded its last ones)
+        if (this.resyncing || this.reopening || !isOpenSession(this.fs._session_num))
+            return;
+        void this.resync(this.generation, 'left');
     }
     /**
      * Sends the queued commands and the changes written for this request, and keeps them when the hub does
@@ -606,7 +676,11 @@ class HubConnection {
             console.log(`[hub] connected to ${this.hubUrl}, ${seconds(Date.now() - this.since)} after the first attempt`);
         }
         this.sessionOpened();
-        this.setState('connected');
+        // models in memory a closed connection to this hub had loaded: followed again (handOver)
+        if (this.modelsLeft())
+            void this.resync(this.generation, 'left');
+        else
+            this.setState('connected');
     }
     /**
      * Resolves with the next push of the hub, retrying for as long as needed.
@@ -621,8 +695,9 @@ class HubConnection {
             const session = this.fs._session_num;
             // while resyncing, a push may bring loaded models: the hub writes it after this poll left, so with the changes of
             // every request answered before; a local change made since may be newer than what it brings, kept
-            const protectFrom = this.resyncing ? this.ackedTick : undefined;
-            this.pollFrom = protectFrom;
+            const poll = { from: this.resyncing ? this.ackedTick : undefined };
+            this.pollFrom = poll.from;
+            this.pollOut = poll;
             try {
                 // the first long poll of a session confirms 0 (nothing received yet) to a hub that numbers its answers
                 this.nextPollAck =
@@ -634,10 +709,15 @@ class HubConnection {
                     this.hubNumbersPolls = true;
                     this.pollAck = { session, number };
                 }
+                if (this.pollOut === poll)
+                    this.pollOut = null;
                 this.onHubAnswered();
-                return { data, afterEval: () => this.protectLocal(protectFrom) };
+                // (poll.from: set by a resync started on this session while it was on its way)
+                return { data, afterEval: () => this.protectLocal(poll.from) };
             }
             catch (error) {
+                if (this.pollOut === poll)
+                    this.pollOut = null;
                 // the session was replaced while waiting, poll with the new one
                 if (session !== this.fs._session_num)
                     continue;
@@ -1272,13 +1352,25 @@ class HubConnection {
      * answers with their current state, applied to the instances already in
      * memory, and sends their changes again from then on.
      */
-    async resync(generation) {
+    async resync(generation, why = 'restart') {
         const startedAt = Date.now();
         this.resyncing = true;
         this.ackedTick = 0;
+        // every model in memory is loaded back: those a closed connection to this hub left too (handOver)
+        this.loadBackWanted = false;
+        if (modelsLeftBy === this.hubUrl)
+            modelsLeftBy = undefined;
+        // a long poll on its way (a session already open: models left by a connection that closed) may bring the state of
+        // the loads below: it protects every change made from now on, as the polls that leave while resyncing
+        if (this.pollOut !== null && this.pollOut.from === undefined) {
+            this.pollOut.from = 0;
+            this.pollFrom = 0;
+        }
         this.setState('resyncing');
         const roots = collectRoots();
-        console.log(`[hub] loading back ${roots.length} models to follow their changes again...`);
+        console.log(why === 'left'
+            ? `[hub] loading back ${roots.length} models in memory that a closed connection to this hub had loaded, to follow their changes...`
+            : `[hub] loading back ${roots.length} models to follow their changes again...`);
         const mode = FileSystem_1.FileSystem.resync_hashes;
         const check = mode !== 'off' ? new ResyncCheck_1.ResyncCheck(FileSystem_1.FileSystem.resync_hash_branch, mode, this.fs._hub_has('resync-chunks')) : null;
         if (check && !this.fs._hub_has_resync_hashes())
@@ -1333,8 +1425,16 @@ class HubConnection {
         const gone = missing.length
             ? `, ${missing.length} no longer exist on the hub (${missing.slice(0, 5).join(', ')}${missing.length > 5 ? ', ...' : ''})`
             : '';
-        console.log(`[hub] back in sync, ${seconds(Date.now() - this.lostAt)} after losing the hub: ${roots.length} models loaded back in ${seconds(Date.now() - startedAt)}${gone}`);
-        this.lostAt = 0;
+        if (why === 'left') {
+            console.log(`[hub] the models in memory follow the hub: ${roots.length} loaded back in ${seconds(Date.now() - startedAt)}${gone}`);
+        }
+        else {
+            console.log(`[hub] back in sync, ${seconds(Date.now() - this.lostAt)} after losing the hub: ${roots.length} models loaded back in ${seconds(Date.now() - startedAt)}${gone}`);
+            this.lostAt = 0;
+        }
+        // another connection to this hub closed meanwhile (handOver)
+        if (!this.closed && this.modelsLeft())
+            void this.resync(this.generation, 'left');
     }
     /** resolves, for each id, with false when the hub does not know it anymore */
     loadBack(ids) {

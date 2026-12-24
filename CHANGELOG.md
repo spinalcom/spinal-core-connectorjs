@@ -1,6 +1,20 @@
 # Changelog
 
-## Not released (opt/settled, opt/kidscb, opt/ts7-conn-alpha, opt/tls-conn-alpha)
+## Not released (opt/settled, opt/kidscb, opt/ts7-conn-alpha, opt/tls-conn-alpha, opt/stale-alpha)
+
+- **A new connection (or the one left open) follows the models a closed connection loaded.** The models are kept in
+  one table for the program, by server id. After `close()` (or a connection that gave up) and a new
+  `spinalCore.connect` to the same hub, a model reached through a pointer (`File.load`, `Ptr.load`, `load_ptr`,
+  `load_ptrs`, so `spinalCore.load` too) was given from memory without asking the hub, which sent its changes to no
+  session: it stayed as it was when the first connection closed (`/etc/Status` frozen at `elapsed_time` 0 after a
+  restart and a second connect; any model, with or without a restart of the hub). Now another open connection to the
+  same hub loads them back at once; with none, the next connection to that hub does once its session is open, as after
+  a restart of the hub (state `resyncing`, then `connected`; `lastResync` filled). A program that used several hubs
+  (another url) loads nothing back on its own and says so once. The automatic reconnection of one connection was not
+  affected (it already loaded every model back).
+- Tests: `test/staleModels.test.js` (a real hub: the reconnection, a second connection with and without a restart,
+  two connections), `test/modelsLeft.test.js` (no hub); the todo of `test/timeseriesReducedHub.test.js` (the counters
+  after a restart) removed: it passes.
 
 - **The long retention of the time series** (SpinalHub 4.8.0 alpha naming `timeseries-batch`: buckets past 31 days,
   the rule of a series, B). See the README, "Time series kept for long by the hub".

@@ -280,13 +280,10 @@ describe('the reduced past through the connector, with a real hub and its test c
     assert.equal((await series.number.info()).lastRefusal, 6);
   });
 
-  // todo: SpinalHub 982c8a4 does not refresh /etc/Status after a rewrite by the backup button and a restart (seen
-  // 2026-12-24: elapsed_time and counters stay as the dump had them, for a fresh connection too), which is what the
-  // before() of this file does; the counters are checked on a hub without a restart in timeseriesLongHub.test.js
-  it('the counters of the hub: the reducer, its passes and segments', {
-    timeout: 150000,
-    todo: 'SpinalHub 982c8a4: /etc/Status not refreshed after a rewrite by the backup button and a restart',
-  }, async (t) => {
+  // the before() of this file loads /etc/Status through a first connection (the backup button), closes it, restarts the
+  // hub and connects again: /etc/Status stayed as the first connection had it (the connector gave the model in memory
+  // without asking the hub, which followed it for no session: fixed 2026-12-24, staleModels.test.js)
+  it('the counters of the hub: the reducer, its passes and segments', { timeout: 150000 }, async (t) => {
     if (!stage2) return t.skip('the hub has no long retention');
     // the hub refreshes its counters at its rounds: a change a second keeps them going
     const tick = new Model({ n: 0 });
