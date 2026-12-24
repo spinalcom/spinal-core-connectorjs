@@ -503,6 +503,56 @@ layouts: `relation.getChildren()` and `relation.getChildrenGen()` with no argume
 offset is 0, not reversed); `relation.getChildrenInContext(context)` and `node.browseAnClassifyByType(names)` (the old
 name of `browseAndClassifyByType`) are there again.
 
+## Time series kept for long by the hub (not released, SpinalHub 4.8.0 alpha with "timeseries-batch")
+
+A hub of the long retention (stage 2) keeps every value of a series for 31 days, then reduces the past: numbers to
+buckets of 15 minutes up to a year, then of an hour; booleans and texts to their changes. The `TimeSeries` model reads
+and writes that past; nothing changes for a program that does not call the calls below.
+
+- **Reads that say what they give.** `range()` still gives the points the hub answers, same types; on a range that
+  reaches reduced days its page carries `reduced` (the widest bucket in ms, or -1 for kept changes), asked in the
+  same request (`TimeSeries.say_reduced = false` turns it off). Nothing set: every value is as it came. `rangeGen`
+  yields the same points (one per bucket over reduced days): `reducedSpans()` says where.
+  `read(start, end, { resolution, step })` gives `{ values, rows, reduced }`: the values where the hub has them, the
+  buckets (`{ start, width, count, min, max, first, last, mean }`) where it reduced, and the reduced parts
+  (`{ from, to, width, form: 'buckets' | 'changes' | 'unknown' }`). `resolution: 'raw'` gives the values at full
+  resolution only, `'buckets'` rows over the whole range (`step`: their width, `'15m'`, `'1h'`, `900000`...).
+  `rows()` / `rowsGen()` read the rows themselves, `reducedSpans()` and `reducedWidth()` the parts.
+
+  ```js
+  const { values, rows, reduced } = await ts.read(Date.now() - 90 * 86400000, Date.now());
+  for (const r of rows) chart.bar(r.start, r.width, r.min, r.max, r.mean);
+  ```
+
+  Booleans and texts kept as their changes give those changes as values, at their dates. A form of reduced part the
+  connector does not know yet comes as `form: 'unknown'` with its width, its points left out of `values`.
+- **The rule of a series**: `getRule()`, `setRule({ fullDays, width1, until1Days, width2, sealHours, neverReduced })`,
+  `clearRule()`. Checked here (`RangeError`), then by the hub against its limits: the promise resolves once the hub
+  follows the rule, rejects with a `TimeSeriesError` `'rule-refused'` when it refused it (the series keeps its rule).
+
+  ```js
+  await fastSeries.setRule({ fullDays: 1, width1: '1m' }); // a day of full resolution, then 1-minute buckets
+  ```
+- **Values of many series at once**: `TimeSeries.addMany([{ series, values }, ...])` sends one command B (at most
+  20,000 values and 5,000 series a command, the commands one after the other) and resolves with one result per item:
+  `{ series, taken, refused, code, reason, error? }`, `reason` one of `'taken'`, `'unknown-series'`, `'malformed'`,
+  `'wrong-kind'`, `'over-rate'`, `'over-disk-budget'`, `'reduced-day'`. The values a series has waiting from `add` /
+  `insert` go first; a change of the hub's connection holds the command as any other.
+
+  ```js
+  const results = await TimeSeries.addMany(points.map((p) => ({ series: p.ts, values: p.values })));
+  for (const r of results) if (r.error) log.warn(r.error.message);
+  ```
+
+  `add` and `insert` are unchanged (one command V or W a series). `TimeSeries.batch_adds = true` (opt-in) sends what
+  they queue as B too, the refusals to `TimeSeries.on_add_refused`.
+- **Counters**: `ts.info()` (the rule followed, values added and refused, values a second, the last refusal, segments
+  by width) and `TimeSeries.hubCounters()` (the `timeseries` counters of /etc/Status, written once a minute: adds and
+  refusals, the reducer, the budgets, the warnings; `null` until written).
+- **Older hubs** (4.8.0 alpha before stage 2, 4.7.x, 4.5.x, 4.2.x): every call above rejects at once with a
+  `TimeSeriesNotSupportedError` (`code: 'unsupported'`, the hub version in the message), decided from the features the
+  hub names (once its version is known); nothing is sent. `TimeSeries.hasLongRetention()` says it beforehand.
+
 ## Models in memory
 
 A program keeps every model it loaded from the hub. Since 2.5.27 it can keep

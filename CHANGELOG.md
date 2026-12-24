@@ -1,5 +1,27 @@
 # Changelog
 
+## Not released (opt/ts7-conn-alpha)
+
+- **The long retention of the time series** (SpinalHub 4.8.0 alpha naming `timeseries-batch`: buckets past 31 days,
+  the rule of a series, B). See the README, "Time series kept for long by the hub".
+  - `TimeSeries.range()` page: optional `reduced` (the widest bucket of the range, -1 for kept changes), asked with
+    `G r` in the same request on such a hub only (`TimeSeries.say_reduced`); the values and types as before.
+  - `read(start, end, { resolution: 'auto' | 'raw' | 'buckets', step })` → `{ values, rows, reduced }`; `rows()`,
+    `rowsGen()` (Q flag 16 with a step: binary code 35), `reducedSpans()` (GET /ts/<id>?figures=r), `reducedWidth()`.
+  - `getRule()`, `setRule(rule)`, `clearRule()` (the fifth word of C, read back from GET /ts/<id>?info=1; refused:
+    `TimeSeriesError` `'rule-refused'`), `info()`.
+  - `TimeSeries.addMany(items, { timeout })`: command B (text, JSON, binary code 34), results per item with typed
+    reasons and errors; chunks of 20,000 values / 5,000 series. `TimeSeries.batch_adds` (off by default) and
+    `TimeSeries.on_add_refused` for the single adds.
+  - `TimeSeries.hubCounters()`: the `timeseries` counters of /etc/Status, typed (`TimeSeriesHubCounters`).
+  - Older hubs: `TimeSeriesNotSupportedError` (code `'unsupported'`) from every new call, nothing sent;
+    `TimeSeries.hasLongRetention()`.
+  - Types and helpers exported: `TimeSeriesRow`, `TimeSeriesRead`, `TimeSeriesReducedSpan`, `TimeSeriesRule`,
+    `TimeSeriesInfo`, `TimeSeriesAddResult`, `TimeSeriesError`, ... (`src/Models/TimeSeriesLong.ts`).
+- Tests: `test/timeseriesLong.test.js` (no hub), `test/timeseriesLongHub.test.js` (a hub of stage 2, or the typed
+  refusals on an older one), `test/timeseriesReducedHub.test.js` (the reduced past read back against what was sent,
+  the hub's test clock).
+
 ## Not released (opt/settled, opt/kidscb)
 
 - **`graphSettled()` returns at once when the program has no connection** (none opened yet, or every one closed:

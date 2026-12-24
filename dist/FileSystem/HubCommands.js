@@ -23,7 +23,7 @@
  * <http://resources.spinalcom.com/licenses.pdf>.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.CommandWriter = void 0;
+exports.CommandWriter = exports.batchTextSeries = void 0;
 exports.encodeName = encodeName;
 exports.nodeCommandText = nodeCommandText;
 exports.parseNodeCommand = parseNodeCommand;
@@ -31,12 +31,19 @@ exports.encodeValue = encodeValue;
 exports.binaryToText = binaryToText;
 const CODE = { s: 1, S: 2, U: 3, E: 4, l: 5, L: 6, r: 7, R: 8, T: 9, h: 10, N: 11, Z: 30 };
 // arguments of the text commands, in order : n a number, s a word (as for the hub)
-const ARGS = { F: 'nns', V: 'ns', W: 'ns', Q: 'nns', G: 'nns', C: 'ns', N: 'ns', L: 'ns', U: 'ns', R: 'ns', T: 'ns', l: 'nn', r: 'nn', h: 'nnss', H: 'nns', s: 's', S: 'n', Z: 'n', K: 'ns', M: 'nns', J: 'nns', E: '' };
+const ARGS = { F: 'nns', V: 'ns', W: 'ns', B: 'ns', Q: 'nns', G: 'nns', C: 'ns', N: 'ns', L: 'ns', U: 'ns', R: 'ns', T: 'ns', l: 'nn', r: 'nn', h: 'nnss', H: 'nns', s: 's', S: 'n', Z: 'n', K: 'ns', M: 'nns', J: 'nns', E: '' };
 // the binary kind of each change of K, and its fields: r a relation, i one id, n ids
 const NODE_KINDS = {
     i: [1, 'i'], e: [2, 'i'], a: [3, 'rin'], x: [4, 'rn'], r: [5, 'r'], m: [6, 'ri'], c: [7, 'n'], d: [8, 'n'], C: [9, 'rn'], D: [10, 'rn'], g: [11, ''],
 };
 const NODE_LETTERS = ' ieaxrmcdCDg';
+/**
+ * The series of texts in a command B (values of several time series, SpinalHub stage 2 of the long retention): its
+ * text form says the values only, the hub reads them by the kind of each series; the binary form (34) says it per
+ * series (flags 1: texts). Set by the TimeSeries model for its callback before the command is sent, removed with the
+ * answer. A command B with no entry here: a series whose values are not all numbers is sent as texts.
+ */
+exports.batchTextSeries = new Map();
 /** a relation name or a static id in a text command: URL-encoded (a half of a surrogate pair as U+FFFD) */
 function encodeName(name) {
     try {
@@ -602,9 +609,44 @@ function binaryCommand(out, cmd) {
         out.str(decodeURIComponent(cmd[3]));
         return;
     }
+    if (letter === 'B') {
+        // values of several time series (SpinalHub stage 2): 34 cb n (id flags m (date value | date text)xm)xn, flags 1:
+        // texts; the text form "<id>=<date>:<value>,...;<id>=..." (texts URL-encoded)
+        const texts = exports.batchTextSeries.get(cmd[1]);
+        const items = cmd[2] === '' ? [] : String(cmd[2]).split(';');
+        out.u8(34);
+        out.uv(cmd[1]);
+        out.uv(items.length);
+        for (const item of items) {
+            const eq = item.indexOf('=');
+            if (eq <= 0 || !/^\d{1,16}$/.test(item.slice(0, eq)))
+                throw new Error('bad series in command B');
+            const id = Number(item.slice(0, eq));
+            const pairs = item.length === eq + 1 ? [] : item.slice(eq + 1).split(',');
+            const values = pairs.map((p) => {
+                const k = p.indexOf(':');
+                if (k < 0)
+                    throw new Error('bad value in command B');
+                return [Number(p.slice(0, k)), p.slice(k + 1)];
+            });
+            const isText = texts !== undefined ? texts.has(id) : values.some(([, v]) => v === '' || (isNaN(Number(v)) && v !== 'NaN'));
+            out.uv(id);
+            out.u8(isText ? 1 : 0);
+            out.uv(values.length);
+            for (const [d, v] of values) {
+                out.f64(d);
+                if (isText)
+                    out.str(decodeURIComponent(v));
+                else
+                    out.f64(Number(v));
+            }
+        }
+        return;
+    }
     if (letter === 'V' || letter === 'Q' || letter === 'G') {
         // time series (SpinalHub docs/feature-timeseries.md): V 24 id n (date value)xn, Q 25 cb id start end flags limit,
-        // G 26 cb id start end letters
+        // G 26 cb id start end letters; Q with a fifth word (the width of the rows of flag 16, SpinalHub stage 2): 35, as
+        // 25 with step:f64 after limit
         if (letter === 'V') {
             const pairs = cmd[2] === '' ? [] : String(cmd[2]).split(',');
             out.u8(24);
@@ -620,9 +662,10 @@ function binaryCommand(out, cmd) {
             return;
         }
         const parts = String(cmd[3]).split(',');
-        if (parts.length !== (letter === 'Q' ? 4 : 3))
+        const withStep = letter === 'Q' && parts.length === 5;
+        if (parts.length !== (letter === 'Q' ? 4 : 3) && !withStep)
             throw new Error(`bad arguments in command ${letter}`);
-        out.u8(letter === 'Q' ? 25 : 26);
+        out.u8(withStep ? 35 : letter === 'Q' ? 25 : 26);
         out.uv(cmd[1]);
         out.uv(cmd[2]);
         out.f64(Number(parts[0]));
@@ -630,6 +673,8 @@ function binaryCommand(out, cmd) {
         if (letter === 'Q') {
             out.uv(Number(parts[2]));
             out.uv(Number(parts[3]));
+            if (withStep)
+                out.f64(Number(parts[4]));
         }
         else
             out.str(parts[2]);

@@ -20,6 +20,13 @@ export interface NodeCommand {
     id?: number;
     ids?: number[];
 }
+/**
+ * The series of texts in a command B (values of several time series, SpinalHub stage 2 of the long retention): its
+ * text form says the values only, the hub reads them by the kind of each series; the binary form (34) says it per
+ * series (flags 1: texts). Set by the TimeSeries model for its callback before the command is sent, removed with the
+ * answer. A command B with no entry here: a series whose values are not all numbers is sent as texts.
+ */
+export declare const batchTextSeries: Map<number, Set<number>>;
 /** a relation name or a static id in a text command: URL-encoded (a half of a surrogate pair as U+FFFD) */
 export declare function encodeName(name: string): string;
 /** the change of a K as in the text: "a,<relation>,<context>,<child>,..." */
