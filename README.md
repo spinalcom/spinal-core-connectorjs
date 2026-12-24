@@ -47,6 +47,14 @@ session of a program. The connection keeps going instead of giving up
 - a restarting hub drops the changes it acknowledged during its last seconds :
   the connection sends again the ones the program made during the last
   `replay_window` before the hub stopped answering.
+- **a connection closed** (`close()`, or one that gave up) : the models it
+  loaded stay in memory (one table for the program, by server id; a load by
+  pointer gives them from there). Another open connection to the same hub loads
+  them back at once; with none, the next `spinalCore.connect` to that hub does
+  once its session is open (state `resyncing`, as after a restart of the hub).
+  Before 2.7.10 + opt/stale-beta they stayed as they were when the connection closed. A
+  program that used several hubs (another url) loads nothing back on its own:
+  load the models again through an open connection.
 
 The `[hub]` lines of the logs follow it, and `getConnectionStatus()` gives its
 state (`connecting`, `connected`, `disconnected`, `reconnecting`, `resyncing`,

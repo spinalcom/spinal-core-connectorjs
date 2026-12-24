@@ -67,6 +67,13 @@ export declare class HubConnection {
      * them (the state of a load, the state the restarted hub had)
      */
     private pollFrom;
+    /** the long poll on its way, with the tick it protects from (see pollChannel), null when none is */
+    private pollOut;
+    /**
+     * the models in memory are loaded back through this connection once it can (see handOver): another connection to
+     * the same hub, which followed some of them, closed
+     */
+    private loadBackWanted;
     private commandsRefused;
     private readonly tracked;
     private readonly held;
@@ -128,6 +135,19 @@ export declare class HubConnection {
     notePushed(id: number): void;
     /** no request leaves anymore and the long poll never resolves */
     close(): void;
+    /**
+     * A connection closes (close(), or it gave up). The models it loaded stay in memory: FileSystem._models is one table
+     * for the whole program, a load by pointer or by id (load_ptr, File.load, spinalCore.load) of a model in it gives it
+     * without asking the hub. The hub sends their changes to no session anymore: they would stay as they were when it
+     * closed (/etc/Status frozen after a second connect, 2026-12-24). Another open connection to the same hub loads them
+     * back now; with none, the next connection to this hub that opens a session does, as after a restart of the hub. A
+     * connection to another hub does not: its server ids are not those of the models in memory.
+     */
+    private static handOver;
+    /** the models in memory are to be loaded back through this connection (handOver) */
+    private modelsLeft;
+    /** another connection to this hub closed (handOver): its models are loaded back through this one */
+    private followModelsLeft;
     /**
      * Sends the queued commands and the changes written for this request, and keeps them when the hub does
      * not take them.

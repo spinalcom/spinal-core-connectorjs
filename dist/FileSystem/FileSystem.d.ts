@@ -838,6 +838,8 @@ export declare class FileSystem {
      * @memberof FileSystem
      */
     private static _onConnectionError;
+    /** the connections of the FileSystems not closed (HubConnection.handOver) */
+    static _open_hubs(): HubConnection[];
     /**
      * get the first running inst
      * @static

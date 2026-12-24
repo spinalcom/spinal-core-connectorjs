@@ -1,5 +1,18 @@
 # Changelog
 
+## Not released (opt/stale-beta)
+
+- **A new connection (or the one left open) follows the models a closed connection loaded.** The models are kept in
+  one table for the program, by server id. After `close()` (or a connection that gave up) and a new
+  `spinalCore.connect` to the same hub, a model reached through a pointer (`File.load`, `Ptr.load`, `load_ptr`, so
+  `spinalCore.load` too) was given from memory without asking the hub, which sent its changes to no session: it stayed
+  as it was when the first connection closed (`/etc/Status` frozen after a restart and a second connect; any model,
+  with or without a restart of the hub). Now another open connection to the same hub loads them back at once; with
+  none, the next connection to that hub does once its session is open, as after a restart of the hub (state
+  `resyncing`, then `connected`; `lastResync` filled). A program that used several hubs (another url) loads nothing
+  back on its own and says so once. The automatic reconnection of one connection was not affected.
+- Tests: `test/staleModels.test.js` (a real hub), `test/modelsLeft.test.js` (no hub).
+
 ## 2.7.10 (2026-12-23)
 
 - **A change made while the models are loaded back after a restart of the hub is no longer undone in the program.**
