@@ -156,7 +156,8 @@ describe('client certificates (mTLS) with a hub requiring one', { skip, timeout:
       const conn = connect();
       const m = new Model({ v: 'env' });
       await store(conn, m, 'mtls-env');
-      assert.equal(conn.getConnectionStatus().state, 'connected');
+      // (the connection before this one closed after following models: this one loads them again first, 'resyncing')
+      assert.ok(await until(() => conn.getConnectionStatus().state === 'connected', 10000), conn.getConnectionStatus().state);
       conn.close();
     } finally {
       for (const name of ['SPINAL_TLS_CERT', 'SPINAL_TLS_KEY', 'SPINAL_TLS_CA']) delete process.env[name];
