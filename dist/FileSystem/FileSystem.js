@@ -834,6 +834,16 @@ class FileSystem {
             FileSystem.popup.setMsg(msg);
         }
     }
+    /** the connections of the FileSystems not closed (HubConnection.handOver) */
+    static _open_hubs() {
+        const hubs = [];
+        for (const k in FileSystem._insts) {
+            const hub = FileSystem._insts[k]._hub;
+            if (hub)
+                hubs.push(hub);
+        }
+        return hubs;
+    }
     /**
      * get the first running inst
      * @static
