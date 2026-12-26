@@ -16,13 +16,14 @@ export declare class spinalCore {
     static version: string;
     /**
      * @static
-     * @param {(URL | string)} options
+     * @param {(URL | string | (URL | string)[])} options the address of the hub with the account, or the ones of the hubs
+     * of a pair (Node): the account is read in the first one. With one address, SPINAL_HUBS gives the others
      * @param {string} [accessToken]
      * @param {IConnectOptions} [settings] tls : the client certificate (Node)
      * @return {*}  {FileSystem}
      * @memberof spinalCore
      */
-    static connect(options: URL | string, accessToken?: string, settings?: IConnectOptions): FileSystem;
+    static connect(options: URL | string | (URL | string)[], accessToken?: string, settings?: IConnectOptions): FileSystem;
     /**
      * @static
      * @param {(URL | string)} options
@@ -32,7 +33,7 @@ export declare class spinalCore {
      * @return {*}  {FileSystem}
      * @memberof spinalCore
      */
-    static connectWithSessionId(options: URL | string, sessionId: number, accessToken?: string, settings?: IConnectOptions): FileSystem;
+    static connectWithSessionId(options: URL | string | (URL | string)[], sessionId: number, accessToken?: string, settings?: IConnectOptions): FileSystem;
     /**
      * @static
      * @param {(URL | string)} options

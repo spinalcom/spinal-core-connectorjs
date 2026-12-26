@@ -1,4 +1,5 @@
 export * from './FileSystem/FileSystem';
+export { HUB_REFUSED, HubRefusedError } from './FileSystem/HubRefusedError';
 export type { FoundData, FoundMeta } from './FileSystem/HubAnswer';
 export * from './FileSystem/ModelTable';
 export * from './FileSystem/PathTransfer';

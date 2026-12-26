@@ -162,6 +162,7 @@ interface Op {
     state: number;
     epoch?: unknown;
     done?: number;
+    ok?: boolean;
     verify?: boolean;
     seq: number;
     late?: boolean;

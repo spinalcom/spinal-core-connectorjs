@@ -4,6 +4,7 @@ import type { IFsData } from '../interfaces/IFsData';
 import { FileSystem } from './FileSystem';
 import { type HubAnswer } from './HubAnswer';
 import { ChangeOrder } from './ChangeOrder';
+import { type Wrote } from './HubLedger';
 /**
  * The life of the connection of a FileSystem to the hub : sending the queued
  * commands, the long poll of the changes, and what happens when the hub stops
@@ -31,7 +32,29 @@ export declare class HubConnection {
     private sessionsOpened;
     private lastError;
     private lastResync;
-    private readonly hubUrl;
+    private hubUrl;
+    /** the hubs this connection may use (one, or the ones of a pair) */
+    private readonly hubs;
+    /** the hubs of the list are being asked which one writes: nothing else leaves meanwhile. Gives whether it moved */
+    private searching;
+    /** the hub that writes was looked for once (a program given several addresses: before its first request) */
+    private located;
+    private lookAxios;
+    /** times the connection went on with another hub of the pair */
+    private switches;
+    private lastSwitch;
+    /** the hub is asked now and then whether it still writes (watchHub), and when it last answered anything */
+    private watchTimer;
+    private seenAt;
+    private missedLooks;
+    /** what was sent to a hub that has a pair, for the one that may take over */
+    private readonly ledger;
+    private supplying;
+    /** the models changed by the request that opened the session: it has no record there */
+    private unrecorded;
+    /** the last session, to have one of the same account on the hub that took over; the term it was opened in */
+    private oldSession;
+    private sessionTerm;
     private retryDelay;
     /** the wait after the last refusal of the credentials (0: none since the last session opened) */
     private loginDelay;
@@ -111,6 +134,22 @@ export declare class HubConnection {
      */
     constructor(fs: FileSystem, userid?: string | number, password?: string);
     getStatus(): IConnectionStatus;
+    /** both talk to the same hub, or to hubs of the same pair */
+    sameHub(other: HubConnection): boolean;
+    /** the account of the connection, undefined when it was given a session */
+    account(): string | undefined;
+    /** another open connection to this hub, of another account */
+    private otherAccount;
+    /**
+     * The models in memory are one table for the program: a second connection to a hub that knows rights, with another
+     * account, would be given what the first one loaded, and the other way round. It is closed before anything it loads
+     * is in memory (FileSystem.several_accounts). What it asked fails as refused
+     */
+    private refuseAccount;
+    /** what is sent is kept with a proof of what the hub did (HubLedger): the hub is one of a pair */
+    keepsLedger(): boolean;
+    /** the hub answers a creation of the ledger, no model of the program */
+    receiptMade(tmp: number, id: number): boolean;
     /** the changes for this hub can be written in binary or JSON (FileSystem.request_format) */
     writesCommands(): boolean;
     /**
@@ -133,6 +172,13 @@ export declare class HubConnection {
      * are written again, whole, as they are by then
      */
     private textOf;
+    private writeListsAgain;
+    /**
+     * makes the list of the ledger, once per session (HubLedger). false: the hub did not answer, the request that needs
+     * it waits too; a hub that answers and makes none: the request goes without
+     */
+    private supplyLedger;
+    private makeList;
     /**
      * After the answer to a batch: a list it wrote whose version the answer did not give (a list of another type on the
      * hub, a list the hub has no more) is at none; its changes at an index the hub did not confirm go again, whole
@@ -270,12 +316,21 @@ export declare class HubConnection {
      */
     onHubModels(ids: number[]): void;
     private applyResponse;
+    /**
+     * An answer of the hub put its state over a model changed here since: the local change comes back. It is not a new
+     * change: it waits to be sent already, or it was sent since. Noted a second time, an item pushed meanwhile was twice
+     * in the list of the hub, and a value that add() changed was written whole, over what the other programs had added
+     */
+    private restoreLocal;
+    private putBack;
     /** the local changes up to tick were answered: no answer of the hub can carry a state older than them anymore */
     private forgetAnswered;
     /** applied with a push: the models changed locally after tick get their local state back (undefined: none) */
     private protectLocal;
     private changedSince;
     private onSendFailed;
+    /** a request that waits as it was (its receipt was to tell what became of it): in text for a new session, as the others */
+    private unansweredInText;
     /** the batch waits in front of what is queued */
     private keepUnanswered;
     /**
@@ -287,9 +342,51 @@ export declare class HubConnection {
     /** dropBatch, for the commands of the program in a refused batch : the changes are sent again alone */
     private dropCommands;
     private onUnreachable;
+    /**
+     * Asks the hubs of the list which one writes, again and again until one does (one search at a time). true: the
+     * connection moved to another hub, with a new session on its way; false: the hub in use writes
+     */
+    private findWriter;
+    private search;
+    /** one question to every hub of the list, without credentials */
+    private look;
+    /** the requests go to another hub of the pair from now on; an open session is given for one of its own there */
+    private moveTo;
+    /**
+     * With several hubs, the one in use is asked now and then whether it still writes when nothing came from it: a
+     * machine that lost its power answers nothing and closes nothing, the long poll waited for its own timeout
+     */
+    private watchHub;
     private onHubAnswered;
     private onSessionRejected;
+    /** the hub of the pair that took over gives a session for this one (feature session-resume), opened in an earlier term */
+    private canResume;
+    /** the session is over (or its hub does not write anymore): a new one is opened, what was not answered is kept */
+    private loseSession;
     private reopenSession;
+    /** the commands that open a session: with the one of the hub before, else with the credentials */
+    private opening;
+    /**
+     * Asks the hub that took over what it has of the requests of the ledger. answer: the one that gave the new session,
+     * not applied yet. Undefined: it cannot be told (answers in JavaScript). Rejects when that hub is lost too
+     */
+    private readLedger;
+    /**
+     * Another hub took over. What it has of what this program sent is known (readLedger): the changes it has are left
+     * as they are there, whatever they became since; the ones it lost, answered or not, are made again:
+     * - the models it does not have are created again (new ids), by what holds them
+     * - what was added to a value is added, what was pushed in a list or taken out of it is
+     * - a value, a list or attributes written whole wait for the state of the hub and are sent only if nobody else
+     *   changed them since (settle)
+     * - the changes of nodes (K), the commands of the program that change something, in their order
+     * Cannot be told ('unknown', an account with limited rights): the changes answered are compared as after a restart,
+     * the ones not answered are made again.
+     */
+    private recover;
+    /** the lists and the attributes that wait for the hub: their base is what the hub has of what was written in them */
+    private rebaseOnMade;
+    /** commands of the program sent again, after the changes; one that names a model created again waits for its new id */
+    private sendAgain;
     /**
      * A restarting hub drops the changes it received during its last seconds,
      * although it acknowledged them ; and the other programs may have changed
@@ -298,7 +395,8 @@ export declare class HubConnection {
      * they are held instead until the hub sends its state, then settled (see
      * settle). The models changed while the hub did not answer are sent, as
      * they never reached it ; except the lists and the models with attributes,
-     * merged with the state of the hub.
+     * merged with the state of the hub. only: the models to hold, when it is known which changes the hub lost
+     * (recover), in place of those changed lately
      */
     private holdRecentChanges;
     /**
@@ -313,6 +411,14 @@ export declare class HubConnection {
      * A model changed again since it was held was sent with that change.
      */
     private settle;
+    /**
+     * The items the hub lost are pushed again and the ones taken out are taken out again, when that is what changed: the
+     * list written whole undid what the other programs changed in it since the hub sent it (after a restart they all
+     * write again at once). false: other changes (an order, an insertion), the hub does not take the pushes and removes.
+     * mine: the items of here when they are what is to be put back, undefined when others changed the list too (an item
+     * added goes after theirs, whatever its place was)
+     */
+    private sendDifference;
     /** see settle : the state to send, undefined to keep the one of the hub */
     private settledState;
     /** the held models the hub did not send : it lost them, they are sent again */
@@ -324,6 +430,12 @@ export declare class HubConnection {
      * memory, and sends their changes again from then on.
      */
     private resync;
+    /**
+     * An account with limited rights is given by its id a model it was led to in this session only: a folder by its path,
+     * the target of a pointer once the pointer is loaded. The folders the program loaded are loaded again by their path,
+     * then the models that were not given are asked again as long as some come. Gives the ones that never do
+     */
+    private loadThroughHolders;
     /** resolves, for each id, with false when the hub does not know it anymore */
     private loadBack;
     private sessionOpen;
@@ -362,6 +474,8 @@ export declare class HubConnection {
      */
     private postWithCopies;
 }
+/** the attributes of a model as written, for the hub that may take over (Wrote); undefined: not a model of attributes */
+export declare function wroteAttributes(model: any): Wrote | undefined;
 /**
  * the body of an error answer as text. With a binary or JSON answer asked (responseType arraybuffer) it comes as
  * bytes: a Buffer in Node, whose String() is its text, but an ArrayBuffer in a browser, whose String() is

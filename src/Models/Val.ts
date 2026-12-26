@@ -97,6 +97,7 @@ export class Val extends Obj<number> {
     this._added = undefined;
     if (out.w && out.w.addOp && known && typeof added === 'number' && added !== 0 && isFinite(added)) {
       out.w.add(this._server_id, added, this._data);
+      if (out.wrote !== undefined) out.wrote.push({ model: this, added });
       return;
     }
     super._get_fs_data(out);

@@ -37,8 +37,12 @@ var __exportStar = (this && this.__exportStar) || function(m, exports) {
     for (var p in m) if (p !== "default" && !Object.prototype.hasOwnProperty.call(exports, p)) __createBinding(exports, m, p);
 };
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.HubRefusedError = exports.HUB_REFUSED = void 0;
 const Spinalcore_1 = require("./Spinalcore");
 __exportStar(require("./FileSystem/FileSystem"), exports);
+var HubRefusedError_1 = require("./FileSystem/HubRefusedError");
+Object.defineProperty(exports, "HUB_REFUSED", { enumerable: true, get: function () { return HubRefusedError_1.HUB_REFUSED; } });
+Object.defineProperty(exports, "HubRefusedError", { enumerable: true, get: function () { return HubRefusedError_1.HubRefusedError; } });
 __exportStar(require("./FileSystem/ModelTable"), exports);
 __exportStar(require("./FileSystem/PathTransfer"), exports);
 __exportStar(require("./FileSystem/Models/Directory"), exports);

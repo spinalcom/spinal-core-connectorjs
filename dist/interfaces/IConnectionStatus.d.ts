@@ -38,6 +38,25 @@ export interface IConnectionStatus {
         /** FileSystem.resync_hashes 'check': what loading only the branches that differ would have done */
         check?: IResyncCheck;
     } | null;
+    /** the hubs the connection may use: the ones given, and the ones of its pair the hub that writes announces */
+    hubs?: string[];
+    /** the term of the hub that writes in its pair (it grows at each change of writer), 0: a hub without a pair */
+    term?: number;
+    /** times the connection went on with another hub of the pair */
+    switches?: number;
+    /** what the last hub that took over had of the last requests that changed something, null: none did */
+    lastSwitch?: {
+        at: number;
+        hub: string;
+        /** the hub had them */
+        made: number;
+        /** it did not: made again */
+        lost: number;
+        /** it cannot be told (an account with limited rights): compared with the state of the hub */
+        unknown: number;
+        /** models created again */
+        created: number;
+    } | null;
 }
 /**
  * The resync hashes (FileSystem.resync_hashes). 'check': the models are loaded back in full, as without them, and

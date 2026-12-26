@@ -23,6 +23,7 @@
  */
 
 import { FileSystem } from './FileSystem/FileSystem';
+import { HUB_REFUSED, HubRefusedError, loadError } from './FileSystem/HubRefusedError';
 import type { Directory } from './FileSystem/Models/Directory';
 import type { File } from './FileSystem/Models/File';
 import type { RightsItem } from './FileSystem/Models/RightsItem';
@@ -44,24 +45,38 @@ import type { Model } from './Models/Model';
 import { sendXhr } from './Utils/sendXhr';
 import { parseHubUrl } from './Utils/parseHubUrl';
 
+/** the first address, and the others without the account they may hold */
+function hubsOf(options: URL | string | (URL | string)[]): { first: URL; hubs: string[] } {
+  const list = Array.isArray(options) ? options : [options];
+  if (list.length === 0) throw new TypeError('spinalCore.connect: no hub address given');
+  const urls = list.map((address) => (typeof address === 'string' ? parseHubUrl(address) : address));
+  return { first: urls[0], hubs: urls.slice(1).map((url) => `${url.protocol}//${url.host}`) };
+}
+
+/** what an error callback is given: the refusal of the hub (the rights of the account), nothing for another error */
+function refusal(path: string, error: unknown): Error | undefined {
+  return error === HUB_REFUSED ? loadError('Could not load the file', path, error) : undefined;
+}
+
 export class spinalCore {
   public static _def: ISpinalModel = ModelProcessManager._def;
   public static version: string = ModelProcessManager.spinal.version;
 
   /**
    * @static
-   * @param {(URL | string)} options
+   * @param {(URL | string | (URL | string)[])} options the address of the hub with the account, or the ones of the hubs
+   * of a pair (Node): the account is read in the first one. With one address, SPINAL_HUBS gives the others
    * @param {string} [accessToken]
    * @param {IConnectOptions} [settings] tls : the client certificate (Node)
    * @return {*}  {FileSystem}
    * @memberof spinalCore
    */
   public static connect(
-    options: URL | string,
+    options: URL | string | (URL | string)[],
     accessToken?: string,
     settings?: IConnectOptions
   ): FileSystem {
-    const parsedOpt = typeof options === 'string' ? parseHubUrl(options) : options;
+    const { first: parsedOpt, hubs } = hubsOf(options);
     if (parsedOpt.pathname.slice(-1)[0] !== '/') {
       parsedOpt.pathname += '/';
     }
@@ -74,6 +89,7 @@ export class spinalCore {
       password: parsedOpt.password,
       accessToken,
       ...(settings && settings.tls ? { tls: settings.tls } : {}),
+      ...(hubs.length > 0 ? { hubs } : {}),
     };
     return new FileSystem(opt);
   }
@@ -88,12 +104,12 @@ export class spinalCore {
    * @memberof spinalCore
    */
   public static connectWithSessionId(
-    options: URL | string,
+    options: URL | string | (URL | string)[],
     sessionId: number,
     accessToken?: string,
     settings?: IConnectOptions
   ): FileSystem {
-    const parsedOpt = typeof options === 'string' ? parseHubUrl(options) : options;
+    const { first: parsedOpt, hubs } = hubsOf(options);
     if (parsedOpt.pathname.slice(-1)[0] !== '/') {
       parsedOpt.pathname += '/';
     }
@@ -105,6 +121,7 @@ export class spinalCore {
       sessionId,
       accessToken,
       ...(settings && settings.tls ? { tls: settings.tls } : {}),
+      ...(hubs.length > 0 ? { hubs } : {}),
     };
     return new FileSystem(opt);
   }
@@ -249,7 +266,7 @@ export class spinalCore {
       if (typeof optionOrCb === 'undefined') throw error;
       if (typeof callback_error === 'undefined') {
         spinalCore.defaultCallbackError();
-      } else callback_error();
+      } else callback_error(error instanceof HubRefusedError ? error : undefined);
     }
   }
 
@@ -362,9 +379,9 @@ export class spinalCore {
     const home_dir = FileSystem.get_inst()._home_dir;
     fs.load_or_make_dir(
       `${home_dir}${path}`,
-      (current_dir: Directory, err: boolean): void => {
+      (current_dir: Directory, err: boolean | string): void => {
         if (err) {
-          return callback_error();
+          return callback_error(refusal(path, err));
         } else {
           const file = current_dir.detect(
             (x: File): boolean => spinalCore._named(x, file_name)
@@ -372,7 +389,7 @@ export class spinalCore {
           if (file != null) {
             return file.load((data: T, err: boolean): void => {
               if (err) {
-                return callback_error();
+                return callback_error(refusal(path, err));
               } else {
                 return callback_success(data);
               }

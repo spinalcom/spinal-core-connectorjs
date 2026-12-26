@@ -50,10 +50,10 @@ export function sendXhr(
 ): Promise<string> {
   let path: string = '';
   const parsedOpt = typeof options === 'string' ? parseHubUrl(options) : options;
-  const url = parsedOpt.hostname;
-  const port = parsedOpt.port;
+  // the hub of a pair that writes, when an open connection to this one knows it (the others answer 503)
+  const { protocol, url, port } = FileSystem._address_now({ protocol: parsedOpt.protocol, url: parsedOpt.hostname, port: parsedOpt.port });
   if (FileSystem.CONNECTOR_TYPE === 'Node' || FileSystem.is_cordova) {
-    path = `${parsedOpt.protocol}//${url}${port ? ':' + port : ''}${command}`;
+    path = `${protocol}//${url}${port ? ':' + port : ''}${command}`;
   } else if (FileSystem.CONNECTOR_TYPE === 'Browser') {
     path = command;
   }

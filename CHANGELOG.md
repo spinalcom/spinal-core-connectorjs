@@ -1,6 +1,32 @@
 # Changelog
 
-## Not released (opt/settled, opt/kidscb, opt/ts7-conn-alpha, opt/tls-conn-alpha, opt/stale-alpha)
+## Next (opt/ha-conn-alpha, opt/settled, opt/kidscb, opt/ts7-conn-alpha, opt/tls-conn-alpha, opt/stale-alpha)
+
+- **Several hubs of a pair** (SpinalHub 4.8.0 alpha, `--replica-quorum`; step C1 of the high-availability plan). See the
+  README, "Several hubs".
+  - `spinalCore.connect` and `connectWithSessionId` take a list of addresses; `SPINAL_HUBS` gives it in Node; the hub
+    that writes completes it (`X-Spinal-Hubs`). One address of a hub without a pair: the same requests as before.
+  - The hub that writes is found (503 with `X-Spinal-Role`, `not_writer`, a cut connection, a hub that answers nothing),
+    with waits that grow and vary; the session is exchanged (`s <old> S n E`), the credentials only if that is refused.
+  - What the hub that stopped had lost is made again, what it had done is not done twice: values, `add()`, lists,
+    models created, changes of nodes, commands. A newer value of another program is never overwritten.
+  - `getConnectionStatus()`: `hubs`, `term`, `switches`, `lastSwitch`. `FileSystem.hub_look_timeout`,
+    `FileSystem.hub_watch_interval`.
+- **Rights**: `HubRefusedError` for a load the hub refuses (`X-Spinal-Refused`), `load_or_make_dir` makes nothing in the
+  place of a folder refused, a second account in one program is refused on a hub that knows rights
+  (`FileSystem.several_accounts`, `'refuse'` by default), an account with limited rights gets its models back after a
+  restart (by the paths it loaded, then by what holds them).
+- **Fixed, around the restart of one hub too**:
+  - an item pushed while the models are loaded back was twice in the list, and a value changed by `add()` was written
+    whole, over what the others had added;
+  - a value changed while the request that creates its model was on its way, changed again and lost with the hub, was
+    taken for a change of another program: the older one stayed;
+  - a value changed while the models are loaded back, then lost by a second restart, was not sent again;
+  - a list the hub lost changes of was written whole, over what other programs pushed at the same moment: the items are
+    pushed and taken out again instead (hubs with `list-ops`).
+- Tests: `test/hubAddresses.test.js` (no hub), `test/hubSwitch.test.js`, `test/hubSwitchKeep.test.js`,
+  `test/hubSwitchLoad.test.js`, `test/hubFront.test.js`, `test/hubRights.test.js` (pairs of real hubs),
+  `test/restartKeep.test.js` (one hub).
 
 - **A new connection (or the one left open) follows the models a closed connection loaded.** The models are kept in
   one table for the program, by server id. After `close()` (or a connection that gave up) and a new

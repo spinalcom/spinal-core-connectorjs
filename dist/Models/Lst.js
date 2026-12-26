@@ -967,6 +967,8 @@ class Lst extends Model_1.Model {
             if (done !== undefined) {
                 if (!done)
                     out.later.push(this);
+                else if (out.wrote !== undefined)
+                    out.wrote.push({ model: this, ops: changes });
                 return;
             }
         }
@@ -1007,6 +1009,10 @@ class Lst extends Model_1.Model {
         }
         else
             out.mod += `C ${this._server_id} ${res.join(',')} `;
+        if (out.wrote !== undefined && known) {
+            const as_ops = w && w.listOps && !w.listDelta && changes !== undefined && !Lst._at_an_index(changes);
+            out.wrote.push(as_ops ? { model: this, ops: changes } : { model: this, items: Array.from(this) });
+        }
         this._merge_ops = undefined;
         this._mb = undefined;
     }

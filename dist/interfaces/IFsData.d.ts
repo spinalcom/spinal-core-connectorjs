@@ -5,6 +5,7 @@ import type { Model } from '../Models/Model';
  * @interface IFsData
  */
 import type { CommandWriter } from '../FileSystem/HubCommands';
+import type { Wrote } from '../FileSystem/HubLedger';
 export interface IFsData {
     cre: string;
     mod: string;
@@ -41,4 +42,11 @@ export interface IFsData {
     graph?: {
         epoch: unknown;
     };
+    /**
+     * what is written in the models the hub has, kept for the hub that may take over (the hubs of a pair, HubLedger):
+     * the values added, the changes of the lists, the lists and the attributes written whole. Undefined: not kept
+     */
+    wrote?: Wrote[];
+    /** the connection that keeps it (one, when several take the batch) */
+    keeper?: unknown;
 }

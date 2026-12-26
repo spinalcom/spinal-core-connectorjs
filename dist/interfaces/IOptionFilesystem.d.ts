@@ -22,6 +22,8 @@ export interface IOptionFileSystem {
     home_dir: string;
     accessToken?: string;
     tls?: IHubTlsOptions;
+    /** the other hubs of the pair (Node): see spinalCore.connect */
+    hubs?: string[];
 }
 /**
  * @export
@@ -36,6 +38,8 @@ export interface IOptionFileSystemWithUser {
     home_dir: string;
     accessToken?: string;
     tls?: IHubTlsOptions;
+    /** the other hubs of the pair (Node): see spinalCore.connect */
+    hubs?: string[];
 }
 /**
  * @export
@@ -49,4 +53,6 @@ export interface IOptionFileSystemWithSessionId {
     home_dir: string;
     accessToken?: string;
     tls?: IHubTlsOptions;
+    /** the other hubs of the pair (Node): see spinalCore.connect */
+    hubs?: string[];
 }

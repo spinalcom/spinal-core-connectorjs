@@ -30,10 +30,10 @@ const hubTls_1 = require("./hubTls");
 function sendXhr(options, command, httpMethod, header, body) {
     let path = '';
     const parsedOpt = typeof options === 'string' ? (0, parseHubUrl_1.parseHubUrl)(options) : options;
-    const url = parsedOpt.hostname;
-    const port = parsedOpt.port;
+    // the hub of a pair that writes, when an open connection to this one knows it (the others answer 503)
+    const { protocol, url, port } = FileSystem_1.FileSystem._address_now({ protocol: parsedOpt.protocol, url: parsedOpt.hostname, port: parsedOpt.port });
     if (FileSystem_1.FileSystem.CONNECTOR_TYPE === 'Node' || FileSystem_1.FileSystem.is_cordova) {
-        path = `${parsedOpt.protocol}//${url}${port ? ':' + port : ''}${command}`;
+        path = `${protocol}//${url}${port ? ':' + port : ''}${command}`;
     }
     else if (FileSystem_1.FileSystem.CONNECTOR_TYPE === 'Browser') {
         path = command;

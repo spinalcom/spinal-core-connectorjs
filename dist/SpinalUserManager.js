@@ -117,6 +117,9 @@ class SpinalUserManager {
             return !FileSystem_1.FileSystem._connector_in_url();
         try {
             const url = typeof options === 'string' ? (0, parseHubUrl_1.parseHubUrl)(options) : options;
+            // (the hubs of a pair are one hub)
+            if (fs._hub_list && fs._hub_list.follows && fs._hub_list.has({ protocol: url.protocol, url: url.hostname, port: url.port }))
+                return true;
             return fs._url === url.hostname && portOf(fs._port, fs._protocol || 'http:') === portOf(url.port, url.protocol);
         }
         catch (e) {

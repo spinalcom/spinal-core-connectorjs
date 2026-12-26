@@ -91,6 +91,66 @@ FileSystem.send_max_delay = 100;        // ms a command waits at most while comm
 FileSystem.send_asks_now = true;        // a load, a search, a read leave after the current task; false: after send_delay (as before 2.8.2)
 ```
 
+## Several hubs: a pair with a writer (next version after 2.10.2, SpinalHub 4.8.0)
+
+Two or three hubs of a pair hold the same data: one writes, the others follow it and take over when it stops
+(`docs/feature-replication.md` of SpinalHub). A program finds the one that writes and goes on through a change of
+writer, planned or not, with its models in memory:
+
+```js
+const conn = spinalCore.connect(['http://168:password@hub-a:7777/', 'http://hub-b:7777/', 'http://hub-c:7777/']);
+```
+
+- **The account** is the one of the first address. The others are addresses only.
+- **`SPINAL_HUBS`** (Node) gives the same list without changing the program: addresses separated by commas or spaces,
+  `SPINAL_HUBS=http://hub-a:7777,http://hub-b:7777,http://hub-c:7777`. It is used when the one address given to
+  `connect` is in it, else ignored with one line in the logs (a program that also connects to another hub). A list
+  given to `connect` comes first.
+- **One address** is enough while its hub answers: the hub that writes announces the others (`X-Spinal-Hubs`), they are
+  used from then on. Give the list so that the program can start while its first hub is down.
+- **In a browser** give one address: the one of the page's front, which leads to the hub that writes. The page asks no
+  other address.
+- **Where the account and the session go**: to the addresses given to the program, and to those announced by the hub
+  that writes. An address named by a hub that follows gets nothing, a redirection is not followed when there are
+  several hubs, and a connection in https takes no http address from a hub. The certificates are checked as configured
+  (`tls`), for each hub.
+
+When the hub that writes changes, the connection asks the others which one does (one small request to each, without
+session; the waits grow from 0.25 to 2 s, then up to `reconnect_max_delay`, each with some randomness), exchanges its
+session for one of the new hub (the password is sent only if that is refused), and loads its models back. Then:
+
+- what the hub that stopped had answered and lost (a killed hub loses its last half second) is made again, and what it
+  had done without answering is not done twice: values, `add()`, items pushed and taken out, models created (they get
+  new ids), changes of nodes, commands of the time series. The connection knows it by small values it writes with
+  each request (receipts): two or three more commands per request that changes something, only with such a pair.
+- a value another program changed since on the new hub stays: it is newer.
+- `getConnectionStatus()` has `hubs`, `term`, `switches` and `lastSwitch` (`made`, `lost`, `unknown`: requests,
+  `created`: models created again). `conn.getConnectionStatus().hub` is the hub in use.
+
+Not made again: a file sent in the last second (its upload is another request; the program gets the error or sends it
+again), a model created by the very first request of a program given one address. What another program had created and never
+got back on the hub is missing for everyone.
+
+```ts
+FileSystem.hub_look_timeout = 3000;    // ms a hub has to say whether it writes
+FileSystem.hub_watch_interval = 5000;  // ms without anything from the hub in use before it is asked, 0: never (a machine that lost its power)
+```
+
+An older connector behind a front that leads to the hub that writes sees a restart of the hub.
+
+## An account with limited rights (next version after 2.10.2, SpinalHub 4.8.0)
+
+- **A load the hub refuses fails at once** with a `HubRefusedError` (`error.code === 'refused'`), not as a path that is
+  not there; a callback gets `'refused'` in place of `true`, the
+  error callback of `spinalCore.load` and `store` gets the error.
+- **`load_or_make_dir`, `spinalCore.store` and `spinalCore.load` make no folder** in the place of one that was refused.
+- **One account per program**: the models in memory are one table for all the connections of a program. A second
+  connection to the same hub (or pair) with another account is closed with a clear error when the hub knows rights,
+  before it loads anything; its loads fail with `HubRefusedError`. `FileSystem.several_accounts = 'allow'` keeps both,
+  when the two may read the same things.
+- After a restart or a change of hub, an account with limited rights is given a model by its path or by what holds it:
+  the folders the program loaded are loaded again by their path, then the rest.
+
 ## Client certificates (Node, next version after 2.10.2)
 
 A hub with native TLS (SpinalHub `--tls-cert`, alpha line, next version after 4.8.0) may ask for a client

@@ -25,20 +25,34 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.spinalCore = void 0;
 const FileSystem_1 = require("./FileSystem/FileSystem");
+const HubRefusedError_1 = require("./FileSystem/HubRefusedError");
 const ModelProcessManager_1 = require("./ModelProcessManager");
 const sendXhr_1 = require("./Utils/sendXhr");
 const parseHubUrl_1 = require("./Utils/parseHubUrl");
+/** the first address, and the others without the account they may hold */
+function hubsOf(options) {
+    const list = Array.isArray(options) ? options : [options];
+    if (list.length === 0)
+        throw new TypeError('spinalCore.connect: no hub address given');
+    const urls = list.map((address) => (typeof address === 'string' ? (0, parseHubUrl_1.parseHubUrl)(address) : address));
+    return { first: urls[0], hubs: urls.slice(1).map((url) => `${url.protocol}//${url.host}`) };
+}
+/** what an error callback is given: the refusal of the hub (the rights of the account), nothing for another error */
+function refusal(path, error) {
+    return error === HubRefusedError_1.HUB_REFUSED ? (0, HubRefusedError_1.loadError)('Could not load the file', path, error) : undefined;
+}
 class spinalCore {
     /**
      * @static
-     * @param {(URL | string)} options
+     * @param {(URL | string | (URL | string)[])} options the address of the hub with the account, or the ones of the hubs
+     * of a pair (Node): the account is read in the first one. With one address, SPINAL_HUBS gives the others
      * @param {string} [accessToken]
      * @param {IConnectOptions} [settings] tls : the client certificate (Node)
      * @return {*}  {FileSystem}
      * @memberof spinalCore
      */
     static connect(options, accessToken, settings) {
-        const parsedOpt = typeof options === 'string' ? (0, parseHubUrl_1.parseHubUrl)(options) : options;
+        const { first: parsedOpt, hubs } = hubsOf(options);
         if (parsedOpt.pathname.slice(-1)[0] !== '/') {
             parsedOpt.pathname += '/';
         }
@@ -51,6 +65,7 @@ class spinalCore {
             password: parsedOpt.password,
             accessToken,
             ...(settings && settings.tls ? { tls: settings.tls } : {}),
+            ...(hubs.length > 0 ? { hubs } : {}),
         };
         return new FileSystem_1.FileSystem(opt);
     }
@@ -64,7 +79,7 @@ class spinalCore {
      * @memberof spinalCore
      */
     static connectWithSessionId(options, sessionId, accessToken, settings) {
-        const parsedOpt = typeof options === 'string' ? (0, parseHubUrl_1.parseHubUrl)(options) : options;
+        const { first: parsedOpt, hubs } = hubsOf(options);
         if (parsedOpt.pathname.slice(-1)[0] !== '/') {
             parsedOpt.pathname += '/';
         }
@@ -76,6 +91,7 @@ class spinalCore {
             sessionId,
             accessToken,
             ...(settings && settings.tls ? { tls: settings.tls } : {}),
+            ...(hubs.length > 0 ? { hubs } : {}),
         };
         return new FileSystem_1.FileSystem(opt);
     }
@@ -166,7 +182,7 @@ class spinalCore {
                 spinalCore.defaultCallbackError();
             }
             else
-                callback_error();
+                callback_error(error instanceof HubRefusedError_1.HubRefusedError ? error : undefined);
         }
     }
     static register_models(modelList, name) {
@@ -210,14 +226,14 @@ class spinalCore {
         const home_dir = FileSystem_1.FileSystem.get_inst()._home_dir;
         fs.load_or_make_dir(`${home_dir}${path}`, (current_dir, err) => {
             if (err) {
-                return callback_error();
+                return callback_error(refusal(path, err));
             }
             else {
                 const file = current_dir.detect((x) => spinalCore._named(x, file_name));
                 if (file != null) {
                     return file.load((data, err) => {
                         if (err) {
-                            return callback_error();
+                            return callback_error(refusal(path, err));
                         }
                         else {
                             return callback_success(data);

@@ -7,6 +7,7 @@ import { Directory } from './Models/Directory';
 import type { Path } from './Models/Path';
 import type { RightsItem } from './Models/RightsItem';
 import { HubConnection } from './HubConnection';
+import { HubList, type HubAddress } from './HubList';
 import { ModelTable } from './ModelTable';
 import { type AnswerFormat, type FoundData, type FoundMeta, type HubAnswer, type NodeChange, type NodeParent, type NodeRelation } from './HubAnswer';
 import { type RequestFormat } from './HubCommands';
@@ -46,6 +47,12 @@ export interface GraphHooks {
      * the batch have forgotten their temporary id by then
      */
     dropped(ops: unknown[]): void;
+    /**
+     * another hub of the pair took over: it has the changes made (never answered), it does not have the ones lost
+     * (answered or not), which are made again; again: the models it does not have either, created again, with the
+     * server id each had (0: none)
+     */
+    moved(fs: FileSystem, made: unknown[], lost: unknown[], again: Map<Model, number>): void;
     /** the connection asked the hub again (Z) for the model id, that did not come: one more whole node to come */
     askedAgain(fs: FileSystem, id: number): void;
 }
@@ -229,6 +236,29 @@ export declare class FileSystem {
      * @memberof FileSystem
      */
     static reconnect_max_delay: number;
+    /**
+     * ms each hub of a list has to say whether it writes, when the one in use does not answer or does not write anymore
+     * (the hubs of a pair, SpinalHub 4.8.0)
+     * @static
+     * @default 3000
+     */
+    static hub_look_timeout: number;
+    /**
+     * with several hubs, ms without a byte from the one in use after which it is asked whether it still writes; without
+     * an answer twice, the others are asked: a machine that lost its power closes no connection. 0: never
+     * @static
+     * @default 5000
+     */
+    static hub_watch_interval: number;
+    /**
+     * Two connections of one program to the same hub with two accounts share their models: a model one of them loaded
+     * is given to the other without asking the hub. With a hub that knows rights (SpinalHub 4.8.0), what one account
+     * may read would so be given to the other: 'refuse', the second connection is closed with an error. 'allow': as
+     * before, for a program whose accounts may read the same things
+     * @static
+     * @default 'refuse'
+     */
+    static several_accounts: 'refuse' | 'allow';
     /**
      * wait, in ms, before trying again after the hub refused the credentials (a wrong password does not become right
      * by retrying at once: the hub may be fixed meanwhile). Doubles at each refusal up to login_retry_max_delay
@@ -529,6 +559,13 @@ export declare class FileSystem {
     _num_inst: number;
     static _in_mk_chan_eval: boolean;
     _axiosInst: AxiosInstance;
+    /** the hubs this connection may use: the one given, or the ones of a pair */
+    _hub_list: HubList;
+    /** the loads the hub said it refuses (X-Spinal-Refused), until their callback is called */
+    private readonly _refused_loads;
+    /** the paths the program loaded: an account with limited rights gets them again by their path (HubConnection.resync) */
+    private readonly _paths;
+    _loaded_paths(): string[];
     /** the TLS files of this connection (spinalCore.connect options), else FileSystem.tls / the environment */
     _tls: IHubTlsOptions | undefined;
     /**
@@ -711,6 +748,16 @@ export declare class FileSystem {
      * @memberof FileSystem
      */
     constructor({ protocol, url, port, userid, password, home_dir, accessToken, }: IOptionFileSystemWithUser);
+    /** what sends the requests of this connection, with these headers on each */
+    _make_axios(headers: {
+        [name: string]: string;
+    }): AxiosInstance;
+    /** the requests go to another hub of the pair from now on (HubConnection.moveTo) */
+    _move_to(address: HubAddress): void;
+    /** the address of the hub that writes, when a connection knows the hub of this address as one of its pair */
+    static _address_now(address: HubAddress): HubAddress;
+    /** X-Spinal-Refused: the loads of a request the hub refused (their callback numbers), before its answer is applied */
+    _loads_refused(header: string | undefined): void;
     /**
      * the https.Agent of the requests of this connection (Node) : keep-alive, with the client certificate and the
      * authorities of its TLS files (read again when they change). Throws when its TLS files can't be read.
@@ -1076,7 +1123,7 @@ export declare class FileSystem {
      * @return {*}  {number}
      * @memberof FileSystem
      */
-    private static _get_new_tmp_server_id;
+    static _get_new_tmp_server_id(): number;
     /**
      * send changes. They are written when the request leaves (_send_data_to_hub_func), the changed models
      * stay in _objects_to_send until then : a model changed a thousand times meanwhile is sent once, with its
@@ -1119,6 +1166,8 @@ export declare class FileSystem {
      * gives this session the operations of the nodes
      */
     private static _batch_graph;
+    /** which connection keeps what a batch changes, for the hub that may take over (HubLedger): the first of a pair */
+    private static _keeper;
     private static _get_chan_data;
     /**
      * @private

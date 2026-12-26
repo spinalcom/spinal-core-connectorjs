@@ -187,6 +187,8 @@ interface Op {
   epoch?: unknown;
   // the children the hub added or removed, from its answer
   done?: number;
+  // the hub made it (state 2 is also a change refused or given up)
+  ok?: boolean;
   // the node is asked again once the hub answered: what the hub did cannot be told from here
   verify?: boolean;
   // the order it was made in, among the changes made here
@@ -2095,6 +2097,7 @@ function settle(fs: any, made: Op, status: number, done: number, nodes: number[]
     if (made.reject !== null) made.reject(error);
     return;
   }
+  made.ok = true;
   // made (3: by the first run of the request, whose answer is lost: the nodes the command names come whole)
   for (const effect of made.effects) {
     const node = effect.node;
@@ -3158,7 +3161,123 @@ const hooks: GraphHooks = {
       });
     });
   },
+
+  moved(fs, made, lost, again): void {
+    fromHub(() => {
+      for (const op of made as Op[]) madeBefore(op);
+      madeAgain(lost as Op[], again);
+    });
+  },
 };
+
+/** the hub of before made a change and never answered it: it is in the nodes the hub that took over sends */
+function madeBefore(made: Op): void {
+  if (made.state !== 1) return;
+  flying.remove(made);
+  made.state = 2;
+  made.ok = true;
+  made.done = made.cmd.refs !== undefined ? made.cmd.refs.length : 0;
+  for (const effect of made.effects) {
+    const g = effect.node._gn;
+    applyToBase(g, effect);
+    forget(g, effect);
+    g.dirty = true;
+    refresh(effect.node);
+  }
+  if (made.resolve !== null) made.resolve({ status: 3, done: made.done });
+}
+
+/**
+ * The hub that took over does not have these changes (answered by the one before it or not), nor the models of
+ * again (their old server id, 0 when none was given): they are made again, in the order they were made and before
+ * the ones that wait. The nodes the hub has come whole soon: the changes wait on them. The new nodes start again
+ * from nothing
+ */
+function madeAgain(lost: Op[], again: Map<Model, number>): void {
+  const fresh = new Set<HubNode>();
+  const byId = new Map<number, Model>();
+  again.forEach((id, model) => {
+    if (id !== 0) byId.set(id, model);
+    if (!(model instanceof HubNode) || model._node_is_models() || model._gn === undefined) return;
+    fresh.add(model);
+    const g = model._gn;
+    Object.assign(g, {
+      st: emptyState(), base: null, v: undefined, e: undefined, top: undefined, pend: new Fifo<Effect>(), acked: 0, log: null, wait: null,
+      flats: null, zOut: false, told: false, owed: 0, prov: false, skip: 0, doubt: false, cnt: undefined, ups: null, dirty: false, reg: 0, due: false,
+    });
+    watch.delete(model);
+  });
+  const now = (ref: Ref | 0): Ref | 0 => (typeof ref === 'number' ? byId.get(ref) || ref : ref);
+  const ops = lost.filter((op) => op.state === 1 || op.ok === true).sort((a, b) => a.seq - b.seq);
+  const waiting = new Map<HubNode, Effect[]>();
+  const queued: Op[] = [];
+  for (const made of ops) {
+    const answered = made.state === 2;
+    if (!answered) flying.remove(made);
+    if (made.seq <= writtenSeq) writtenSeq = made.seq - 1;
+    made.state = 0;
+    made.ok = made.done = made.epoch = undefined;
+    made.late = false;
+    made.home = now(made.home) as Ref;
+    if (made.cmd.ref !== undefined) made.cmd.ref = now(made.cmd.ref);
+    if (made.cmd.refs !== undefined) made.cmd.refs = made.cmd.refs.map((ref) => now(ref) as Ref);
+    if (answered) {
+      made.resolve = null;
+      made.reject = (error): void =>
+        console.warn(`[hub] a change of a node the hub lost could not be made again on the one that took over: ${error.message}`);
+    }
+    const home = nodeOf(made.home);
+    // (the info of a new node is written with its creation)
+    if (made.cmd.kind === 'i' && made.resolve === null && home !== undefined && fresh.has(home)) {
+      made.state = 2;
+      continue;
+    }
+    const kept = answered ? [] : made.effects.filter((effect) => !fresh.has(effect.node));
+    made.effects = [];
+    effectsOf(made);
+    const effects = made.effects;
+    made.effects = kept;
+    for (const effect of effects) {
+      if (fresh.has(effect.node)) {
+        made.effects.push(effect);
+        applyHere(effect);
+      } else if (answered) {
+        // what the program sees has it already: it waits for the node of the hub, before the changes made since
+        made.effects.push(effect);
+        const list = waiting.get(effect.node);
+        if (list === undefined) waiting.set(effect.node, [effect]);
+        else list.push(effect);
+      }
+    }
+    queued.push(made);
+  }
+  waiting.forEach((effects, node) => {
+    const g = data(node);
+    if (g.base === null) g.base = cloneState(g.st);
+    g.pend.unshift(effects);
+  });
+  // the changes not sent yet, on nodes that start again
+  if (fresh.size > 0) {
+    queue.forEach((op) => {
+      for (const effect of op.effects) if (fresh.has(effect.node)) applyHere(effect);
+    });
+  }
+  const sent: Op[] = [];
+  for (const made of queued) {
+    const home = made.home;
+    if (home instanceof HubNode && home._server_id == null) {
+      const g = data(home);
+      if (g.log === null) g.log = new Fifo();
+      g.log.push(made);
+    } else sent.push(made);
+  }
+  if (sent.length > 0) queue.unshift(sent);
+  // (the ones not sent yet too: a node they name may be one of those that start again)
+  const all: Op[] = [];
+  queue.forEach((op) => void all.push(op));
+  for (const op of all) attach(op);
+  if (queue.length > 0) kick();
+}
 
 /**
  * What a program and a graph library do with the nodes of the hub beyond a node they hold.

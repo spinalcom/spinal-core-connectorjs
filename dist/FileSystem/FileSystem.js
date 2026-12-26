@@ -33,6 +33,8 @@ const NewAlertMsg_1 = require("../Utils/DomHelper/NewAlertMsg");
 const connectorVersion_1 = require("../Utils/connectorVersion");
 const Directory_1 = require("./Models/Directory");
 const HubConnection_1 = require("./HubConnection");
+const HubList_1 = require("./HubList");
+const HubRefusedError_1 = require("./HubRefusedError");
 const ModelTable_1 = require("./ModelTable");
 const PathTransfer_1 = require("./PathTransfer");
 const HubAnswer_1 = require("./HubAnswer");
@@ -89,6 +91,9 @@ class FileSystem {
             console.warn(`[hub] an answer of the hub refers to model ${server_id}, not in memory: a stand-in keeps its place, never written`);
         }
         return model;
+    }
+    _loaded_paths() {
+        return this._paths === undefined ? [] : Array.from(this._paths);
     }
     /**
      * the page is not on the origin of the hub (a cordova app, an absolute url_com) : a header would need a CORS
@@ -188,7 +193,7 @@ class FileSystem {
     static _connector_in_url() {
         return FileSystem.CONNECTOR_TYPE === 'Browser' && (FileSystem.is_cordova || !/^\/(?!\/)/.test(FileSystem.url_com));
     }
-    constructor({ protocol, url, port, home_dir, userid, password, sessionId, accessToken, tls, }) {
+    constructor({ protocol, url, port, home_dir, userid, password, sessionId, accessToken, tls, hubs, }) {
         /**
          * @private
          * @type {string}
@@ -216,10 +221,19 @@ class FileSystem {
         this._hub_version = null;
         /** the features the hub names in PowerBy, in parentheses after its version ("SpinalHub v4.4.0 (resync-hashes)") */
         this._hub_features = [];
+        /** the loads the hub said it refuses (X-Spinal-Refused), until their callback is called */
+        this._refused_loads = new Set();
+        /** the paths the program loaded: an account with limited rights gets them again by their path (HubConnection.resync) */
+        this._paths = new Set();
         this._protocol = protocol ? protocol : 'http:';
         this._tls = tls;
         this._url = url;
         this._port = port;
+        // (a page asks its own origin, whatever the hub announces: what is in front of the pair finds the writer)
+        const first = { protocol: this._protocol, url, port: port == null ? '' : String(port) };
+        const node = FileSystem.CONNECTOR_TYPE === 'Node';
+        const others = hubs && hubs.length > 0 ? hubs : node ? (0, HubList_1.hubsFromEnv)(first) : [];
+        this._hub_list = new HubList_1.HubList(first, others, node || FileSystem.is_cordova);
         this._home_dir = home_dir;
         if (typeof accessToken === 'string') {
             let _accessToken = accessToken.startsWith('Bearer ')
@@ -241,10 +255,15 @@ class FileSystem {
         else {
             FileSystem._insts[this._num_inst]._session_num = sessionId;
         }
-        this._axiosInst = axios_1.default.create({
-            headers: {
-                authorization: this._accessToken,
-            },
+        this._axiosInst = this._make_axios({ authorization: this._accessToken });
+        // the credentials open a new session when the hub restarts
+        this._hub = new HubConnection_1.HubConnection(this, userid, password);
+        this.make_channel_loop();
+    }
+    /** what sends the requests of this connection, with these headers on each */
+    _make_axios(headers) {
+        const instance = axios_1.default.create({
+            headers,
             maxBodyLength: Infinity,
             maxContentLength: Infinity,
             ...FileSystem._get_keep_alive_agents(),
@@ -252,7 +271,7 @@ class FileSystem {
         if (FileSystem.CONNECTOR_TYPE === 'Node') {
             // the client certificate of the moment (read again when its files change) on every request of this connection
             // (session, long poll, files) : https only, a plain http hub is not affected
-            this._axiosInst.interceptors.request.use((config) => {
+            instance.interceptors.request.use((config) => {
                 try {
                     const agent = this._https_agent();
                     if (agent)
@@ -265,9 +284,32 @@ class FileSystem {
                 return config;
             });
         }
-        // the credentials open a new session when the hub restarts
-        this._hub = new HubConnection_1.HubConnection(this, userid, password);
-        this.make_channel_loop();
+        return instance;
+    }
+    /** the requests go to another hub of the pair from now on (HubConnection.moveTo) */
+    _move_to(address) {
+        this._protocol = address.protocol;
+        this._url = address.url;
+        this._port = address.port;
+    }
+    /** the address of the hub that writes, when a connection knows the hub of this address as one of its pair */
+    static _address_now(address) {
+        for (const k in FileSystem._insts) {
+            const hubs = FileSystem._insts[k]._hub_list;
+            if (hubs && hubs.follows && hubs.paired && hubs.has(address))
+                return hubs.current;
+        }
+        return address;
+    }
+    /** X-Spinal-Refused: the loads of a request the hub refused (their callback numbers), before its answer is applied */
+    _loads_refused(header) {
+        if (header === undefined)
+            return;
+        for (const word of header.split(',')) {
+            const nb = Number(word);
+            if (Number.isSafeInteger(nb) && typeof FileSystem._callbacks[nb] === 'function')
+                this._refused_loads.add(nb);
+        }
     }
     /**
      * the https.Agent of the requests of this connection (Node) : keep-alive, with the client certificate and the
@@ -377,13 +419,15 @@ class FileSystem {
         return true;
     }
     load(path, callback) {
+        var _a;
+        (_a = this._paths) === null || _a === void 0 ? void 0 : _a.add(path);
         if (typeof callback === 'undefined') {
             return new Promise((resolve, reject) => {
                 FileSystem._send_chan();
                 this.send(`L ${FileSystem._nb_callbacks} ${encodeURI(path)} `, true);
                 FileSystem._callbacks[FileSystem._nb_callbacks] = (model, isError) => {
                     if (!model || isError)
-                        reject(new Error('Error Load'));
+                        reject((0, HubRefusedError_1.loadError)('Error Load', path, isError));
                     resolve(model);
                 };
                 FileSystem._nb_callbacks++;
@@ -412,7 +456,8 @@ class FileSystem {
             return res;
         }
         catch (error) {
-            if (dir === '/')
+            // refused is not absent: nothing is made in its place
+            if (dir === '/' || (error === null || error === void 0 ? void 0 : error.code) === HubRefusedError_1.HUB_REFUSED)
                 throw error;
             const lst = dir
                 .split('/')
@@ -439,7 +484,8 @@ class FileSystem {
             return this.load_or_make_dirProm(dir);
         this.load(dir, (res, err) => {
             if (err) {
-                if (dir === '/') {
+                // (refused is not absent: nothing is made in its place)
+                if (dir === '/' || err === HubRefusedError_1.HUB_REFUSED) {
                     return callback(null, err);
                 }
                 else {
@@ -480,7 +526,7 @@ class FileSystem {
             return new Promise((resolve, reject) => {
                 this._load_ptr_once(ptr, (model, isError) => {
                     if (!model || isError)
-                        reject(new Error('Error Load ptr'));
+                        reject((0, HubRefusedError_1.loadError)('Error Load ptr', ptr, isError));
                     resolve(model);
                 });
             });
@@ -654,9 +700,9 @@ class FileSystem {
             return new Promise((resolve, reject) => {
                 FileSystem._send_chan();
                 this.send(`r ${ptr} ${FileSystem._nb_callbacks} `, true);
-                FileSystem._callbacks[FileSystem._nb_callbacks] = (model) => {
+                FileSystem._callbacks[FileSystem._nb_callbacks] = (model, isError) => {
                     if (!model)
-                        reject(new Error('Error load_right'));
+                        reject((0, HubRefusedError_1.loadError)('Error load_right', ptr, isError));
                     resolve(model);
                 };
                 FileSystem._nb_callbacks++;
@@ -699,7 +745,7 @@ class FileSystem {
         var _a, _b;
         if (this._waiting_shares.length === 0)
             return changes;
-        const out = changes || { cre: '', mod: '', later: [], taken: [], registered: [], graph: FileSystem._batch_graph() };
+        const out = changes || { cre: '', mod: '', later: [], taken: [], registered: [], graph: FileSystem._batch_graph(), ...FileSystem._keeper([this]) };
         for (const share of this._waiting_shares) {
             FileSystem.set_server_id_if_necessary(out, share.model);
             this._data_to_send += share_command(share.model._server_id, share.share_type, share.targetName, share.file_name);
@@ -780,7 +826,7 @@ class FileSystem {
             FileSystem.merge_ops && takers.length === 1 && takers[0]._hub_list_delta() && takers[0]._hub.writesListChanges(), takers.length === 1 ? takers[0]._list_epoch() : undefined)
             : undefined;
         let changes = takers.length > 0 && FileSystem._objects_to_send.size > 0
-            ? FileSystem._get_chan_data(resyncing ? Infinity : FileSystem.max_batch_size, writer)
+            ? FileSystem._get_chan_data(resyncing ? Infinity : FileSystem.max_batch_size, writer, takers)
             : undefined;
         for (const inst of takers)
             changes = inst._write_waiting_shares(changes);
@@ -848,7 +894,7 @@ class FileSystem {
      * @memberof FileSystem
      */
     _eval_hub_answer(responseText, withCallbacks, afterEval, fromPush = false) {
-        var _a, _b;
+        var _a, _b, _d;
         if (!responseText)
             return;
         // the order of the changes (SpinalHub 4.4.0): a push older than a local change not answered yet is kept aside
@@ -947,6 +993,10 @@ class FileSystem {
                         _c.push([cb, id, error]);
                     },
                     tmpId: (tmp, id) => {
+                        var _a, _b;
+                        // (a receipt of the connection, no model of the program: HubLedger)
+                        if ((_b = (_a = this._hub) === null || _a === void 0 ? void 0 : _a.receiptMade) === null || _b === void 0 ? void 0 : _b.call(_a, tmp, id))
+                            return;
                         void FileSystem._tmp_id_to_real(tmp, id);
                     },
                     session: (inst, session) => {
@@ -1066,7 +1116,8 @@ class FileSystem {
         // request (otherwise it waited for _have_model_changed_debounced, 250 ms per load then write)
         if (fromPush && _c.length > 0)
             FileSystem._plan_send_after_push();
-        for (const [nbCb, servId, error] of _c) {
+        for (const [nbCb, servId, failed] of _c) {
+            const error = ((_d = this._refused_loads) === null || _d === void 0 ? void 0 : _d.delete(nbCb)) && failed ? HubRefusedError_1.HUB_REFUSED : failed;
             // a range / figures command refused (a wrong id, a node that is no time series)
             const series = FileSystem._series_callbacks.get(nbCb);
             if (series !== undefined) {
@@ -1599,6 +1650,7 @@ class FileSystem {
             later: out.later.length,
             w: out.w !== undefined ? out.w.mark() : undefined,
             nodeOps: out.nodeOps !== undefined ? out.nodeOps.length : 0,
+            wrote: out.wrote !== undefined ? out.wrote.length : 0,
         };
     }
     /** takes back what was written in a batch since mark: its new models forget their temporary id */
@@ -1615,6 +1667,8 @@ class FileSystem {
             model._server_id = undefined;
         }
         out.later.length = mark.later;
+        if (out.wrote !== undefined)
+            out.wrote.length = mark.wrote;
         out.deferred.length = 0;
         out.depth = 0;
         if (out.w !== undefined && mark.w !== undefined)
@@ -1647,7 +1701,12 @@ class FileSystem {
         }
         return takers > 0 ? { epoch } : undefined;
     }
-    static _get_chan_data(budget, writer) {
+    /** which connection keeps what a batch changes, for the hub that may take over (HubLedger): the first of a pair */
+    static _keeper(takers) {
+        const keeper = takers.find((inst) => { var _a, _b; return (_b = (_a = inst._hub) === null || _a === void 0 ? void 0 : _a.keepsLedger) === null || _b === void 0 ? void 0 : _b.call(_a); });
+        return keeper === undefined ? {} : { wrote: [], keeper: keeper._hub };
+    }
+    static _get_chan_data(budget, writer, takers = []) {
         var _a;
         const out = {
             cre: '',
@@ -1660,6 +1719,7 @@ class FileSystem {
             deferred: [],
             depth: 0,
             graph: FileSystem._batch_graph(),
+            ...FileSystem._keeper(takers),
         };
         let nb_model = 0;
         for (const [id, model] of FileSystem._objects_to_send) {
@@ -1673,7 +1733,13 @@ class FileSystem {
             out.taken.push(model);
             const mark = FileSystem._out_mark(out);
             try {
+                const known = out.wrote !== undefined && model._server_id != null;
                 model._get_fs_data(out);
+                if (known) {
+                    const wrote = (0, HubConnection_1.wroteAttributes)(model);
+                    if (wrote !== undefined)
+                        out.wrote.push(wrote);
+                }
                 while (out.deferred.length > 0)
                     out.deferred.pop()._get_fs_data(out);
                 if (FileSystem.replay_window > 0) {
@@ -1909,6 +1975,29 @@ FileSystem.upload_progress_interval = 1000;
  * @memberof FileSystem
  */
 FileSystem.reconnect_max_delay = 10000;
+/**
+ * ms each hub of a list has to say whether it writes, when the one in use does not answer or does not write anymore
+ * (the hubs of a pair, SpinalHub 4.8.0)
+ * @static
+ * @default 3000
+ */
+FileSystem.hub_look_timeout = 3000;
+/**
+ * with several hubs, ms without a byte from the one in use after which it is asked whether it still writes; without
+ * an answer twice, the others are asked: a machine that lost its power closes no connection. 0: never
+ * @static
+ * @default 5000
+ */
+FileSystem.hub_watch_interval = 5000;
+/**
+ * Two connections of one program to the same hub with two accounts share their models: a model one of them loaded
+ * is given to the other without asking the hub. With a hub that knows rights (SpinalHub 4.8.0), what one account
+ * may read would so be given to the other: 'refuse', the second connection is closed with an error. 'allow': as
+ * before, for a program whose accounts may read the same things
+ * @static
+ * @default 'refuse'
+ */
+FileSystem.several_accounts = 'refuse';
 /**
  * wait, in ms, before trying again after the hub refused the credentials (a wrong password does not become right
  * by retrying at once: the hub may be fixed meanwhile). Doubles at each refusal up to login_retry_max_delay
