@@ -28,11 +28,11 @@
 //
 //   SPINALHUB_BIN=/path/to/spinalhub node test/restartFuzz.js '{"family":"places","hubs":1,"rounds":500,"seed":1}'
 //
-// Prints one line per bad round, then RESULT and a JSON object. torn: the rounds where the hub that came back had a
-// part of a request only (SpinalHub 4.8.0 writes the changes of a round in blocks of 500 models: killed between two
-// blocks, a request is there with its receipt and without some of its models; and a round writes a model as it is when
-// it comes to it, with the changes of requests made since the round began, whose receipts are for the next one). Told by asking that hub before the
-// program sends it anything (tornBy); what the changes give is not known then: the run goes on with new hubs. FUZZ_LOG=1: what the connection said in a bad round.
+// Prints one line per bad round, then RESULT and a JSON object. torn: the wrong rounds where the hub that came back had a
+// part of a request only (watchTorn asks it before the program sends it anything). SpinalHub writes a model as it is when
+// a round comes to it, with changes made since the round began, and a large round in blocks of 500 models: killed there, a
+// request is there without its receipt, or with it and without some of its models. The run goes on with new hubs.
+// FUZZ_LOG=1: what the connection said, and what the hub had of each request, in a wrong round.
 
 const fs = require('fs');
 const os = require('os');
@@ -115,8 +115,8 @@ class One {
  * are not there, or without the value they were created with
  * (the id and the text of an item, never 0 nor empty); and those there of an answered request whose receipt is not.
  * There whole without its receipt: the hub can do it (a new item written with a list), a receipt lost by the connector
- * looks the same. Excused only for a request answered in the 2 s before the last answer, or never answered when no
- * value next to the last ids known holds its number; else torn.kept tells it
+ * looks the same. Excused only for a request answered in the 2 s before the last answer, with none after it that has its
+ * receipt, or never answered when no value next to the last ids known holds its number; else torn.kept tells it
  */
 function watchTorn(conn) {
   const torn = [];
@@ -148,7 +148,10 @@ function watchTorn(conn) {
     const found = items.filter((id) => there.has(id));
     if (found.length === 0) return;
     const { receipts, created } = { receipts: conn._hub.ledger.receipts(), created: sent.created.length };
-    const from = Math.max(...receipts, ...[...FileSystem._models.keys()].filter((id) => id > 0 && id % 4 === 0));
+    let from = Math.max(0, ...receipts);
+    FileSystem.forEachModel((model) => {
+      if (model && model._server_id % 4 === 0) from = Math.max(from, model._server_id);
+    });
     const { session } = await ask(conn._hub.opening(0));
     let receipt = false;
     for (let i = 1; i <= created + 2000 && !receipt; i += 2000) {
@@ -161,6 +164,14 @@ function watchTorn(conn) {
   };
   const look = async ({ fates, ids }) => {
     const inUse = used();
+    if (process.env.FUZZ_LOG && torn.read) {
+      const { root } = await torn.read();
+      kept.push(`receipts: the hub came back with sum ${root.sum}, the program has ${torn.root.sum.get()}`);
+      for (const [sent, fate] of fates) {
+        const added = sent.wrote.filter(({ model }) => model === torn.root.sum).map(({ model, ...what }) => JSON.stringify(what).slice(0, 80));
+        kept.push(`receipt ${sent.number} ${fate}${sent.never ? ', never sent' : sent.answered ? '' : ', not answered'}, sent ${conn._hub.droppedSessionAnsweredAt - sent.at} ms before the last answer, ${sent.created.length} models${added.length ? `, sum ${added}` : ''}`);
+      }
+    }
     for (const [sent, fate] of fates) if (fate === 'lost' && !sent.answered && !sent.never) await unanswered(sent);
     const made = new Map();
     const lost = new Set();
@@ -174,13 +185,19 @@ function watchTorn(conn) {
     }
     const all = [...made.keys(), ...lost];
     const present = new Set();
+    const answered = new Set();
     const last = conn._hub.droppedSessionAnsweredAt;
     const session = all.length > 0 ? (await ask(conn._hub.opening(0))).session : undefined;
     for (let i = 0; i < all.length; i += 2000) {
       const some = all.slice(i, i + 2000);
-      const { loads, values } = await ask(`s ${session} ${some.map((id) => `l ${id} ${id} `).join('')}E `);
-      for (const id of some) {
-        const there = loads.get(id) > 0;
+      const { loads, values } = await ask(`s ${session} ${some.map((id, k) => `l ${k + 1} ${id} `).join('')}E `);
+      const silent = some.filter((_id, k) => !loads.has(k + 1)).length;
+      if (silent > 0) torn.kept.push(`the hub did not answer ${silent} loads of ${some.length}`);
+      for (const [k, id] of some.entries()) {
+        // (not answered: nothing is known of it)
+        if (!loads.has(k + 1)) continue;
+        answered.add(id);
+        const there = loads.get(k + 1) > 0;
         const model = made.get(id);
         if (there) present.add(id);
         if (there !== (model !== undefined)) {
@@ -195,7 +212,7 @@ function watchTorn(conn) {
     for (const [sent, fate] of fates) {
       if (fate === 'made' && sent.created.length > 0) {
         const mine = sent.created.filter((model) => inUse.has(model) && made.get(model._server_id) === model);
-        const absent = mine.filter((model) => !present.has(model._server_id)).length;
+        const absent = mine.filter((model) => answered.has(model._server_id) && !present.has(model._server_id)).length;
         if (absent > 0) kept.push(`with its receipt: request ${sent.number}, ${absent} of ${mine.length} models in use not there, sent ${last - sent.at} ms before the last answer`);
       }
       const ids = sent.created.map((model) => model._server_id).filter((id) => lost.has(id));
@@ -203,12 +220,13 @@ function watchTorn(conn) {
       const there = ids.filter((id) => present.has(id)).length;
       const age = last - sent.at;
       if (there > 0) kept.push(`without its receipt: request ${sent.number}, ${there} of ${ids.length} models there, answered ${age} ms before the last answer`);
-      if (there === ids.length && !(age <= 2000)) torn.kept.push(sent.number);
+      const after = [...fates].some(([other, what]) => what === 'made' && other.number > sent.number);
+      if (there > 0 && (after || !(age <= 2000))) torn.kept.push(`request ${sent.number} without its receipt${after ? ', a later one has its own' : ''}, ${age} ms`);
     }
   };
   conn._hub.readLedger = async function (...args) {
     const plan = await readLedger.apply(this, args);
-    if (plan !== undefined) await look(plan).catch((error) => kept.push(`not asked: ${error.message}`));
+    if (plan !== undefined) await look(plan).catch((error) => torn.kept.push(`not asked: ${error.message}`));
     return plan;
   };
   return torn;
@@ -710,6 +728,7 @@ async function main(given) {
     }
     bad++;
     say(`BAD ${given.family} seed ${seed} round ${r} ${how}${ok ? '' : ', not at rest'}${refused.length ? `, refused ${refused}` : ''} ${JSON.stringify(conn.getConnectionStatus().lastSwitch || {})}\n   ops ${log.join(' ').slice(-2500)}\n   program: ${difference(wanted, here)}\n   hub: ${difference(wanted, hub)}${did && there.root.b !== did.b ? `\n   b of the other: want ${did.b} got ${there.root.b}` : ''}`);
+    if (torn.kept.length > 0) say(`   not excused: ${torn.kept.join(', ')}`);
     if (process.env.FUZZ_LOG) say(`   | ${kept.join('\n   | ')}`);
     refused.length = 0;
     // the next rounds start from what is there; not the same for both, or two programs: the end
