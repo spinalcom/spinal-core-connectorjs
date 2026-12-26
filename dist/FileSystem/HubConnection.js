@@ -72,6 +72,9 @@ const SEARCH_MAX = 2000;
 const SEARCH_LONG = 60000;
 // what a hub killed lost was answered less than that long before (ms): it writes its database every 500 ms
 const LOST_AT_MOST = 3000;
+// answered longer than that before (ms): the hub has it, whatever its receipt says (freed by the garbage collector of
+// the hub, in a program that changed nothing since)
+const SURELY_WRITTEN = 60000;
 // the recent changes older than the replay window are forgotten at most every FORGET_INTERVAL ms
 const FORGET_INTERVAL = 1000;
 // the states of a model kept by Tracked.known
@@ -129,7 +132,7 @@ class HubConnection {
         this.seenAt = Date.now();
         this.missedLooks = 0;
         /** what was sent to a hub that has a pair, for the one that may take over */
-        this.ledger = new HubLedger_1.HubLedger((id) => FileSystem_1.FileSystem._models.get(id) !== undefined);
+        this.ledger = new HubLedger_1.HubLedger();
         this.supplying = null;
         this.sessionTerm = 0;
         // current wait between two attempts, 0 while the hub answers
@@ -331,7 +334,7 @@ class HubConnection {
     keepsLedger() {
         if (FileSystem_1.FileSystem.answer_format === 'javascript' || !(FileSystem_1.FileSystem.replay_window > 0))
             return false;
-        return this.hubs.paired || (FileSystem_1.FileSystem.receipts === 'always' && this.fs._hub_reads_commands());
+        return this.hubs.paired || (FileSystem_1.FileSystem.receipts === 'always' && this.fs._hub_reads_commands() && this.fs._hub_keeps_session_models());
     }
     /** the hub answers a creation of the ledger, no model of the program */
     receiptMade(tmp, id) {
@@ -1844,8 +1847,8 @@ class HubConnection {
         if (unanswered !== undefined) {
             const read = await aside(load([unanswered.list]));
             told.items = read && read.lists.get(unanswered.list);
-            const fresh = this.ledger.freshReceipt(unanswered, told.items);
-            const more = fresh !== undefined ? await ask(opened.session, load([fresh])) : undefined;
+            const near = this.ledger.freshReceipts(unanswered, told.items);
+            const more = near.length > 0 ? await aside(load(near)) : undefined;
             if (more !== undefined)
                 more.values.forEach((value, id) => told.receipts.set(id, value));
         }
@@ -1894,6 +1897,8 @@ class HubConnection {
             let fate = plan.fates.get(sent) || 'unknown';
             // (cannot be told, but answered several rounds of the hub before it stopped: in its database)
             if (fate === 'unknown' && sent.answered && sent.at < this.droppedSessionAnsweredAt - LOST_AT_MOST)
+                fate = 'made';
+            if (fate === 'lost' && sent.answered && sent.at < this.droppedSessionAnsweredAt - SURELY_WRITTEN)
                 fate = 'made';
             const made = fate === 'made';
             count[fate]++;

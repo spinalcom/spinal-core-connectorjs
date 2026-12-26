@@ -13,7 +13,8 @@
   - `getConnectionStatus()`: `hubs`, `term`, `switches`, `lastSwitch`. `FileSystem.hub_look_timeout`,
     `FileSystem.hub_watch_interval`.
   - A pair taken apart, or made again from the start, is noticed after a while (`FileSystem.hub_apart_delay`).
-  - `FileSystem.receipts = 'always'`: the receipts with one hub without a pair too (`'pair'` by default).
+  - `FileSystem.receipts = 'always'`: the receipts with one hub without a pair too (`'pair'` by default),
+    from SpinalHub 4.7.1 on (the garbage collector of the older ones frees them).
   - With several hubs no request follows a redirection (time series, files). What goes to the account commands in
     https does not go to another hub in http.
 - **Rights**: `HubRefusedError` for a load the hub refuses (`X-Spinal-Refused`), `load_or_make_dir` makes nothing in the
@@ -35,7 +36,7 @@
   - an item another program had pushed or taken out, lost by a second restart, was put back by this one.
 - Tests: `test/hubAddresses.test.js` (no hub), `test/hubSwitch.test.js`, `test/hubSwitchKeep.test.js`,
   `test/hubSwitchLoad.test.js`, `test/hubFront.test.js`, `test/hubRights.test.js` (pairs of real hubs),
-  `test/restartKeep.test.js` (one hub), `test/hubLedger.test.js` (no hub), `test/restartFuzz.test.js` (random changes
+  `test/restartKeep.test.js` (one hub), `test/hubLedger.test.js`, `test/restartFuzz.test.js` (random changes
   through restarts and changes of writer; `FUZZ_ROUNDS`, `FUZZ_SEED`, `FUZZ_FAMILY` for a long run).
 
 - **A new connection (or the one left open) follows the models a closed connection loaded.** The models are kept in

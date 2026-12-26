@@ -122,16 +122,17 @@ session for one of the new hub (the password is sent only if that is refused), a
 - what the hub that stopped had answered and lost (a killed hub loses its last half second) is made again, and what it
   had done without answering is not done twice: values, `add()`, items pushed and taken out, models created (they get
   new ids), changes of nodes, commands of the time series. The connection knows it by small values it writes with
-  each request (receipts): two or three more commands per request that changes something, only with such a pair.
+  each request (receipts): a few more commands per request that changes something, only with such a pair.
 - a value another program changed since on the new hub stays: it is newer.
 - `getConnectionStatus()` has `hubs`, `term`, `switches` and `lastSwitch` (`made`, `lost`, `unknown`: requests,
   `created`: models created again). `conn.getConnectionStatus().hub` is the hub in use.
 
 Not made again: a file sent in the last second (its upload is another request; the program gets the error or sends it
 again), a model created by the very first request of a program given one address. What another program had created and never
-got back on the hub is missing for everyone. A hub killed while it writes more than 500 models changed
-at once may keep a part of a request only, with its receipt (it writes them in blocks of 500): values made then can stay
-at 0 or empty on the hub until they change.
+got back on the hub is missing for everyone. The hub writes its changes while it
+goes on: killed at that moment, it may keep a part of a request without its receipt, which is then made again (an
+`add()` counted twice, an item twice in a list), and above 500 models changed at once the receipt without a part of its
+request (values that stay at 0 or empty until they change). Rare, and to be fixed in the hub.
 
 ```ts
 FileSystem.hub_look_timeout = 3000;    // ms a hub has to say whether it writes
@@ -148,7 +149,7 @@ nothing is taken: a former writer that wakes up looks the same. The program must
 
 **One hub without a pair.** What a killed hub lost is told by comparing the models with what it gives back. That does not
 tell for models created in its last second, changes of the nodes of a graph, and a value two programs add to.
-`FileSystem.receipts = 'always'` (default `'pair'`) writes the receipts with one hub too (4.4.0 and later): these
+`FileSystem.receipts = 'always'` (default `'pair'`) writes the receipts with one hub too (4.7.1 and later): these
 are then made again as with a pair, for one more small command per request that changes something.
 
 An older connector behind a front that leads to the hub that writes sees a restart of the hub.

@@ -353,7 +353,7 @@ export class FileSystem {
    * After a hub was killed, what it lost of the last second is told from what it has by a receipt each request that
    * changes something leaves on it (HubLedger): a few more bytes per request, and a value more on the hub for each one
    * of a window of 5 s. 'pair' (default): with the hubs of a pair only. 'always': with one hub too, from SpinalHub
-   * 4.4.0 on. Without receipts, a hub killed (not stopped) and started again keeps the values, the lists and the
+   * 4.7.1 on (the garbage collector of the older ones frees the receipts). Without receipts, a hub killed (not stopped) and started again keeps the values, the lists and the
    * attributes changed in its last second, compared with what it has; a model created in that second, a value both
    * this program and another added to, a change of the nodes of a graph may be lost.
    */
@@ -821,6 +821,13 @@ export class FileSystem {
   _hub_reads_commands(): boolean {
     const v = this._hub_version;
     return v !== null && (v[0] > 4 || (v[0] === 4 && v[1] >= 4));
+  }
+
+  /** the hub keeps what a session made, linked by nothing, while the session lives (HubLedger; seen on 4.7.1) */
+  _hub_keeps_session_models(): boolean {
+    const v = this._hub_version;
+    if (v === null) return false;
+    return v[0] !== 4 ? v[0] > 4 : v[1] !== 7 ? v[1] > 7 : v[2] >= 1;
   }
 
   /** the hub sends the data of the loads through the long poll when asked (SpinalHub 4.4.0) */

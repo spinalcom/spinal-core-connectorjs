@@ -14,10 +14,18 @@ import { type HubAnswer } from './HubAnswer';
  * The hub writes a value as it is when it is written, not as it was when the round began: a value that waits to be
  * written and takes the number of a request still running would be there without the changes of that request. So a
  * receipt serves again after REUSE only, and a request that finds none makes its own: its presence is the proof.
- * There are as many as requests in REUSE. One list, of the ledger too, takes the ids of the models each request
- * creates and of its new receipt, for the request that is never answered (there is one at most).
+ * There are as many as requests in REUSE.
  *
- * Nothing links these models: the garbage collector of the hub frees them once the session is over.
+ * No model refers to a receipt. The round writes with a model the new ones it refers to: a new receipt put in a list
+ * that a request before had changed was written with that list by the round that was running, without the changes of
+ * its own request. And the garbage collector of the hub keeps what a session made and nothing links for as long as the
+ * session lives, but frees after two collections (one an hour by default) what was linked, then taken out: the receipt
+ * was nowhere when it was written again, and what the hub had was counted as lost and made a second time.
+ *
+ * The answer gives the id of a new receipt. For the request that is never answered (there is one at most) a list, of
+ * the ledger too, takes the ids of the models it creates and of a marker made just before the receipt: the hub gives
+ * the ids in order, so the receipt is one of the next ones (NEAR: other programs create models at the same time), the
+ * one that holds the number. The numbers start anywhere, no other program has the same.
  */
 /** a receipt serves again after that long (ms): several rounds of the hub (one every 500 ms) */
 export declare const REUSE = 5000;
@@ -46,7 +54,7 @@ export interface Sent {
     /** the id of its receipt; undefined for one it makes (fresh), until it is answered */
     receipt?: number;
     fresh: boolean;
-    /** the list that names the models it created, in the order of created, then its fresh receipt */
+    /** the list that names the models it created, in the order of created, then the marker of its fresh receipt */
     list?: number;
     /** when it left, then when it was answered */
     at: number;
@@ -72,7 +80,6 @@ export interface Told {
     readable: boolean;
 }
 export declare class HubLedger {
-    private readonly isModel;
     /** the requests of the window, the oldest first */
     sent: Sent[];
     /** the last request forgotten (Sent.batch): the hub has it, and the ones before it */
@@ -82,10 +89,8 @@ export declare class HubLedger {
     private list;
     private listComing;
     private readonly coming;
-    private readonly mine;
+    private readonly markers;
     private count;
-    /** isModel: the id of a model of the program, which is no receipt */
-    constructor(isModel?: (id: number) => boolean);
     /** the ids belong to a session of a hub: a new one makes its own */
     reset(): void;
     /** the next request can be told of, answered or not */
@@ -110,10 +115,10 @@ export declare class HubLedger {
     /** the request never answered, when the list is needed to tell what became of it (or the ids it gave) */
     asksList(): Sent | undefined;
     /**
-     * the receipt a request never answered made, by the list; undefined: the list is the one of an earlier request. One
-     * of the same length may be too: it is its receipt when it holds its number (fates)
+     * where the receipt a request never answered made may be, by the marker in the list; the list may be the one of an
+     * earlier request: the receipt is the one that holds its number (fates)
      */
-    freshReceipt(sent: Sent, items: number[] | undefined): number | undefined;
+    freshReceipts(sent: Sent, items: number[] | undefined): number[];
     /** what became of each request; ids: the ones of the models of the request never answered, when it was made */
     fates(told: Told): {
         fates: Map<Sent, Fate>;

@@ -23,11 +23,16 @@
  */
 
 // What a connection keeps of its requests for the hub that takes over (FileSystem/HubLedger.ts): what became of each,
-// told from the receipts and the list that hub has; how much is kept. No hub needed.
+// told from the receipts and the list that hub has; how much is kept; with a real hub, that it keeps the receipts.
 
 const { describe, it, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
-const { HubLedger, REUSE } = require('../dist/FileSystem/HubLedger');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { HubLedger, REUSE, readAside } = require('../dist/FileSystem/HubLedger');
+const { spinalCore, FileSystem, Model } = require('..');
+const { Hub, skipBefore, sleep, freePort } = require('./realHub');
 
 describe('the ledger of a connection', () => {
   const realNow = Date.now;
@@ -42,20 +47,18 @@ describe('the ledger of a connection', () => {
   const send = (options, answered = true) => {
     const { sent, text } = ledger.sending(what(options), newTmp);
     if (answered) {
-      if (sent.fresh) ledger.made(Number(/N (\d+) Val/.exec(text)[1]), (nextId += 4));
+      if (sent.fresh) ledger.made(Number(/N \d+ Val N (\d+) Val/.exec(text)[1]), (nextId += 4));
       sent.answered = true;
       sent.at = now;
     }
     return { sent, text };
   };
-  const inMemory = new Set();
   beforeEach(() => {
     now = 1e6;
     tmp = 0;
     nextId = 1000;
     Date.now = () => now;
-    inMemory.clear();
-    ledger = new HubLedger((id) => inMemory.has(id));
+    ledger = new HubLedger();
     ledger.supply(newTmp);
     ledger.made(tmp + 1, 400);
   });
@@ -65,16 +68,25 @@ describe('the ledger of a connection', () => {
     send({});
     now += 1000;
     const { sent } = send({ created: models(101, 105) }, false);
+    // the models, then the marker; another program made two models before the receipt
     const items = [500, 504, 508];
-    assert.equal(ledger.freshReceipt(sent, items), 508);
-    const { fates, ids } = ledger.fates({ receipts: new Map([[1004, 1], [508, sent.number]]), items, readable: true });
+    const near = ledger.freshReceipts(sent, items);
+    assert.ok(near.includes(520) && !near.includes(508));
+    const { fates, ids } = ledger.fates({ receipts: new Map([[1004, 1], [512, 7], [520, sent.number]]), items, readable: true });
     assert.equal(fates.get(sent), 'made');
     assert.deepEqual(ids.get(sent), [500, 504]);
   });
 
+  it('the list of a request never answered there without its receipt (the hub was killed in between): lost', () => {
+    const { sent } = send({ created: models(101) }, false);
+    const { fates, ids } = ledger.fates({ receipts: new Map([[512, 7]]), items: [500, 504], readable: true });
+    assert.equal(fates.get(sent), 'lost');
+    assert.equal(ids.size, 0);
+  });
+
   it('a request never answered, lost, after one whose list has the length of its own: lost, not made with other models', () => {
     for (const [before, created] of [[[500], []], [[500, 504, 508], [101, 105]], [[500, 504], [101]]]) {
-      ledger = new HubLedger((id) => inMemory.has(id));
+      ledger = new HubLedger();
       ledger.supply(newTmp);
       ledger.made(tmp + 1, 400);
       const first = send({});
@@ -85,18 +97,12 @@ describe('the ledger of a connection', () => {
       now += 1000;
       const { sent } = send({ created: models(...created) }, false);
       assert.equal(sent.fresh, true);
-      const receipts = new Map([[first.sent.receipt, second.sent.number]]);
-      const items = before;
-      // the last one is a number of the program, whatever its value: not in memory (dropped since), or there
+      // values of the program, or receipts of other programs, all after the last one
       for (const value of [21.5, second.sent.number, sent.number + 1]) {
-        const told = { receipts: new Map(receipts), items, readable: true };
-        const fresh = ledger.freshReceipt(sent, items);
-        if (fresh !== undefined) told.receipts.set(fresh, value);
-        assert.equal(ledger.fates(told).fates.get(sent), 'lost', `${before.length} models before, ${created.length} here, value ${value}`);
+        const receipts = new Map([[first.sent.receipt, second.sent.number]]);
+        for (const id of ledger.freshReceipts(sent, before)) receipts.set(id, value);
+        assert.equal(ledger.fates({ receipts, items: before, readable: true }).fates.get(sent), 'lost', `${before.length} models before, ${created.length} here, value ${value}`);
       }
-      inMemory.add(before[before.length - 1]);
-      assert.equal(ledger.freshReceipt(sent, items), undefined);
-      inMemory.clear();
     }
   });
 
@@ -113,6 +119,26 @@ describe('the ledger of a connection', () => {
     const again = send({});
     assert.equal(again.sent.fresh, false);
     assert.equal(again.sent.receipt, first.sent.receipt);
+  });
+
+  it('nothing refers to a receipt: a round of the hub would write it with that, before the changes of its request', () => {
+    // (and the garbage collector of the hub frees what was linked, then taken out)
+    const linked = new Set();
+    const receipts = new Set();
+    for (let i = 0; i < 40; i++) {
+      now += REUSE / 10;
+      const { sent, text } = send({ created: models(...(i % 3 ? [101 + 4 * i] : [])) });
+      if (sent.fresh) receipts.add(/N \d+ Val N (\d+) Val/.exec(text)[1]);
+      receipts.add(String(sent.receipt));
+      for (const [, ids] of text.matchAll(/C 400 (\S+)/g)) ids.split(',').forEach((id) => linked.add(id));
+    }
+    assert.ok(linked.size > 10);
+    assert.deepEqual([...receipts].filter((id) => linked.has(id)), []);
+  });
+
+  it('two connections do not count the same numbers', () => {
+    const other = new HubLedger();
+    assert.notEqual(other.sending(what({}), newTmp).sent.number, send({}).sent.number);
   });
 
   it('a long run: what is kept and the values made on the hub stay few', () => {
@@ -134,5 +160,43 @@ describe('the ledger of a connection', () => {
     now += 60000;
     ledger.forget(now - 5000);
     assert.deepEqual(ledger.sent, [sent]);
+  });
+});
+
+describe('the ledger on a hub that collects its garbage', { skip: skipBefore('4.7.1') }, () => {
+  it('the receipts that serve are there after several collections', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'spinal-ledger-'));
+    const hub = new Hub(dir, await freePort(), await freePort());
+    const { receipts } = FileSystem;
+    let conn;
+    try {
+      // a collection every second
+      await hub.start({}, ['-g', '* * * * * *']);
+      FileSystem.receipts = 'always';
+      conn = spinalCore.connect(`http://168:${hub.password}@127.0.0.1:${hub.port}/`);
+      const root = new Model({ v: 0 });
+      await new Promise((resolve, reject) => spinalCore.store(conn, root, '/ledger', resolve, reject));
+      const { ledger } = conn._hub;
+      let again = 0;
+      for (const end = Date.now() + 12000; Date.now() < end; await sleep(100)) {
+        root.v.add(1);
+        if (ledger.sent.some((sent) => !sent.fresh)) again++;
+      }
+      while (FileSystem.hasPendingChanges() || FileSystem._sending_data) await sleep(50);
+      assert.ok(again > 0, 'no receipt served again');
+      const collections = fs.readFileSync(path.join(dir, 'hub.log'), 'utf8').match(/garbageCollector end/g) || [];
+      assert.ok(collections.length >= 6, `${collections.length} collections`);
+      const ask = (body) => conn._hub.request('post', '', body, 5000, undefined, undefined, 5000, true).then(readAside);
+      const asked = ledger.sent.filter((sent) => sent.receipt !== undefined);
+      const { session } = await ask(`U 168 ${hub.password} S 0 E `);
+      const { values } = await ask(`s ${session} ${ledger.receipts().map((id) => `l ${id} ${id} `).join('')}E `);
+      assert.ok(asked.length > 3, `${asked.length} requests`);
+      assert.deepEqual(asked.filter((sent) => !(values.get(sent.receipt) >= sent.number)).map((sent) => sent.number), [], `receipts missing on the hub, of ${asked.length} requests`);
+    } finally {
+      FileSystem.receipts = receipts;
+      if (conn) conn.close();
+      await hub.stop();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

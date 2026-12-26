@@ -273,7 +273,7 @@ export declare class FileSystem {
      * After a hub was killed, what it lost of the last second is told from what it has by a receipt each request that
      * changes something leaves on it (HubLedger): a few more bytes per request, and a value more on the hub for each one
      * of a window of 5 s. 'pair' (default): with the hubs of a pair only. 'always': with one hub too, from SpinalHub
-     * 4.4.0 on. Without receipts, a hub killed (not stopped) and started again keeps the values, the lists and the
+     * 4.7.1 on (the garbage collector of the older ones frees the receipts). Without receipts, a hub killed (not stopped) and started again keeps the values, the lists and the
      * attributes changed in its last second, compared with what it has; a model created in that second, a value both
      * this program and another added to, a change of the nodes of a graph may be lost.
      */
@@ -673,6 +673,8 @@ export declare class FileSystem {
      */
     /** the hub runs binary and JSON requests (SpinalHub 4.4.0, from PowerBy) */
     _hub_reads_commands(): boolean;
+    /** the hub keeps what a session made, linked by nothing, while the session lives (HubLedger; seen on 4.7.1) */
+    _hub_keeps_session_models(): boolean;
     /** the hub sends the data of the loads through the long poll when asked (SpinalHub 4.4.0) */
     _hub_loads_in_channel(): boolean;
     /** the hub follows the versions of the lists, and this connector asks it to (FileSystem.list_delta) */

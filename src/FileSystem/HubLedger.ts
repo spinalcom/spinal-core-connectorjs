@@ -39,14 +39,24 @@ import { applyBinary, applyJson, type AnswerTarget, type HubAnswer } from './Hub
  * The hub writes a value as it is when it is written, not as it was when the round began: a value that waits to be
  * written and takes the number of a request still running would be there without the changes of that request. So a
  * receipt serves again after REUSE only, and a request that finds none makes its own: its presence is the proof.
- * There are as many as requests in REUSE. One list, of the ledger too, takes the ids of the models each request
- * creates and of its new receipt, for the request that is never answered (there is one at most).
+ * There are as many as requests in REUSE.
  *
- * Nothing links these models: the garbage collector of the hub frees them once the session is over.
+ * No model refers to a receipt. The round writes with a model the new ones it refers to: a new receipt put in a list
+ * that a request before had changed was written with that list by the round that was running, without the changes of
+ * its own request. And the garbage collector of the hub keeps what a session made and nothing links for as long as the
+ * session lives, but frees after two collections (one an hour by default) what was linked, then taken out: the receipt
+ * was nowhere when it was written again, and what the hub had was counted as lost and made a second time.
+ *
+ * The answer gives the id of a new receipt. For the request that is never answered (there is one at most) a list, of
+ * the ledger too, takes the ids of the models it creates and of a marker made just before the receipt: the hub gives
+ * the ids in order, so the receipt is one of the next ones (NEAR: other programs create models at the same time), the
+ * one that holds the number. The numbers start anywhere, no other program has the same.
  */
 
 /** a receipt serves again after that long (ms): several rounds of the hub (one every 500 ms) */
 export const REUSE = 5000;
+/** how many ids after its marker a receipt is looked for */
+const NEAR = 64;
 
 /** what a request wrote in a list, a value or the attributes of a model the hub had */
 export interface Wrote {
@@ -67,7 +77,7 @@ export interface Sent {
   /** the id of its receipt; undefined for one it makes (fresh), until it is answered */
   receipt?: number;
   fresh: boolean;
-  /** the list that names the models it created, in the order of created, then its fresh receipt */
+  /** the list that names the models it created, in the order of created, then the marker of its fresh receipt */
   list?: number;
   /** when it left, then when it was answered */
   at: number;
@@ -105,18 +115,15 @@ export class HubLedger {
   private list: number | undefined;
   private listComing: number | undefined;
   private readonly coming = new Map<number, Sent>();
-  private readonly mine = new Set<number>();
-  private count = 0;
-
-  /** isModel: the id of a model of the program, which is no receipt */
-  constructor(private readonly isModel: (id: number) => boolean = () => false) {}
+  private readonly markers = new Set<number>();
+  private count = Math.floor(Math.random() * 1e9) * 1000;
 
   /** the ids belong to a session of a hub: a new one makes its own */
   reset(): void {
     this.free = [];
     this.list = this.listComing = undefined;
     this.coming.clear();
-    this.mine.clear();
+    this.markers.clear();
     this.sent = [];
   }
 
@@ -139,11 +146,11 @@ export class HubLedger {
       this.list = id;
       return true;
     }
+    if (this.markers.delete(tmp)) return true;
     const sent = this.coming.get(tmp);
     if (sent === undefined) return false;
     this.coming.delete(tmp);
     sent.receipt = id;
-    this.mine.add(id);
     this.free.push({ id, at: Date.now() });
     return true;
   }
@@ -160,10 +167,12 @@ export class HubLedger {
     let text = '';
     let name: number;
     if (receipt === undefined) {
+      const marker = newTmp();
       name = newTmp();
+      this.markers.add(marker);
       this.coming.set(name, sent);
-      text = `N ${name} Val `;
-      ids.push(name);
+      text = `N ${marker} Val N ${name} Val `;
+      ids.push(marker);
     } else {
       name = receipt.id;
       receipt.at = now;
@@ -209,13 +218,13 @@ export class HubLedger {
   }
 
   /**
-   * the receipt a request never answered made, by the list; undefined: the list is the one of an earlier request. One
-   * of the same length may be too: it is its receipt when it holds its number (fates)
+   * where the receipt a request never answered made may be, by the marker in the list; the list may be the one of an
+   * earlier request: the receipt is the one that holds its number (fates)
    */
-  freshReceipt(sent: Sent, items: number[] | undefined): number | undefined {
-    if (!sent.fresh || items === undefined || items.length !== sent.created.length + 1) return undefined;
-    const id = items[items.length - 1];
-    return id > 0 && !this.mine.has(id) && !this.isModel(id) ? id : undefined;
+  freshReceipts(sent: Sent, items: number[] | undefined): number[] {
+    if (!sent.fresh || items === undefined || items.length !== sent.created.length + 1) return [];
+    const marker = items[items.length - 1];
+    return marker > 0 ? Array.from({ length: NEAR }, (_none, i) => marker + 4 * (i + 1)) : [];
   }
 
   /** what became of each request; ids: the ones of the models of the request never answered, when it was made */
@@ -227,14 +236,13 @@ export class HubLedger {
         fates.set(sent, 'lost');
         continue;
       }
-      const receipt = sent.receipt !== undefined ? sent.receipt : this.freshReceipt(sent, told.items);
-      const number = receipt === undefined ? undefined : told.receipts.get(receipt);
+      const number =
+        sent.receipt !== undefined
+          ? told.receipts.get(sent.receipt)
+          : this.freshReceipts(sent, told.items).map((id) => told.receipts.get(id)).find((value) => value === sent.number);
       let fate: Fate = 'lost';
       if (!told.readable || (sent.fresh && sent.receipt === undefined && sent.list === undefined)) fate = 'unknown';
-      // (one it made itself, never answered: no request after it could take it again, so its number, no other. The list
-      // an earlier request left ends with the id of any value of the program when that request made no receipt: taken
-      // as one, a request that was lost counted as made, its new models got the ids of other ones)
-      else if (number !== undefined && (sent.receipt === undefined ? number === sent.number : number >= sent.number)) fate = 'made';
+      else if (number !== undefined && number >= sent.number) fate = 'made';
       if (fate === 'made' && !sent.answered && sent.created.length > 0) {
         const items = (told.items || []).slice(0, sent.created.length);
         if (items.length === sent.created.length && items.every((id) => id > 0)) ids.set(sent, items);
