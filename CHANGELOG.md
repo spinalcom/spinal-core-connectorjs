@@ -1,7 +1,18 @@
 # Changelog
 
-## Not released (opt/stale-beta)
+## Not released (opt/restart-fix-beta, opt/stale-beta)
 
+- **Changes lost by a hub that is killed (or loses its power), and not sent again by the program:**
+  - a value changed while the models are loaded back after a restart, answered, then lost by a second restart: the
+    state of the hub was put over it in the program too;
+  - an attribute replaced twice, the second time while the hub is away, when an attribute was taken out too: the hub
+    gives the attributes in another order, which was taken for the state of another program, whose value is newer;
+  - a value changed while the request that creates its model was on its way, changed again and lost with the hub: the
+    older one stayed;
+  - a load answered by the hub whose data was to come by the long poll (4.4.0 and later) never settled when the hub
+    died: it is asked again in the next session.
+- Tests: `test/restartKeep.test.js` (a real hub); `test/restartFuzz.js` (random changes through restarts, started by
+  hand).
 - **A new connection (or the one left open) follows the models a closed connection loaded.** The models are kept in
   one table for the program, by server id. After `close()` (or a connection that gave up) and a new
   `spinalCore.connect` to the same hub, a model reached through a pointer (`File.load`, `Ptr.load`, `load_ptr`, so

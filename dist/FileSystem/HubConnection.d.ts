@@ -87,6 +87,11 @@ export declare class HubConnection {
     private pendingLoads;
     private deferring;
     private deferred;
+    /**
+     * the loads of the program a hub answered, whose data did not come: it comes by the long poll of the session
+     * (load_channel), and not at all when that session is lost. Asked again in the next one (askAgain)
+     */
+    private readonly asked;
     private probing;
     private probeTimer;
     private changesInFlight;
@@ -281,6 +286,9 @@ export declare class HubConnection {
      * The hub answers again : queues the last state of the models changed
      * meanwhile, then what the program asked meanwhile.
      */
+    private forgetAsked;
+    /** what a session that is lost had to give, once: for the next one */
+    private askAgain;
     private undefer;
     /** with auto_reconnect off, the connection gives up after _timeout_reconnect */
     private waitedTooLong;

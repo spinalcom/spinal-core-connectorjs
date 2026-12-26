@@ -176,6 +176,11 @@ class HubConnection {
         // the program asks waits here, to be sent after them
         this.deferring = false;
         this.deferred = '';
+        /**
+         * the loads of the program a hub answered, whose data did not come: it comes by the long poll of the session
+         * (load_channel), and not at all when that session is lost. Asked again in the next one (askAgain)
+         */
+        this.asked = new Map();
         // an empty request asks whether the hub answers again (probeIfWaiting)
         this.probing = false;
         this.probeTimer = null;
@@ -490,7 +495,10 @@ class HubConnection {
         if (carries)
             this.changesInFlight--;
         this.onHubAnswered();
+        if (this.fs._hub_loads_in_channel())
+            loadsOf(queued).forEach((command, cb) => this.asked.set(cb, command));
         this.applyResponse(responseText, protectFrom);
+        this.forgetAsked();
         this.order.requestAnswered(attempt.taken, (model, calls) => FileSystem_1.FileSystem._apply_from_hub(() => calls.forEach(([method, args]) => model[method](...args))));
         if (!opening)
             return;
@@ -709,7 +717,8 @@ class HubConnection {
                 rebase(tracked, model);
             return;
         }
-        if (!isOnHub(model) || !hasPlainState(model))
+        // (one with a temporary id: the request that creates it is on its way, with this state)
+        if (!(isOnHub(model) || isBeingCreated(model)) || !hasPlainState(model))
             return;
         this.tracked.set(model, track(model));
     }
@@ -1010,6 +1019,10 @@ class HubConnection {
                 this.fs.send_data_eval(answer);
                 if (isOpenSession(this.fs._session_num)) {
                     this.order.reset();
+                    // (the ones of a resync this restart cut short: they protect a change from the answers of the session that is
+                    // lost. Kept, a change that hub had answered and lost was not compared with the state of the new one: settle)
+                    this.localChanges.clear();
+                    this.askAgain();
                     break;
                 }
                 this.fs._session_num = OPENING_SESSION;
@@ -1309,6 +1322,21 @@ class HubConnection {
      * The hub answers again : queues the last state of the models changed
      * meanwhile, then what the program asked meanwhile.
      */
+    forgetAsked() {
+        this.asked.forEach((_command, cb) => {
+            if (typeof FileSystem_1.FileSystem._callbacks[cb] !== 'function')
+                this.asked.delete(cb);
+        });
+    }
+    /** what a session that is lost had to give, once: for the next one */
+    askAgain() {
+        this.forgetAsked();
+        if (this.asked.size === 0)
+            return;
+        console.log(`[hub] ${this.asked.size} loads the hub had answered and not given yet are asked again`);
+        this.deferred = Array.from(this.asked.values()).join('') + this.deferred;
+        this.asked.clear();
+    }
     undefer(changed = FileSystem_1.FileSystem._objects_to_send.size) {
         if (!this.deferring)
             return;
@@ -1617,7 +1645,8 @@ function fingerprint(state) {
         case 'pointer':
             return `p${state.value}`;
         case 'attributes': {
-            const names = Object.keys(state.attributes);
+            // (sorted: the hub does not give them in the order they were made in)
+            const names = Object.keys(state.attributes).sort();
             return `o${names.length}:${hash(names.map((name) => { var _a; return `${name}=${(_a = state.attributes[name]) === null || _a === void 0 ? void 0 : _a.model_id}`; }).join(','))}`;
         }
     }
@@ -1832,6 +1861,11 @@ function hasPlainState(model) {
         proto = Object.getPrototypeOf(proto);
     return !!proto && !!proto.constructor && proto.constructor._constructorName === 'Model';
 }
+/** the request that creates it left and is not answered: it has a temporary id */
+function isBeingCreated(model) {
+    const id = model._server_id;
+    return typeof id === 'number' && !!(id & 3) && FileSystem_1.FileSystem._tmp_objects[id] === model;
+}
 /** a model the hub gave an id */
 function isOnHub(model) {
     const sid = model._server_id;
@@ -2008,21 +2042,25 @@ function failLoads(batch) {
 }
 /** the callbacks of the loads of a batch : L n path, l n id, r id n */
 function loadCallbacks(batch) {
+    return Array.from(loadsOf(batch).keys());
+}
+/** the loads of a batch, by their callback */
+function loadsOf(batch) {
     const words = batch.split(' ');
-    const callbacks = [];
+    const loads = new Map();
     for (let i = 0; i < words.length;) {
         const word = words[i];
         if (!Object.prototype.hasOwnProperty.call(ARGUMENTS, word)) {
             i++;
             continue;
         }
-        if (word === 'L' || word === 'l')
-            callbacks.push(Number(words[i + 1]));
-        else if (word === 'r')
-            callbacks.push(Number(words[i + 2]));
-        i += 1 + ARGUMENTS[word];
+        const end = i + 1 + ARGUMENTS[word];
+        if (word === 'L' || word === 'l' || word === 'r') {
+            loads.set(Number(words[word === 'r' ? i + 2 : i + 1]), `${words.slice(i, end).join(' ')} `);
+        }
+        i = end;
     }
-    return callbacks;
+    return loads;
 }
 /** a model whose creation the hub refused : it gets a new temporary id, and an N, when written next */
 function forget(model) {
