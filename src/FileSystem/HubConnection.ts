@@ -219,6 +219,8 @@ export class HubConnection {
   private readonly looking = typeof AbortController !== 'undefined' ? new AbortController() : undefined;
   /** the program was told that it has two accounts on a hub that enforces rights (warnAccounts) */
   private rightsSaid = false;
+  /** the last session a load by its path was asked in (looksLimited) */
+  private pathsAskedIn: unknown;
   /** times the connection went on with another hub of the pair */
   private switches = 0;
   private lastSwitch: IConnectionStatus['lastSwitch'] = null;
@@ -951,6 +953,7 @@ export class HubConnection {
       : writer.format === 'binary'
         ? 'application/x-spinal-commands'
         : 'application/json';
+    if (/(^|\s)L \d/.test(queued)) this.pathsAskedIn = session;
     if (opening) fs._session_num = OPENING_SESSION;
     if (FileSystem._disp) console.log('sent ->', typeof body === 'string' ? body : `${body.length} bytes of binary commands`);
     const attempt: Unanswered = {
@@ -2356,7 +2359,7 @@ export class HubConnection {
       if (this.check === check) this.check = null;
       return;
     }
-    if (missing.length > 0 && this.fs._hub_has('rights') && looksLimited(roots, missing)) {
+    if (missing.length > 0 && this.fs._hub_has('rights') && looksLimited(roots, missing, this.pathsAskedIn === this.fs._session_num)) {
       const still = await this.loadThroughHolders(missing);
       if (generation !== this.generation || this.closed) return;
       missing.length = 0;
@@ -3329,19 +3332,14 @@ function callbackOf(command: string[]): number | undefined {
   }
 }
 /**
- * Models asked by their id in a new session, some of which the hub does not have (missing): an account with limited
- * rights, or models that are no more? The hub answers the same for both. A folder tells: it is given by its id to an
- * account that reads everything, to a limited one by its path only. No folder among them: as if limited
+ * The account of the session looks like one with limited rights: a model refused by its id is answered as one that is no
+ * more, but a folder is given by its id to an account that reads everything only. led: a path was loaded in this
+ * session, which opens its folders to a limited account too: one folder missing is enough then
  */
-function looksLimited(ids: number[], missing: number[]): boolean {
+function looksLimited(ids: number[], missing: number[], led: boolean): boolean {
   const gone = new Set(missing);
-  let folders = 0;
-  for (const id of ids) {
-    if ((FileSystem._models.get(id) as any)?.constructor._constructorName !== 'Directory') continue;
-    if (gone.has(id)) return true;
-    folders++;
-  }
-  return folders === 0;
+  const folders = ids.filter((id) => (FileSystem._models.get(id) as any)?.constructor._constructorName === 'Directory');
+  return led ? folders.length === 0 || folders.some((id) => gone.has(id)) : folders.every((id) => gone.has(id));
 }
 
 function isAwaited(cb: number): boolean {

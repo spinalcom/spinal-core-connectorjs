@@ -45,6 +45,8 @@ export declare class HubConnection {
     private readonly looking;
     /** the program was told that it has two accounts on a hub that enforces rights (warnAccounts) */
     private rightsSaid;
+    /** the last session a load by its path was asked in (looksLimited) */
+    private pathsAskedIn;
     /** times the connection went on with another hub of the pair */
     private switches;
     private lastSwitch;
