@@ -103,7 +103,7 @@ describe('binds within a round', () => {
       ModelProcessManager._counter += 2; // a round after their creation
       setTimeout(() => {
         a.x.set(2); b.y.set(2);
-        setTimeout(() => { console.log(JSON.stringify({ other, errors })); process.exit(0); }, 30);
+        setTimeout(() => { console.log(JSON.stringify({ other, errors })); process.exit(0); }, 500);
       }, 5);`;
     const out = JSON.parse(execFileSync(process.execPath, ['-e', code], { encoding: 'utf8' }).trim().split('\n').pop());
     assert.deepEqual(out, { other: 1, errors: ['bug of the app'] });

@@ -84,7 +84,8 @@ describe('retries of a session the hub refuses', { timeout: 30000 }, () => {
     const g = gaps(hub.times);
     // 600, 1200, 2400, 2400... (each ±20%), whatever the short reconnect_max_delay
     assert.ok(hub.times.length >= 4 && hub.times.length <= 6, `${hub.times.length} attempts in 8 s: ${g}`);
-    assert.ok(g[0] >= 480 && g[0] <= 800, `first wait ${g[0]} ms`);
+    // (600 + 20%, then the wait that groups the requests, on a machine that may be busy)
+    assert.ok(g[0] >= 480 && g[0] <= 1150, `first wait ${g[0]} ms`);
     assert.ok(g[1] >= 960 && g[1] <= 1550, `second wait ${g[1]} ms`);
     assert.ok(g[2] >= 1920, `third wait ${g[2]} ms`);
     assert.ok(Math.max(...g) <= 2400 * 1.2 + 150, `a wait over the max: ${g}`);
