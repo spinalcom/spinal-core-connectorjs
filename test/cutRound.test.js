@@ -1,0 +1,143 @@
+/*
+ * Copyright 2026 SpinalCom - www.spinalcom.com
+ *
+ * This file is part of SpinalCore.
+ *
+ * Please read all of the following terms and conditions
+ * of the Software license Agreement ("Agreement")
+ * carefully.
+ *
+ * This Agreement is a legally binding contract between
+ * the Licensee (as defined below) and SpinalCom that
+ * sets forth the terms and conditions that govern your
+ * use of the Program. By installing and/or using the
+ * Program, you agree to abide by all the terms and
+ * conditions stated or referenced herein.
+ *
+ * If you do not agree to abide by these terms and
+ * conditions, do not demonstrate your acceptance and do
+ * not install or use the Program.
+ * You should have received a copy of the license along
+ * with this file. If not, see
+ * <http://resources.spinalcom.com/licenses.pdf>.
+ */
+
+// A hub killed while it writes many models: it writes them in blocks of 500, the new ones first (the receipts of the
+// requests with them), the changed ones after. It comes back with receipts of requests it has in part. The program has
+// everything in memory: nothing is lost nor made twice. The hub is killed by its own switch for the tests.
+//
+//   SPINALHUB_BIN=/path/to/spinalhub npm test
+
+const { describe, it, beforeEach, afterEach } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawnSync } = require('child_process');
+const { spinalCore, FileSystem, Model, Lst } = require('..');
+const { Hub, skipBefore, sleep, until, freePort } = require('./realHub');
+
+describe('a hub killed between two blocks of a round', { skip: skipBefore('4.8.0'), timeout: 300000 }, () => {
+  const { receipts } = FileSystem;
+  let dir, hub, conn, root;
+  const gate = { lose: false, closed: false };
+  const flush = () => (FileSystem._have_model_changed_debounced.flush(), FileSystem._send_data_to_hub_debounced.flush());
+  const idle = (ms = 30000) => until(() => !FileSystem.hasPendingChanges() && !FileSystem._sending_data && conn.getConnectionStatus().state === 'connected' && conn._data_to_send.length === 0, ms);
+  const count = (from, n) => Array.from({ length: n }, (_v, i) => from + i);
+
+  beforeEach(async () => {
+    FileSystem.receipts = 'always';
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'spinal-cut-'));
+    hub = new Hub(dir, await freePort(), await freePort());
+    await hub.start({ SPINAL_TEST_DUMP_ROUND_HOLD: path.join(dir, 'hold') });
+    conn = spinalCore.connect(`http://168:${hub.password}@127.0.0.1:${hub.port}/`);
+    Object.assign(gate, { lose: false, closed: false });
+    conn._axiosInst.interceptors.request.use(async (config) => {
+      while (gate.closed) await sleep(20);
+      return config;
+    });
+    // the answer lost: nothing more leaves until the hub is dead, the same request again would be answered
+    conn._axiosInst.interceptors.response.use((response) => {
+      if (!gate.lose || response.config.method !== 'post') return response;
+      gate.closed = true;
+      return Promise.reject(Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }));
+    });
+    root = new Model({ v: 1, sum: 1, list: new Lst(), attrs: new Model({ first: 1 }) });
+    await new Promise((resolve, reject) => spinalCore.store(conn, root, '/cut', resolve, reject));
+    count(0, 5).forEach((id) => root.list.push(new Model({ id, t: `t${id}` })));
+    assert.ok(await idle());
+    await sleep(4500);
+  });
+  afterEach(async () => {
+    FileSystem.receipts = receipts;
+    if (conn) conn.close();
+    if (hub) await hub.stop();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  const said = () => fs.readFileSync(path.join(dir, 'hub.log'), 'utf8');
+  const seen = ({ v, sum, attrs, list }) => ({ v, sum, attrs, list: list.map((item) => item.id) });
+  /** the hub, killed, starts again; the program and the hub have what is wanted */
+  async function comesBack(wanted) {
+    const { sessionsOpened } = conn.getConnectionStatus();
+    await hub.start();
+    assert.ok(await until(() => conn.getConnectionStatus().sessionsOpened > sessionsOpened, 20000));
+    assert.ok(await idle());
+    await sleep(500);
+    assert.ok(await idle());
+    assert.deepEqual(seen(root.get()), wanted, 'in the program');
+    assert.ok(root.list.get().every(({ id, t }) => t === `t${id}`), 'the texts, in the program');
+    // what the hub has, whole: read by a program that has nothing in memory
+    const code = `const { spinalCore } = require(${JSON.stringify(path.join(__dirname, '..'))});
+      const conn = spinalCore.connect(${JSON.stringify(`http://168:${hub.password}@127.0.0.1:${hub.port}/`)});
+      spinalCore.load(conn, '/cut', (root) => { process.stdout.write('\\nREAD ' + JSON.stringify(root.get()) + '\\n', () => process.exit(0)); }, () => process.exit(3));`;
+    const read = JSON.parse(/^READ (.*)$/m.exec(spawnSync(process.execPath, ['-e', code], { encoding: 'utf8', maxBuffer: 1e8 }).stdout)[1]);
+    assert.deepEqual(seen(read), wanted, 'on the hub');
+    assert.ok(read.list.every(({ id, t }) => t === `t${id}`), 'the texts, on the hub');
+  }
+
+  for (const answered of [true, false]) it(`a request made while the hub writes the one before, ${answered ? 'answered' : 'its answer lost'}: there without its receipt, once`, async () => {
+    const file = path.join(dir, 'hold');
+    fs.writeFileSync(file, String(root.list._server_id));
+    root.sum.add(7);
+    root.list.push(new Model({ id: 5, t: 't5' }));
+    flush();
+    assert.ok(await until(() => said().includes('test: dump round held'), 15000), 'no round was held');
+    assert.ok(await idle());
+    gate.lose = !answered;
+    root.sum.add(20);
+    root.list.push(new Model({ id: 6, t: 't6' }));
+    flush();
+    // (the hub held that way does not always answer before it is let go: never answered then, with the same end)
+    await (answered ? idle(3000) : until(() => gate.closed, 3000));
+    fs.writeFileSync(`${file}.kill`, '0');
+    fs.unlinkSync(file);
+    assert.ok(await until(() => hub.proc.signalCode !== null, 15000), 'the hub was not killed');
+    gate.lose = gate.closed = false;
+    await comesBack({ v: 1, sum: 28, attrs: { first: 1 }, list: count(0, 7) });
+  });
+
+  // the new models of the request: three for an item, its marker and its receipt; a block ends after 501 models
+  for (const [items, blocks, what] of [
+    [800, 1, 'most of its new models are not there'],
+    [800, 4, 'some of its new models are not there'],
+    [667, 4, 'all its new models are there with its receipt, the lists and the values it changed are not'],
+  ]) {
+    it(`${what}: all there, once`, async () => {
+      const file = path.join(dir, 'hold');
+      fs.writeFileSync(file, String(root.list._server_id));
+      root.v.set(2);
+      root.sum.add(7);
+      root.attrs.add_attr('added', 5);
+      for (const id of count(5, items)) root.list.push(new Model({ id, t: `t${id}` }));
+      flush();
+      assert.ok(await until(() => said().includes('test: dump round held'), 15000), 'no round was held');
+      assert.ok(await idle());
+      fs.writeFileSync(`${file}.kill`, String(blocks));
+      fs.unlinkSync(file);
+      assert.ok(await until(() => hub.proc.signalCode !== null, 15000), 'the hub was not killed');
+      assert.match(said(), new RegExp(`test: killed after ${blocks} block`));
+      await comesBack({ v: 2, sum: 8, attrs: { first: 1, added: 5 }, list: count(0, 5 + items) });
+    });
+  }
+});

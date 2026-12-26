@@ -166,7 +166,7 @@ function watchTorn(conn) {
     const inUse = used();
     if (process.env.FUZZ_LOG && torn.read) {
       const { root } = await torn.read();
-      kept.push(`receipts: the hub came back with sum ${root.sum}, the program has ${torn.root.sum.get()}`);
+      kept.push(`receipts: the hub came back with sum ${root.sum}, the program has ${torn.root.sum.get()}; list ${root.list.length} (${torn.root.list.length}), list2 ${root.list2.length} (${torn.root.list2.length}), shared ${root.shared.length} (${torn.root.shared.length})`);
       for (const [sent, fate] of fates) {
         const added = sent.wrote.filter(({ model }) => model === torn.root.sum).map(({ model, ...what }) => JSON.stringify(what).slice(0, 80));
         kept.push(`receipt ${sent.number} ${fate}${sent.never ? ', never sent' : sent.answered ? '' : ', not answered'}, sent ${conn._hub.droppedSessionAnsweredAt - sent.at} ms before the last answer, ${sent.created.length} models${added.length ? `, sum ${added}` : ''}`);
@@ -417,6 +417,8 @@ async function main(given) {
   const fresh = () => ({ a: 0, s: 'x', sum: 0, list: [], list2: [], shared: [], attrs: { first: 1 }, theirs: { first: 1 }, sum2: 0, kids: [] });
   let want = fresh();
   let n = 0;
+  // the rounds where the hub came back with a part of a request, and that end right
+  let mended = 0;
   let log = [];
   let nextItem = 0;
   let nextVal = 0;
@@ -711,7 +713,10 @@ async function main(given) {
     await until(() => canon(mine()) === canon(hub), 3000);
     const here = mine();
     const right = ok && refused.length === 0 && canon(wanted) === canon(hub) && canon(wanted) === canon(here) && (!did || there.root.b === did.b);
-    if (right) continue;
+    if (right) {
+      if (torn.length > 0) mended++;
+      continue;
+    }
     if (torn.length > 0 && torn.kept.length === 0) {
       say(`TORN by the hub: ${given.family} seed ${seed} round ${r} ${how}: ${torn.length} models of requests there in part (without their receipt, or the receipt without them) before the program sent it anything (${torn.slice(0, 5)})`);
       if (process.env.FUZZ_LOG) say(`   program: ${difference(wanted, here)}\n   hub: ${difference(wanted, hub)}`);
@@ -723,7 +728,7 @@ async function main(given) {
       const next = r + 1 < rounds ? spawnSync(process.execPath, [__filename, JSON.stringify({ ...given, rounds: rounds - r - 1, seed: seed + 1 })], { encoding: 'utf8', maxBuffer: 1e8 }).stdout : '';
       const result = JSON.parse((/^RESULT (.*)$/m.exec(next) || [])[1] || '{"rounds":0,"bad":0,"torn":0,"most_sent":0}');
       say(next.replace(/^RESULT .*\n/m, '').trimEnd());
-      say(`RESULT ${JSON.stringify({ family: given.family, hubs, receipts: given.receipts, seed, rounds: r + 1 + result.rounds, bad: bad + result.bad, torn: 1 + result.torn, most_sent: Math.max(most_sent, result.most_sent), seconds: Math.round((Date.now() - startedAt) / 1000) })}`);
+      say(`RESULT ${JSON.stringify({ family: given.family, hubs, receipts: given.receipts, seed, rounds: r + 1 + result.rounds, bad: bad + result.bad, torn: 1 + result.torn, mended: mended + (result.mended || 0), most_sent: Math.max(most_sent, result.most_sent), seconds: Math.round((Date.now() - startedAt) / 1000) })}`);
       process.exit(0);
     }
     bad++;
@@ -733,7 +738,7 @@ async function main(given) {
     refused.length = 0;
     // the next rounds start from what is there; not the same for both, or two programs: the end
     if (did || canon(here) !== canon(hub)) {
-      say(`RESULT ${JSON.stringify({ family: given.family, hubs, receipts: given.receipts, seed, rounds: r + 1, bad, torn: 0, most_sent, seconds: Math.round((Date.now() - startedAt) / 1000) })}`);
+      say(`RESULT ${JSON.stringify({ family: given.family, hubs, receipts: given.receipts, seed, rounds: r + 1, bad, torn: 0, mended, most_sent, seconds: Math.round((Date.now() - startedAt) / 1000) })}`);
       conn.close();
       if (other) other.kill();
       await pair.stop();
@@ -743,7 +748,7 @@ async function main(given) {
     const { kids: children = [], ...state } = hub;
     want = { ...fresh(), ...JSON.parse(JSON.stringify(state)), kids: children };
   }
-  say(`RESULT ${JSON.stringify({ family: given.family, hubs, receipts: given.receipts, seed, rounds, bad, torn: 0, most_sent, seconds: Math.round((Date.now() - startedAt) / 1000) })}`);
+  say(`RESULT ${JSON.stringify({ family: given.family, hubs, receipts: given.receipts, seed, rounds, bad, torn: 0, mended, most_sent, seconds: Math.round((Date.now() - startedAt) / 1000) })}`);
   open();
   conn.close();
   if (other) other.kill();
