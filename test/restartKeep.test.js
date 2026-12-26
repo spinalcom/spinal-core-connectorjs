@@ -160,7 +160,8 @@ describe('changes around the restarts of a hub', { skip, timeout: 400000 }, () =
       }
       assert.equal(state(), 'resyncing');
       const during = conn._hub.localChanges.size;
-      assert.ok(during > 0);
+      // (a connector that sends its changes again without comparing them keeps none)
+      if (conn._hub.held) assert.ok(during > 0);
       gate.closed = true;
       await kill();
       gate.holdAnswers = false;
@@ -213,6 +214,123 @@ describe('changes around the restarts of a hub', { skip, timeout: 400000 }, () =
       if (lost) return;
       await saved();
     }
+  });
+
+  it('an insertion lost by the hub, the list changed again while the models are loaded back: both', async () => {
+    root.add_attr('pool', new Lst(Array.from({ length: 80 }, (_v, i) => 100 + i)));
+    root.add_attr('places', new Lst([1, 2, 3]));
+    assert.ok(await idle());
+    await saved();
+    let next = 0;
+    let lost = 0;
+    for (let round = 0; round < 6; round++) {
+      const [one, two] = [root.pool[next++], root.pool[next++]];
+      root.places.insert(1, [one]);
+      flush();
+      await sleep(8);
+      assert.ok(await idle());
+      await kill();
+      const onChange = FileSystem.onConnectionStateChange;
+      let changed = false;
+      FileSystem.onConnectionStateChange = (status) => {
+        if (status.state !== 'resyncing' || changed) return;
+        changed = true;
+        setTimeout(() => (root.places.push(two), flush()), round % 3);
+      };
+      const { sessionsOpened } = conn.getConnectionStatus();
+      await hub.start();
+      if (!(await list(root.places)).includes(one.get())) lost++;
+      assert.ok(await until(() => conn.getConnectionStatus().sessionsOpened > sessionsOpened, 20000));
+      assert.ok(await idle());
+      await sleep(1000);
+      assert.ok(await idle());
+      FileSystem.onConnectionStateChange = onChange;
+      const items = await list(root.places);
+      assert.deepEqual(root.places.get(), items);
+      assert.deepEqual([one.get(), two.get()].filter((v) => !items.includes(v)), [], `round ${round}, ${lost} lost by the hub: ${items}`);
+      assert.equal(items.indexOf(one.get()), 1);
+      await saved();
+    }
+    assert.ok(lost > 0, 'never lost');
+  });
+
+  it('attributes, one taken out and one replaced while no hub answers, the one replaced having been so just before: both', async () => {
+    // (the hub gives the one taken out again: it comes after the others in the program. In another order the same
+    // attributes were taken for the state of another program, whose value of k is newer)
+    const names = ['z', 'y', 'x'];
+    for (const name of [...names, 'k']) root.attrs.add_attr(name, new Val(0));
+    assert.ok(await idle());
+    await sleep(12000);
+    for (let round = 1; round <= 3; round++) {
+      root.attrs.mod_attr('k', new Val(10 * round));
+      flush();
+      assert.ok(await idle());
+      await saved();
+      const { sessionsOpened } = conn.getConnectionStatus();
+      await kill();
+      await sleep(300);
+      root.attrs.mod_attr('k', new Val(10 * round + 1));
+      root.attrs.rem_attr(names[round - 1]);
+      await hub.start();
+      assert.ok(await until(() => conn.getConnectionStatus().sessionsOpened > sessionsOpened, 20000));
+      assert.ok(await idle());
+      await sleep(1000);
+      assert.ok(await idle());
+      const there = await hub.change(`l 0 ${root.attrs._server_id} `);
+      const seen = { first: 1, ...Object.fromEntries(names.slice(round).map((name) => [name, 0])), k: 10 * round + 1 };
+      assert.deepEqual(root.attrs.get(), seen, `round ${round}`);
+      assert.ok(there.includes(String(root.attrs.k._server_id)), `round ${round}, the hub`);
+      assert.ok(!new RegExp(`\\b${names[round - 1]}\\b`).test(there), `round ${round}, the hub: ${there.slice(0, 600)}`);
+    }
+  });
+
+  it('a load the hub answered, its data lost with the long poll and the hub: asked again', { skip: skipBefore('4.4.0') }, async () => {
+    const made = await hub.change('N 1 Val C 1 42 ');
+    const id = Number(/(\d{5,})/.exec(made)[1]);
+    await saved();
+    const cut = conn._axiosInst.interceptors.response.use((response) => {
+      if (response.config.method === 'get') throw Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' });
+      return response;
+    });
+    // (the long poll on its way left before)
+    await hub.change(`C ${root.v._server_id} 5 `);
+    assert.ok(await until(() => root.v.get() === 5));
+    let state = 'waits';
+    conn.load_ptr(id).then((model) => (state = model.get()), (error) => (state = String(error)));
+    flush();
+    await sleep(600);
+    assert.equal(state, 'waits');
+    assert.equal(conn._hub.unanswered, null);
+    await kill();
+    await hub.start();
+    conn._axiosInst.interceptors.response.eject(cut);
+    assert.ok(await until(() => state !== 'waits', 15000), 'never settled');
+    assert.equal(state, 42);
+  });
+
+  it('a model that is no more, and an account that reads everything: the paths are not loaded again; few are kept', { skip: skipBefore('4.8.0') }, async () => {
+    await Promise.all(Array.from({ length: 300 }, (_v, i) => conn.load(`/nowhere${i}`).catch(() => 0)));
+    await conn.load('/');
+    assert.ok(conn._loaded_paths().includes('/'));
+    assert.ok(conn._loaded_paths().length <= 256, `${conn._loaded_paths().length} paths kept`);
+    // in memory with an id the hub does not have
+    const gone = new Val(1);
+    gone._server_id = root._server_id + 4 * 2 ** 30;
+    FileSystem._models.set(gone._server_id, gone);
+    const asked = [];
+    const { load } = conn;
+    conn.load = function (where, ...more) {
+      asked.push(where);
+      return load.call(this, where, ...more);
+    };
+    const { sessionsOpened } = conn.getConnectionStatus();
+    await hub.stop();
+    await hub.start();
+    assert.ok(await until(() => conn.getConnectionStatus().sessionsOpened > sessionsOpened, 20000));
+    assert.ok(await idle());
+    FileSystem._models.delete(gone._server_id);
+    assert.equal(conn.getConnectionStatus().lastResync.missing, 1);
+    assert.deepEqual(asked, []);
   });
 
   it('a value changed while the request that creates it is on its way, then again, both lost: the last one', async () => {

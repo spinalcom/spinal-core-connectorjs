@@ -46,7 +46,7 @@ const until = async (condition, ms = 8000) => {
 /** a hub: role writer / follower, term, writer (the address a follower names), hubs (the ones a writer announces) */
 class FakeHub {
   constructor(options = {}) {
-    Object.assign(this, { role: 'follower', term: 1, hubs: undefined, writer: undefined, requests: [], sessions: new Set(), exchange: true, polls: [] }, options);
+    Object.assign(this, { role: 'follower', term: 1, hubs: undefined, writer: undefined, requests: [], sessions: new Set(), exchange: true, polls: [], features: 'session-resume, request-ids' }, options);
   }
   async start(port = 0) {
     const listener = (req, res) => {
@@ -67,7 +67,13 @@ class FakeHub {
       res.writeHead(503, { 'X-Spinal-Role': 'follower', 'X-Spinal-Term': this.term, 'Retry-After': '1', ...(this.writer ? { 'X-Spinal-Writer': this.writer } : {}), ...(this.hubs ? { 'X-Spinal-Hubs': this.hubs } : {}) });
       return res.end();
     }
-    const headers = { 'X-Spinal-Term': this.term, PowerBy: 'SpinalHub v4.8.0 (session-resume, request-ids)', 'Content-Type': 'text/javascript', ...(this.hubs ? { 'X-Spinal-Hubs': this.hubs } : {}) };
+    // (a hub without a pair: term 0)
+    const headers = { ...(this.term ? { 'X-Spinal-Term': this.term } : {}), PowerBy: `SpinalHub v4.8.0 (${this.features})`, 'Content-Type': 'text/javascript', ...(this.hubs ? { 'X-Spinal-Hubs': this.hubs } : {}) };
+    // the term a program saw is above the one of this hub: it does not write for it
+    if (Number(req.headers['x-spinal-term'] || 0) > this.term && this.term) {
+      res.writeHead(503, { 'X-Spinal-Role': 'fenced', 'X-Spinal-Error': 'not_writer', 'X-Spinal-Term': this.term, 'Retry-After': '1' });
+      return res.end();
+    }
     const session = req.headers['x-spinal-session'] || (/^s (\S+) /.exec(body) || [])[1];
     const opened = /^(?:U (\S+) (\S+) |s (\S+) )S (\d+) /.exec(body);
     if (opened) {
@@ -107,7 +113,7 @@ class FakeHub {
 describe('the hubs of a pair a program may use', { timeout: 120000 }, () => {
   const hubs = [];
   const saved = { ...process.env };
-  const settings = ['hub_look_timeout', 'hub_watch_interval', 'reconnect_max_delay', 'login_retry_delay'].map((name) => [name, FileSystem[name]]);
+  const settings = ['hub_look_timeout', 'hub_watch_interval', 'reconnect_max_delay', 'login_retry_delay', 'hub_apart_delay'].map((name) => [name, FileSystem[name]]);
   const exit = FileSystem.onConnectionError;
   let conn;
   const hub = async (options, port) => {
@@ -197,7 +203,6 @@ describe('the hubs of a pair a program may use', { timeout: 120000 }, () => {
     assert.equal(conn.getConnectionStatus().sessionsOpened, 1);
     assert.equal(conn.getConnectionStatus().hub, a.url);
     Object.assign(b, { role: 'writer', term: 2 });
-    conn._hub.noteHubVersion('SpinalHub v4.8.0 (session-resume)');
     a.role = 'follower';
     a.polls.forEach((res) => res.destroy());
     assert.ok(await until(() => b.polls.length > 0));
@@ -208,6 +213,131 @@ describe('the hubs of a pair a program may use', { timeout: 120000 }, () => {
     assert.ok(await until(() => codes.length > 0));
     assert.deepEqual(codes, [3]);
     assert.ok(!a.requests.some((r) => /^U /.test(r.body)));
+  });
+
+  it('a session given, its pair does not say that it exchanges sessions: tried once, then the program is told', async () => {
+    const codes = [];
+    FileSystem.onConnectionError = (code) => codes.push(code);
+    const a = await hub({ role: 'writer', features: 'request-ids' });
+    const b = await hub({ features: 'request-ids', exchange: false });
+    a.sessions.add('given');
+    conn = spinalCore.connectWithSessionId([a.url, b.url], 'given');
+    conn.load('/x').catch(() => 0);
+    assert.ok(await until(() => a.polls.length > 0 && conn._hub_version !== null));
+    Object.assign(b, { role: 'writer', term: 2 });
+    a.role = 'follower';
+    a.polls.forEach((res) => res.destroy());
+    assert.ok(await until(() => codes.length > 0));
+    await sleep(500);
+    assert.deepEqual(codes, [3]);
+    assert.deepEqual(b.requests.filter((r) => r.body).map((r) => r.body[0]), ['s']);
+  });
+
+  it('a pair taken apart, the hub in use started again alone: the program goes on with it, after a while', async () => {
+    FileSystem.hub_apart_delay = 2000;
+    const a = await hub({ role: 'writer' });
+    const b = await hub();
+    conn = spinalCore.connect([url(a), b.url]);
+    assert.ok(await connected());
+    const { port } = a;
+    await a.stop();
+    await b.stop();
+    const stoppedAt = Date.now();
+    const alone = await hub({ role: 'writer', term: 0 }, port);
+    assert.ok(await until(() => alone.polls.length > 0, 12000), 'it never comes back');
+    assert.ok(Date.now() - stoppedAt >= 2000, 'at once');
+    assert.equal(conn.getConnectionStatus().term, 0);
+  });
+
+  it('a hub that answers alone while another says it is of the pair: not taken', async () => {
+    FileSystem.hub_apart_delay = 500;
+    const a = await hub({ role: 'writer', term: 3 });
+    const b = await hub({ term: 3 });
+    conn = spinalCore.connect([url(a), b.url]);
+    assert.ok(await connected());
+    const { port } = a;
+    await a.stop();
+    const alone = await hub({ role: 'writer', term: 0 }, port);
+    await sleep(4000);
+    assert.equal(alone.secrets().length, 0);
+  });
+
+  it('a pair made again from the start (a lower term): taken once every hub says so; a former writer that wakes up is not', async () => {
+    FileSystem.hub_apart_delay = 500;
+    const a = await hub({ role: 'writer', term: 7 });
+    const b = await hub({ term: 7 });
+    conn = spinalCore.connect([url(a), b.url]);
+    assert.ok(await connected());
+    // a former writer: it answers for its old term, the other one is not reached, then says it knows a newer one
+    const { port } = b;
+    await b.stop();
+    a.term = 6;
+    const before = a.sessions.size;
+    a.polls.forEach((res) => res.destroy());
+    await sleep(4000);
+    const other = await hub({ term: 8 }, port);
+    await sleep(3000);
+    assert.equal(a.sessions.size, before, 'the former writer was taken');
+    // every hub answers for a lower term: another pair
+    other.term = 2;
+    a.term = 2;
+    a.sessions.clear();
+    assert.ok(await until(() => a.sessions.size > 0, 12000), 'the new pair is not taken');
+    assert.equal(conn.getConnectionStatus().term, 2);
+  });
+
+  it('two accounts: refused on a hub that enforces rights only, and it is the connection made last', async (t) => {
+    const a = await hub({ role: 'writer', term: 0, features: 'rights, request-ids' });
+    const open = [];
+    t.after(() => open.forEach((c) => c.close()));
+    const two = () => {
+      open.splice(0).forEach((c) => c.close());
+      open.push(spinalCore.connect(url(a, '168:secret@')), spinalCore.connect(url(a, '200:other@')));
+      return open;
+    };
+    const states = () => open.map((c) => c.getConnectionStatus().state);
+    // it knows rights, and refuses nothing: both work
+    two();
+    assert.ok(await until(() => states().every((s) => s === 'connected')), states().join());
+    await sleep(300);
+    assert.deepEqual(states(), ['connected', 'connected']);
+    // it starts to enforce them while the program runs: said once, both go on
+    const said = [];
+    const { warn } = console;
+    console.warn = (...args) => said.push(args.join(' '));
+    t.after(() => (console.warn = warn));
+    a.features = 'rights, rights-enforced, request-ids';
+    for (let i = 0; i < 3; i++) for (const c of open) c.load(`/x${i}`).catch(() => 0), await sleep(100);
+    console.warn = warn;
+    assert.equal(said.filter((line) => /enforces rights now/.test(line)).length, 1, said.join('\n'));
+    assert.deepEqual(states(), ['connected', 'connected']);
+    // from the start: the first one stays, whichever is answered first
+    for (const late of ['168', '200']) {
+      a.instead = (req, res, body) => {
+        if (!body.startsWith(`U ${late} `) || req.waited) return false;
+        req.waited = true;
+        a.requests.pop();
+        setTimeout(() => a.answer(req, res, body), 400);
+        return true;
+      };
+      two();
+      assert.ok(await until(() => states()[1] === 'closed'), `${late} answered last: ${states()}`);
+      await sleep(600);
+      assert.deepEqual(states(), ['connected', 'closed'], `${late} answered last`);
+      assert.match(open[1].getConnectionStatus().lastError.message, /another account/);
+    }
+  });
+
+  it('close() while the hubs are being asked: the questions end with it', async () => {
+    FileSystem.hub_look_timeout = 30000;
+    const a = await hub();
+    const b = await hub();
+    let gone = 0;
+    for (const h of [a, b]) h.instead = (_req, res) => (res.on('close', () => gone++), true);
+    conn = spinalCore.connect([url(a), b.url]);
+    assert.ok(await until(() => a.requests.length > 0 && b.requests.length > 0));
+    conn.close();
+    assert.ok(await until(() => gone === 2, 1000), `${gone} of 2 questions ended`);
   });
 
   it('an address only a follower names gets nothing', async () => {
@@ -237,6 +367,20 @@ describe('the hubs of a pair a program may use', { timeout: 120000 }, () => {
     conn = spinalCore.connect([url(a), b.url]);
     await sleep(2000);
     assert.ok(b.secrets().length > 0);
+    assert.equal(stranger.requests.length, 0);
+    // the reads of a time series, the files: they hold the session too
+    b.instead = undefined;
+    assert.ok(await connected());
+    b.instead = (req, res) => {
+      if (!/^\/ts\/|[?&][pu]=/.test(req.url)) return false;
+      res.writeHead(307, { Location: `${stranger.url}${req.url}` });
+      res.end();
+      return true;
+    };
+    const { headers } = conn._session_transport(conn._session_num, 'x=1', 'put');
+    for (const path_ of ['/ts/4', '/sceen/_?u=4']) await conn._axiosInst.get(`${b.url}${path_}`, { headers }).catch(() => 0);
+    await conn._axiosInst.put(`${b.url}/sceen/_?p=4`, 'x', { headers }).catch(() => 0);
+    assert.equal(b.requests.filter((r) => /^\/ts\/|[?&][pu]=/.test(r.url)).length, 3);
     assert.equal(stranger.requests.length, 0);
   });
 
@@ -363,6 +507,18 @@ describe('the hubs of a pair a program may use', { timeout: 120000 }, () => {
     assert.ok(await connected());
     assert.equal(conn.getConnectionStatus().hub, c.url);
     assert.equal(stranger.requests.length, 0);
+  });
+
+  it('what was to go in https to a hub of the pair does not leave in http (the commands of the accounts)', () => {
+    const list = new HubList({ protocol: 'http:', url: '10.0.0.1', port: '7777' }, [], true);
+    list.learn({ headers: { 'x-spinal-term': '2', 'x-spinal-hubs': 'http://10.0.0.1:7777, https://hub-a.site.test, http://hub-b.site.test' } }, true);
+    FileSystem._insts[987] = { _hub_list: list };
+    try {
+      assert.deepEqual(FileSystem._address_now({ protocol: 'https:', url: 'hub-a.site.test', port: '' }), { protocol: 'https:', url: 'hub-a.site.test', port: '' });
+      assert.equal(FileSystem._address_now({ protocol: 'http:', url: 'hub-b.site.test', port: '' }).url, '10.0.0.1');
+    } finally {
+      delete FileSystem._insts[987];
+    }
   });
 
   it('addresses: read whatever their case and default port; https takes no http one from a hub', () => {

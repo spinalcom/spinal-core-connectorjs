@@ -34,7 +34,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spinalCore, FileSystem, Model, Lst, Val, TimeSeries } = require('..');
+const { spinalCore, FileSystem, Model, Lst, Val, Ptr, TimeSeries } = require('..');
 const { GraphNode, graph } = require('../graph');
 const { HubPair, skip } = require('./hubPair');
 const { sleep, until } = require('./realHub');
@@ -225,6 +225,55 @@ describe('each change through a change of writer', { skip, timeout: 900000 }, ()
       // followed again
       await pair.post(`C ${made.v._server_id} 5 `);
       await both(made.v, 5, `${how}, changed by another program`);
+    }
+  });
+  it('attributes, one made and one lost: what another program took out of the first ones since stays out', async () => {
+    for (let n = 0; ; n++) {
+      const attrs = new Model({ first: 1 });
+      root.attrs.add_attr(`both${n}`, attrs);
+      flush();
+      assert.ok(await idle());
+      await sleep(1500);
+      let theirs;
+      const { turn, lost } = await through('lost', async () => {
+        attrs.add_attr('one', new Val(1));
+        flush();
+        assert.ok(await idle());
+        await sleep(1500);
+        attrs.add_attr('two', new Val(2));
+      }, async () => {
+        await pair.post(`N 1 Val C 1 3 C ${attrs._server_id} first:${attrs.first._server_id},three:1 `);
+      });
+      const names = Object.keys((await pair.attributes([attrs._server_id])).get(attrs._server_id)).sort();
+      // (written before the hub was killed the first times: another try)
+      if (turn > 0) {
+        assert.ok(n < 8, 'never at the first try');
+        continue;
+      }
+      assert.deepEqual(names, ['first', 'three', 'two'], `${lost} lost`);
+      assert.deepEqual([...attrs._attribute_names].sort(), names);
+      break;
+    }
+  });
+  it('a pointer that knows only the id of a model, both lost: it leads to the model made again', async () => {
+    for (let n = 0; ; n++) {
+      let target;
+      let pointer;
+      const status = await through('lost', async (turn) => {
+        target = new Model({ v: ++next });
+        root.attrs.add_attr(`target${n}_${turn}`, target);
+        flush();
+        await until(() => target._server_id > 0 && target._server_id % 4 === 0, 5000);
+        target.was = target._server_id;
+        pointer = new Ptr(target._server_id);
+        assert.equal(pointer.data.model, undefined);
+        root.attrs.add_attr(`pointer${n}_${turn}`, pointer);
+      });
+      assert.equal(Number((await pair.read([pointer._server_id])).get(pointer._server_id)), target._server_id);
+      const loaded = await new Promise((resolve) => pointer.load(resolve));
+      assert.equal(loaded.v.get(), target.v.get());
+      if (status.created >= 3 && target._server_id !== target.was) break;
+      assert.ok(n < 8, 'the two were never lost together');
     }
   });
   it('a value changed while the request that creates it is on its way, and once more, both lost: the last one', async () => {
