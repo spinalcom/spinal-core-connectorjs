@@ -129,12 +129,27 @@ session for one of the new hub (the password is sent only if that is refused), a
 
 Not made again: a file sent in the last second (its upload is another request; the program gets the error or sends it
 again), a model created by the very first request of a program given one address. What another program had created and never
-got back on the hub is missing for everyone.
+got back on the hub is missing for everyone. A hub killed while it writes more than 500 models changed
+at once may keep a part of a request only, with its receipt (it writes them in blocks of 500): values made then can stay
+at 0 or empty on the hub until they change.
 
 ```ts
 FileSystem.hub_look_timeout = 3000;    // ms a hub has to say whether it writes
+FileSystem.hub_apart_delay = 10000;    // ms before a hub that answers alone is taken for one whose pair is no more
+FileSystem.receipts = 'pair';          // 'always': the receipts with one hub too
 FileSystem.hub_watch_interval = 5000;  // ms without anything from the hub in use before it is asked, 0: never (a machine that lost its power)
 ```
+
+**A pair that is no more.** The hub in use answers as one that is alone, and no other hub of the list says that it is of
+a pair, for `FileSystem.hub_apart_delay` (10 s): the program goes on with it, with one warning in the logs. A pair made
+again from the start (its hubs count their terms from 1 again) is taken after three times that, only if **every** hub of
+the list answers for a term below the one the program saw, and one of them writes. While one hub does not answer,
+nothing is taken: a former writer that wakes up looks the same. The program must then be started again.
+
+**One hub without a pair.** What a killed hub lost is told by comparing the models with what it gives back. That does not
+tell for models created in its last second, changes of the nodes of a graph, and a value two programs add to.
+`FileSystem.receipts = 'always'` (default `'pair'`) writes the receipts with one hub too (4.4.0 and later): these
+are then made again as with a pair, for one more small command per request that changes something.
 
 An older connector behind a front that leads to the hub that writes sees a restart of the hub.
 
@@ -145,9 +160,11 @@ An older connector behind a front that leads to the hub that writes sees a resta
   error callback of `spinalCore.load` and `store` gets the error.
 - **`load_or_make_dir`, `spinalCore.store` and `spinalCore.load` make no folder** in the place of one that was refused.
 - **One account per program**: the models in memory are one table for all the connections of a program. A second
-  connection to the same hub (or pair) with another account is closed with a clear error when the hub knows rights,
-  before it loads anything; its loads fail with `HubRefusedError`. `FileSystem.several_accounts = 'allow'` keeps both,
-  when the two may read the same things.
+  connection to the same hub (or pair) with another account is closed with a clear error when the hub enforces rights
+  (it names `rights-enforced`), before it loads anything; its loads fail with `HubRefusedError`. It is the connection
+  made last, whichever the hub answers first. A hub that has rights and refuses nothing yet keeps both; when it starts
+  to enforce them while the program runs, one warning says so. `FileSystem.several_accounts = 'allow'` keeps both
+  anyway, when the two may read the same things.
 - After a restart or a change of hub, an account with limited rights is given a model by its path or by what holds it:
   the folders the program loaded are loaded again by their path, then the rest.
 

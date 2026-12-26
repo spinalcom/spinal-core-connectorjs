@@ -3,6 +3,7 @@ import type { IFsData } from '../interfaces/IFsData';
 import type { IOptionFileSystemWithSessionId, IOptionFileSystemWithUser } from '../interfaces/IOptionFilesystem';
 import type { SpinalLoadCallBack } from '../interfaces/SpinalLoadCallBack';
 import type { Model } from '../Models/Model';
+import type { ListChange } from '../Models/Lst';
 import { Directory } from './Models/Directory';
 import type { Path } from './Models/Path';
 import type { RightsItem } from './Models/RightsItem';
@@ -251,14 +252,32 @@ export declare class FileSystem {
      */
     static hub_watch_interval: number;
     /**
+     * no hub of a pair writes and none says it is of the pair anymore, for that long (ms): the pair was taken apart. The
+     * program goes on with the hub in use, if it answers alone. Three times that when every hub of the list answers and
+     * their pair was made again from the start (a writer of a term below the one seen)
+     * @static
+     * @default 10000
+     */
+    static hub_apart_delay: number;
+    /**
      * Two connections of one program to the same hub with two accounts share their models: a model one of them loaded
-     * is given to the other without asking the hub. With a hub that knows rights (SpinalHub 4.8.0), what one account
-     * may read would so be given to the other: 'refuse', the second connection is closed with an error. 'allow': as
-     * before, for a program whose accounts may read the same things
+     * is given to the other without asking the hub. With a hub that enforces rights (it names `rights-enforced`), what
+     * one account may read would so be given to the other: 'refuse', the connection made last is closed with an error.
+     * 'allow': as before, for a program whose accounts may read the same things. A hub that has no rights, or only
+     * observes them: both work, whatever this says
      * @static
      * @default 'refuse'
      */
     static several_accounts: 'refuse' | 'allow';
+    /**
+     * After a hub was killed, what it lost of the last second is told from what it has by a receipt each request that
+     * changes something leaves on it (HubLedger): a few more bytes per request, and a value more on the hub for each one
+     * of a window of 5 s. 'pair' (default): with the hubs of a pair only. 'always': with one hub too, from SpinalHub
+     * 4.4.0 on. Without receipts, a hub killed (not stopped) and started again keeps the values, the lists and the
+     * attributes changed in its last second, compared with what it has; a model created in that second, a value both
+     * this program and another added to, a change of the nodes of a graph may be lost.
+     */
+    static receipts: 'pair' | 'always';
     /**
      * wait, in ms, before trying again after the hub refused the credentials (a wrong password does not become right
      * by retrying at once: the hub may be fixed meanwhile). Doubles at each refusal up to login_retry_max_delay
@@ -566,6 +585,9 @@ export declare class FileSystem {
     /** the paths the program loaded: an account with limited rights gets them again by their path (HubConnection.resync) */
     private readonly _paths;
     _loaded_paths(): string[];
+    /** the last ones only (a program that loads thousands of files is no program of a limited account) */
+    private _note_path;
+    static _max_paths: number;
     /** the TLS files of this connection (spinalCore.connect options), else FileSystem.tls / the environment */
     _tls: IHubTlsOptions | undefined;
     /**
@@ -1096,6 +1118,10 @@ export declare class FileSystem {
      * @memberof FileSystem
      */
     static before_change(m: Model): void;
+    /** called by a list before a change made here, after before_change: see HubConnection.noteOwn */
+    static _list_change(list: Model, change: ListChange): void;
+    /** a changed model a connection keeps until the hub gave its state (HubConnection.waitsForHub) */
+    private static _waits_for_hub;
     /**
      * @static
      * @param {number} tmp_id
@@ -1168,6 +1194,8 @@ export declare class FileSystem {
     private static _batch_graph;
     /** which connection keeps what a batch changes, for the hub that may take over (HubLedger): the first of a pair */
     private static _keeper;
+    /** changed models can leave now (the ones that wait for the state of the hub leave once it came) */
+    private static _some_to_send;
     private static _get_chan_data;
     /**
      * @private

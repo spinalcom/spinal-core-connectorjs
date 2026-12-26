@@ -284,6 +284,7 @@ export class Lst<T extends Model = any> extends Model {
       if (this._mb !== undefined) this._mb = undefined;
       return;
     }
+    if (change !== undefined) FileSystem._list_change(this, change);
     const ops = this._merge_ops;
     if (ops === null) return;
     if (ops === undefined) {

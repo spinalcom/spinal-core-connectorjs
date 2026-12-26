@@ -57,6 +57,8 @@ export declare class HubList {
     private readonly given;
     private readonly announced;
     private announcement;
+    /** since when what the hubs say of their pair is not what was seen of it (apart) */
+    private apartSince;
     private readonly said;
     /**
      * @param first the address of the connection
@@ -88,11 +90,21 @@ export declare class HubList {
      * asks a hub whether it writes: a GET without session nor credentials, which changes nothing and logs nothing.
      * axios: an instance that adds none (HubConnection)
      */
-    look(axios: AxiosInstance, address: HubAddress, path: string, timeout: number, signal?: AbortSignal): Promise<HubLook>;
+    look(axios: AxiosInstance, address: HubAddress, path: string, timeout: number, signal?: AbortSignal, term?: number): Promise<HubLook>;
     /**
      * The hub that writes, asked to all of them at once: the highest term, never a term lower than one seen; the one in
      * use first when several answer for it (one hub behind two addresses). Hubs that name no pair (one hub only, or
-     * replicated by hand): the one in use, else the first given that answers.
+     * replicated by hand): the one in use, else the first given that answers. apart: see apartFrom
      */
-    writer(axios: AxiosInstance, path: string, timeout: number, signal?: AbortSignal): Promise<HubAddress | undefined>;
+    writer(axios: AxiosInstance, path: string, timeout: number, apart: number, signal?: AbortSignal): Promise<HubAddress | undefined>;
+    /**
+     * No hub writes for the pair seen so far. A pair that changes its writer looks like this for some seconds, one that
+     * is no more for ever. After a while:
+     * - the hub in use answers as one without a pair, and none of the others says it is of one: it was started again
+     *   alone, the program goes on with it
+     * - every hub of the list answers, all of them for a term below the one seen: their pair was made again from the
+     *   start. The one that writes is taken, three times later. A former writer that wakes up is not: it writes for a
+     *   term below too, but the hub that took over from it knows the newer one, or gives no answer, and then none is taken
+     */
+    private apartFrom;
 }

@@ -95,6 +95,16 @@ class FileSystem {
     _loaded_paths() {
         return this._paths === undefined ? [] : Array.from(this._paths);
     }
+    /** the last ones only (a program that loads thousands of files is no program of a limited account) */
+    _note_path(path) {
+        const paths = this._paths;
+        if (paths === undefined)
+            return;
+        paths.delete(path);
+        paths.add(path);
+        if (paths.size > FileSystem._max_paths)
+            paths.delete(paths.values().next().value);
+    }
     /**
      * the page is not on the origin of the hub (a cordova app, an absolute url_com) : a header would need a CORS
      * preflight, which the hubs before 4.2.14 refuse, the connector goes in the URL
@@ -268,6 +278,21 @@ class FileSystem {
             maxContentLength: Infinity,
             ...FileSystem._get_keep_alive_agents(),
         });
+        // a request holds a session, a token or the credentials: with several hubs, it goes to the ones of the list only
+        // and follows no redirection. (a page cannot stop XMLHttpRequest from following one: fetch, without the progress of
+        // the uploads. A page of a hub has one address, its origin)
+        instance.interceptors.request.use((config) => {
+            if (this._hub_list.plain)
+                return config;
+            if (FileSystem.CONNECTOR_TYPE === 'Node')
+                config.maxRedirects = 0;
+            else {
+                config.adapter = 'fetch';
+                config.fetchOptions = { ...config.fetchOptions, redirect: 'error' };
+                config.onUploadProgress = undefined;
+            }
+            return config;
+        });
         if (FileSystem.CONNECTOR_TYPE === 'Node') {
             // the client certificate of the moment (read again when its files change) on every request of this connection
             // (session, long poll, files) : https only, a plain http hub is not affected
@@ -296,8 +321,10 @@ class FileSystem {
     static _address_now(address) {
         for (const k in FileSystem._insts) {
             const hubs = FileSystem._insts[k]._hub_list;
-            if (hubs && hubs.follows && hubs.paired && hubs.has(address))
-                return hubs.current;
+            if (!hubs || !hubs.follows || !hubs.paired || !hubs.has(address))
+                continue;
+            // (what goes to an https address does not leave in http: this connection was given both)
+            return address.protocol === 'https:' && hubs.current.protocol !== 'https:' ? address : hubs.current;
         }
         return address;
     }
@@ -419,8 +446,7 @@ class FileSystem {
         return true;
     }
     load(path, callback) {
-        var _a;
-        (_a = this._paths) === null || _a === void 0 ? void 0 : _a.add(path);
+        this._note_path(path);
         if (typeof callback === 'undefined') {
             return new Promise((resolve, reject) => {
                 FileSystem._send_chan();
@@ -846,7 +872,7 @@ class FileSystem {
         FileSystem._sending_data = false;
         // a closed connection takes nothing anymore : without the check, a change left at close() was tried again every
         // few ms for ever (and kept a Node process alive)
-        if (FileSystem._objects_to_send.size !== 0 && !FileSystem._hubs_deferring() && FileSystem._hubs_open()) {
+        if (FileSystem._some_to_send() && !FileSystem._hubs_deferring() && FileSystem._hubs_open()) {
             this._send_chan();
         }
         else {
@@ -1088,10 +1114,12 @@ class FileSystem {
         }
         if (acks !== undefined) {
             acks.forEach((version, id) => {
+                var _a, _b;
                 const list = FileSystem._models.get(id);
                 if (list == null || typeof list._list_ack !== 'function' || !list._list_ack(version, epoch))
                     return;
                 // the hub refused its changes at an index: the list is written again, whole
+                (_b = (_a = this._hub) === null || _a === void 0 ? void 0 : _a.onListRefused) === null || _b === void 0 ? void 0 : _b.call(_a, list);
                 FileSystem._objects_to_send.set(list.model_id, list);
                 FileSystem._send_data_to_hub_debounced();
             });
@@ -1492,6 +1520,22 @@ class FileSystem {
                 (_a = hub.onBeforeChange) === null || _a === void 0 ? void 0 : _a.call(hub, m);
         }
     }
+    /** called by a list before a change made here, after before_change: see HubConnection.noteOwn */
+    static _list_change(list, change) {
+        var _a, _b;
+        if (list._server_id == null || FileSystem.replay_window <= 0)
+            return;
+        for (const k in FileSystem._insts)
+            (_b = (_a = FileSystem._insts[k]._hub) === null || _a === void 0 ? void 0 : _a.noteOwn) === null || _b === void 0 ? void 0 : _b.call(_a, list, change);
+    }
+    /** a changed model a connection keeps until the hub gave its state (HubConnection.waitsForHub) */
+    static _waits_for_hub(model) {
+        var _a, _b;
+        for (const k in FileSystem._insts)
+            if ((_b = (_a = FileSystem._insts[k]._hub) === null || _a === void 0 ? void 0 : _a.waitsForHub) === null || _b === void 0 ? void 0 : _b.call(_a, model))
+                return true;
+        return false;
+    }
     /**
      * @static
      * @param {number} tmp_id
@@ -1706,6 +1750,13 @@ class FileSystem {
         const keeper = takers.find((inst) => { var _a, _b; return (_b = (_a = inst._hub) === null || _a === void 0 ? void 0 : _a.keepsLedger) === null || _b === void 0 ? void 0 : _b.call(_a); });
         return keeper === undefined ? {} : { wrote: [], keeper: keeper._hub };
     }
+    /** changed models can leave now (the ones that wait for the state of the hub leave once it came) */
+    static _some_to_send() {
+        for (const model of FileSystem._objects_to_send.values())
+            if (!FileSystem._waits_for_hub(model))
+                return true;
+        return false;
+    }
     static _get_chan_data(budget, writer, takers = []) {
         var _a;
         const out = {
@@ -1725,23 +1776,30 @@ class FileSystem {
         for (const [id, model] of FileSystem._objects_to_send) {
             if (nb_model >= FileSystem.send_model_limit || FileSystem._written_size(out) >= budget)
                 break;
+            if (FileSystem._waits_for_hub(model))
+                continue;
             nb_model++;
             FileSystem._objects_to_send.delete(id);
             // a stand-in of a model the hub has (see _stand_in): writing its empty state would empty the real model
             if (model._hub_stand_in === true)
                 continue;
-            out.taken.push(model);
             const mark = FileSystem._out_mark(out);
             try {
                 const known = out.wrote !== undefined && model._server_id != null;
                 model._get_fs_data(out);
+                while (out.deferred.length > 0)
+                    out.deferred.pop()._get_fs_data(out);
+                // the batch is full: nothing of its state is written (only new models it holds), it waits for the next one.
+                // Counted as written, its state was one the hub was thought to have (after a restart, what was in it and not
+                // on the hub was not sent again)
+                if (out.later.indexOf(model, mark.later) >= 0)
+                    continue;
+                out.taken.push(model);
                 if (known) {
                     const wrote = (0, HubConnection_1.wroteAttributes)(model);
                     if (wrote !== undefined)
                         out.wrote.push(wrote);
                 }
-                while (out.deferred.length > 0)
-                    out.deferred.pop()._get_fs_data(out);
                 if (FileSystem.replay_window > 0) {
                     for (const k in FileSystem._insts) {
                         const hub = FileSystem._insts[k]._hub;
@@ -1990,14 +2048,32 @@ FileSystem.hub_look_timeout = 3000;
  */
 FileSystem.hub_watch_interval = 5000;
 /**
+ * no hub of a pair writes and none says it is of the pair anymore, for that long (ms): the pair was taken apart. The
+ * program goes on with the hub in use, if it answers alone. Three times that when every hub of the list answers and
+ * their pair was made again from the start (a writer of a term below the one seen)
+ * @static
+ * @default 10000
+ */
+FileSystem.hub_apart_delay = 10000;
+/**
  * Two connections of one program to the same hub with two accounts share their models: a model one of them loaded
- * is given to the other without asking the hub. With a hub that knows rights (SpinalHub 4.8.0), what one account
- * may read would so be given to the other: 'refuse', the second connection is closed with an error. 'allow': as
- * before, for a program whose accounts may read the same things
+ * is given to the other without asking the hub. With a hub that enforces rights (it names `rights-enforced`), what
+ * one account may read would so be given to the other: 'refuse', the connection made last is closed with an error.
+ * 'allow': as before, for a program whose accounts may read the same things. A hub that has no rights, or only
+ * observes them: both work, whatever this says
  * @static
  * @default 'refuse'
  */
 FileSystem.several_accounts = 'refuse';
+/**
+ * After a hub was killed, what it lost of the last second is told from what it has by a receipt each request that
+ * changes something leaves on it (HubLedger): a few more bytes per request, and a value more on the hub for each one
+ * of a window of 5 s. 'pair' (default): with the hubs of a pair only. 'always': with one hub too, from SpinalHub
+ * 4.4.0 on. Without receipts, a hub killed (not stopped) and started again keeps the values, the lists and the
+ * attributes changed in its last second, compared with what it has; a model created in that second, a value both
+ * this program and another added to, a change of the nodes of a graph may be lost.
+ */
+FileSystem.receipts = 'pair';
 /**
  * wait, in ms, before trying again after the hub refused the credentials (a wrong password does not become right
  * by retrying at once: the hub may be fixed meanwhile). Doubles at each refusal up to login_retry_max_delay
@@ -2251,6 +2327,7 @@ FileSystem.url_upload = '/sceen/upload';
  */
 FileSystem.CONNECTOR_TYPE = typeof globalThis.global != 'undefined' ? 'Node' : 'Browser';
 FileSystem._in_mk_chan_eval = false;
+FileSystem._max_paths = 256;
 FileSystem._sending_data = false;
 /**
  * debounce from set

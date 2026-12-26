@@ -101,6 +101,8 @@ class HubList {
         this.term = 0;
         this.given = new Map();
         this.announced = new Map();
+        /** since when what the hubs say of their pair is not what was seen of it (apart) */
+        this.apartSince = 0;
         this.said = new Set();
         this.current = first;
         this.given.set(addressKey(first), first);
@@ -189,7 +191,7 @@ class HubList {
      * asks a hub whether it writes: a GET without session nor credentials, which changes nothing and logs nothing.
      * axios: an instance that adds none (HubConnection)
      */
-    async look(axios, address, path, timeout, signal) {
+    async look(axios, address, path, timeout, signal, term = this.term) {
         const look = { address, kind: 'none', term: 0 };
         let answer;
         try {
@@ -199,7 +201,7 @@ class HubList {
                 maxRedirects: 0,
                 responseType: 'text',
                 validateStatus: () => true,
-                headers: this.term > 0 ? { 'X-Spinal-Term': String(this.term) } : {},
+                headers: term > 0 ? { 'X-Spinal-Term': String(term) } : {},
             });
         }
         catch (error) {
@@ -220,9 +222,9 @@ class HubList {
     /**
      * The hub that writes, asked to all of them at once: the highest term, never a term lower than one seen; the one in
      * use first when several answer for it (one hub behind two addresses). Hubs that name no pair (one hub only, or
-     * replicated by hand): the one in use, else the first given that answers.
+     * replicated by hand): the one in use, else the first given that answers. apart: see apartFrom
      */
-    async writer(axios, path, timeout, signal) {
+    async writer(axios, path, timeout, apart, signal) {
         var _a;
         const looks = await Promise.all(this.all().map((address) => this.look(axios, address, path, timeout, signal)));
         let found;
@@ -235,13 +237,57 @@ class HubList {
                 found = look;
         }
         if (found !== undefined) {
+            this.apartSince = 0;
             this.term = found.term;
             return found.address;
         }
-        if (this.paired || looks.some((look) => look.kind === 'other'))
+        if (this.paired)
+            return this.apartFrom(looks, apart, (address) => this.look(axios, address, path, timeout, signal, 0));
+        if (looks.some((look) => look.kind === 'other'))
             return undefined;
         const plain = looks.filter((look) => look.kind === 'plain');
         return (_a = (plain.find((look) => addressKey(look.address) === current) || plain[0])) === null || _a === void 0 ? void 0 : _a.address;
+    }
+    /**
+     * No hub writes for the pair seen so far. A pair that changes its writer looks like this for some seconds, one that
+     * is no more for ever. After a while:
+     * - the hub in use answers as one without a pair, and none of the others says it is of one: it was started again
+     *   alone, the program goes on with it
+     * - every hub of the list answers, all of them for a term below the one seen: their pair was made again from the
+     *   start. The one that writes is taken, three times later. A former writer that wakes up is not: it writes for a
+     *   term below too, but the hub that took over from it knows the newer one, or gives no answer, and then none is taken
+     */
+    async apartFrom(looks, after, ask) {
+        const current = addressKey(this.current);
+        const alone = looks.find((look) => look.kind === 'plain' && addressKey(look.address) === current);
+        const none = !looks.some((look) => look.kind === 'other' || look.kind === 'writer');
+        const lower = !none && looks.every((look) => (look.kind === 'other' || look.kind === 'writer') && look.term > 0 && look.term < this.term);
+        if (!(alone !== undefined && none) && !lower) {
+            this.apartSince = 0;
+            return undefined;
+        }
+        const now = Date.now();
+        if (this.apartSince === 0)
+            this.apartSince = now;
+        if (now - this.apartSince < (lower ? 3 * after : after))
+            return undefined;
+        if (lower) {
+            // (asked without the term seen: with it, a hub of a term below answers that it does not write)
+            const again = await Promise.all(looks.map((look) => ask(look.address)));
+            const writers = again.filter((look) => look.kind === 'writer');
+            if (writers.length !== 1 || !again.every((look) => look.kind !== 'none' && look.kind !== 'plain' && look.term > 0 && look.term <= writers[0].term))
+                return undefined;
+            console.warn(`[hub] the pair of ${addressText(this.current)} was made again: every hub answers for term ${writers[0].term} at most, ${this.term} was seen. Going on with ${addressText(writers[0].address)}, which writes`);
+            this.term = writers[0].term;
+            this.apartSince = 0;
+            return writers[0].address;
+        }
+        console.warn(`[hub] ${addressText(this.current)} answers without a pair since ${Math.round((now - this.apartSince) / 1000)} s, and no other hub of the list answers for the one it was in (term ${this.term}): the pair was taken apart. Going on with this hub alone`);
+        this.term = 0;
+        this.apartSince = 0;
+        this.announced.clear();
+        this.announcement = undefined;
+        return alone.address;
     }
 }
 exports.HubList = HubList;

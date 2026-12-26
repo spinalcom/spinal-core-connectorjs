@@ -54,6 +54,8 @@ export interface Sent {
     created: Model[];
     taken: Model[];
     wrote: Wrote[];
+    /** the request with changes it is, counted by the connection (HubConnection.batches) */
+    batch: number;
     nodeOps: unknown[];
     /** the commands of the program it carried (send()) */
     commands: string;
@@ -70,8 +72,11 @@ export interface Told {
     readable: boolean;
 }
 export declare class HubLedger {
+    private readonly isModel;
     /** the requests of the window, the oldest first */
     sent: Sent[];
+    /** the last request forgotten (Sent.batch): the hub has it, and the ones before it */
+    past: number;
     /** the receipts, the one used first at the start */
     private free;
     private list;
@@ -79,6 +84,8 @@ export declare class HubLedger {
     private readonly coming;
     private readonly mine;
     private count;
+    /** isModel: the id of a model of the program, which is no receipt */
+    constructor(isModel?: (id: number) => boolean);
     /** the ids belong to a session of a hub: a new one makes its own */
     reset(): void;
     /** the next request can be told of, answered or not */
@@ -88,12 +95,12 @@ export declare class HubLedger {
     /** the answer gives the id of a receipt or of the list: true, it is no model of the program */
     made(tmp: number, id: number): boolean;
     /** a request leaves: its record, and the commands of its receipt, to put after everything else it carries */
-    sending(what: Pick<Sent, 'created' | 'taken' | 'wrote' | 'nodeOps' | 'commands'>, newTmp: () => number): {
+    sending(what: Pick<Sent, 'created' | 'taken' | 'wrote' | 'batch' | 'nodeOps' | 'commands'>, newTmp: () => number): {
         sent: Sent;
         text: string;
     };
     /** a request written that could not leave, before its receipt: lost for sure if another hub takes over meanwhile */
-    waiting(what: Pick<Sent, 'created' | 'taken' | 'wrote' | 'nodeOps' | 'commands'>): Sent;
+    waiting(what: Pick<Sent, 'created' | 'taken' | 'wrote' | 'batch' | 'nodeOps' | 'commands'>): Sent;
     /** the hub refused the request: it did nothing, or it cannot be asked again */
     dropped(sent: Sent): void;
     /** the requests answered before that date are of no use anymore */
@@ -102,7 +109,10 @@ export declare class HubLedger {
     receipts(): number[];
     /** the request never answered, when the list is needed to tell what became of it (or the ids it gave) */
     asksList(): Sent | undefined;
-    /** the receipt a request never answered made, by the list; undefined: the list is the one of an earlier request */
+    /**
+     * the receipt a request never answered made, by the list; undefined: the list is the one of an earlier request. One
+     * of the same length may be too: it is its receipt when it holds its number (fates)
+     */
     freshReceipt(sent: Sent, items: number[] | undefined): number | undefined;
     /** what became of each request; ids: the ones of the models of the request never answered, when it was made */
     fates(told: Told): {

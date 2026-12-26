@@ -464,7 +464,8 @@ async function openNode(fs: FileSystem, url: string, headers: { [name: string]: 
 async function openBrowser(fs: FileSystem, url: string, headers: { [name: string]: string }, signal: AbortSignal): Promise<Opened> {
   const all: { [name: string]: string } = { ...headers };
   if (fs._accessToken) all.authorization = fs._accessToken;
-  const response = await fetch(url, { headers: all, signal, cache: 'no-store' });
+  const redirect = fs._hub_list?.plain === false ? 'error' : 'follow';
+  const response = await fetch(url, { headers: all, signal, cache: 'no-store', redirect });
   if (!response.ok && response.status !== 416) {
     try {
       await response.body?.cancel();

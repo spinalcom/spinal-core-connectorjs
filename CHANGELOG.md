@@ -12,9 +12,13 @@
     models created, changes of nodes, commands. A newer value of another program is never overwritten.
   - `getConnectionStatus()`: `hubs`, `term`, `switches`, `lastSwitch`. `FileSystem.hub_look_timeout`,
     `FileSystem.hub_watch_interval`.
+  - A pair taken apart, or made again from the start, is noticed after a while (`FileSystem.hub_apart_delay`).
+  - `FileSystem.receipts = 'always'`: the receipts with one hub without a pair too (`'pair'` by default).
+  - With several hubs no request follows a redirection (time series, files). What goes to the account commands in
+    https does not go to another hub in http.
 - **Rights**: `HubRefusedError` for a load the hub refuses (`X-Spinal-Refused`), `load_or_make_dir` makes nothing in the
-  place of a folder refused, a second account in one program is refused on a hub that knows rights
-  (`FileSystem.several_accounts`, `'refuse'` by default), an account with limited rights gets its models back after a
+  place of a folder refused, the second account of a program is refused on a hub that enforces rights
+  (`rights-enforced`; `FileSystem.several_accounts`, `'refuse'` by default), an account with limited rights gets its models back after a
   restart (by the paths it loaded, then by what holds them).
 - **Fixed, around the restart of one hub too**:
   - an item pushed while the models are loaded back was twice in the list, and a value changed by `add()` was written
@@ -23,10 +27,16 @@
     taken for a change of another program: the older one stayed;
   - a value changed while the models are loaded back, then lost by a second restart, was not sent again;
   - a list the hub lost changes of was written whole, over what other programs pushed at the same moment: the items are
-    pushed and taken out again instead (hubs with `list-ops`).
+    pushed and taken out again instead (hubs with `list-ops`);
+  - an attribute lost by the hub was not sent again when the hub gives the attributes in another order than the one
+    they were made in;
+  - a load answered by the hub whose data was to come by the long poll never settled when the hub died: it is asked
+    again in the next session;
+  - an item another program had pushed or taken out, lost by a second restart, was put back by this one.
 - Tests: `test/hubAddresses.test.js` (no hub), `test/hubSwitch.test.js`, `test/hubSwitchKeep.test.js`,
   `test/hubSwitchLoad.test.js`, `test/hubFront.test.js`, `test/hubRights.test.js` (pairs of real hubs),
-  `test/restartKeep.test.js` (one hub).
+  `test/restartKeep.test.js` (one hub), `test/hubLedger.test.js` (no hub), `test/restartFuzz.test.js` (random changes
+  through restarts and changes of writer; `FUZZ_ROUNDS`, `FUZZ_SEED`, `FUZZ_FAMILY` for a long run).
 
 - **A new connection (or the one left open) follows the models a closed connection loaded.** The models are kept in
   one table for the program, by server id. After `close()` (or a connection that gave up) and a new

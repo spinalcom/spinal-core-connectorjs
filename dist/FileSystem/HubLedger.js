@@ -53,9 +53,13 @@ const HubAnswer_1 = require("./HubAnswer");
 /** a receipt serves again after that long (ms): several rounds of the hub (one every 500 ms) */
 exports.REUSE = 5000;
 class HubLedger {
-    constructor() {
+    /** isModel: the id of a model of the program, which is no receipt */
+    constructor(isModel = () => false) {
+        this.isModel = isModel;
         /** the requests of the window, the oldest first */
         this.sent = [];
+        /** the last request forgotten (Sent.batch): the hub has it, and the ones before it */
+        this.past = 0;
         /** the receipts, the one used first at the start */
         this.free = [];
         this.coming = new Map();
@@ -144,7 +148,8 @@ class HubLedger {
         while (n < this.sent.length && this.sent[n].answered && this.sent[n].at < before)
             n++;
         if (n > 0)
-            this.sent.splice(0, n);
+            for (const { batch } of this.sent.splice(0, n))
+                this.past = Math.max(this.past, batch);
     }
     /** the receipts whose id is known, to ask to the hub that took over */
     receipts() {
@@ -154,12 +159,15 @@ class HubLedger {
     asksList() {
         return this.sent.find((sent) => !sent.answered && sent.list !== undefined && (sent.fresh || sent.created.length > 0));
     }
-    /** the receipt a request never answered made, by the list; undefined: the list is the one of an earlier request */
+    /**
+     * the receipt a request never answered made, by the list; undefined: the list is the one of an earlier request. One
+     * of the same length may be too: it is its receipt when it holds its number (fates)
+     */
     freshReceipt(sent, items) {
         if (!sent.fresh || items === undefined || items.length !== sent.created.length + 1)
             return undefined;
         const id = items[items.length - 1];
-        return id > 0 && !this.mine.has(id) ? id : undefined;
+        return id > 0 && !this.mine.has(id) && !this.isModel(id) ? id : undefined;
     }
     /** what became of each request; ids: the ones of the models of the request never answered, when it was made */
     fates(told) {
@@ -175,8 +183,10 @@ class HubLedger {
             let fate = 'lost';
             if (!told.readable || (sent.fresh && sent.receipt === undefined && sent.list === undefined))
                 fate = 'unknown';
-            // (one made by the request itself: there, it is enough)
-            else if (number !== undefined && (sent.fresh || number >= sent.number))
+            // (one it made itself, never answered: no request after it could take it again, so its number, no other. The list
+            // an earlier request left ends with the id of any value of the program when that request made no receipt: taken
+            // as one, a request that was lost counted as made, its new models got the ids of other ones)
+            else if (number !== undefined && (sent.receipt === undefined ? number === sent.number : number >= sent.number))
                 fate = 'made';
             if (fate === 'made' && !sent.answered && sent.created.length > 0) {
                 const items = (told.items || []).slice(0, sent.created.length);

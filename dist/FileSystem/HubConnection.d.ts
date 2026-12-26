@@ -1,5 +1,6 @@
 import type { IConnectionStatus } from '../interfaces/IConnectionStatus';
 import type { Model } from '../Models/Model';
+import type { ListChange } from '../Models/Lst';
 import type { IFsData } from '../interfaces/IFsData';
 import { FileSystem } from './FileSystem';
 import { type HubAnswer } from './HubAnswer';
@@ -40,6 +41,10 @@ export declare class HubConnection {
     /** the hub that writes was looked for once (a program given several addresses: before its first request) */
     private located;
     private lookAxios;
+    /** ends the questions on their way when the connection closes */
+    private readonly looking;
+    /** the program was told that it has two accounts on a hub that enforces rights (warnAccounts) */
+    private rightsSaid;
     /** times the connection went on with another hub of the pair */
     private switches;
     private lastSwitch;
@@ -106,8 +111,15 @@ export declare class HubConnection {
     private commandsRefused;
     private readonly tracked;
     private readonly held;
+    /** the requests carrying changes that left: what tells the changes of a list the hub has from the ones it lost */
+    private batches;
     private settled;
     private pendingLoads;
+    /**
+     * the loads and the reads of the program a hub answered, whose data did not come: it comes by the long poll of the
+     * session (load_channel), and not at all when that session is lost. Asked again in the next one (askAgain)
+     */
+    private readonly asked;
     private deferring;
     /** the empty request that learns what the hub is, for a connection given its session (see learnHub), is on its way */
     private learning;
@@ -141,11 +153,15 @@ export declare class HubConnection {
     /** another open connection to this hub, of another account */
     private otherAccount;
     /**
-     * The models in memory are one table for the program: a second connection to a hub that knows rights, with another
-     * account, would be given what the first one loaded, and the other way round. It is closed before anything it loads
-     * is in memory (FileSystem.several_accounts). What it asked fails as refused
+     * The models in memory are one table for the program: a second connection to a hub that enforces rights, with another
+     * account, would be given what the first one loaded, and the other way round. The one made last is closed, whichever
+     * the hub answered first, before anything it loads is in memory (FileSystem.several_accounts). What it asked fails
+     * as refused. True: this one was closed
      */
     private refuseAccount;
+    private closeRefused;
+    /** the hub enforces rights since a restart or a change of its mode, two accounts share the models in memory: said once */
+    private warnAccounts;
     /** what is sent is kept with a proof of what the hub did (HubLedger): the hub is one of a pair */
     keepsLedger(): boolean;
     /** the hub answers a creation of the ledger, no model of the program */
@@ -295,6 +311,20 @@ export declare class HubConnection {
     /** called by FileSystem.signal_change for every local change */
     onLocalChange(model: Model): void;
     /**
+     * a change of a model that waits for the state of the hub. A value set, a pointer: the last word, sent as it is. A
+     * list, the attributes of a model, an add(): the change waits too (waitsForHub), it is compared with that state with
+     * the ones made before it. Sent at once, it went on a list that lacked what the hub had lost, and that list, with
+     * the change, was one this program never had: what was lost could not be told from what another program took out
+     */
+    private changedWhileHeld;
+    private changesPlaces;
+    /** a changed model that does not leave yet: it waits for the state of the hub (FileSystem._get_chan_data) */
+    waitsForHub(model: Model): boolean;
+    /**
+     * called by a list before it changes, for a change made here: what is put in it and taken out of it
+     */
+    noteOwn(list: Model, change: ListChange): void;
+    /**
      * the changes older than the replay window are forgotten, in one pass over the recent ones, at most every
      * FORGET_INTERVAL and only once the hub answered since the last pass (nothing got older than the window otherwise)
      */
@@ -307,6 +337,8 @@ export declare class HubConnection {
     watchesRemoteChanges(): boolean;
     /** called by FileSystem._get_chan_data once a changed model is written to the hub */
     onWritten(model: Model): void;
+    /** the hub refused the changes at an index of a list: they are written again, whole */
+    onListRefused(list: Model): void;
     /** models changed shortly before a restart of the hub wait for its state */
     isHolding(): boolean;
     /**
@@ -383,8 +415,14 @@ export declare class HubConnection {
      * the ones not answered are made again.
      */
     private recover;
-    /** the lists and the attributes that wait for the hub: their base is what the hub has of what was written in them */
+    /** the attributes that wait for the hub: their base is what the hub has of what was written in them */
     private rebaseOnMade;
+    /** a request was answered: what it asked may still have to come (asked) */
+    private noteAsked;
+    private forgetAsked;
+    /** what a session that is lost had to give, once: for the next one */
+    private askedAgain;
+    private askAgain;
     /** commands of the program sent again, after the changes; one that names a model created again waits for its new id */
     private sendAgain;
     /**
@@ -396,7 +434,7 @@ export declare class HubConnection {
      * settle). The models changed while the hub did not answer are sent, as
      * they never reached it ; except the lists and the models with attributes,
      * merged with the state of the hub. only: the models to hold, when it is known which changes the hub lost
-     * (recover), in place of those changed lately
+     * (recover), in place of those changed lately; madeBatch: the last request the hub has
      */
     private holdRecentChanges;
     /**
@@ -408,9 +446,12 @@ export declare class HubConnection {
      *   the state of the hub, the newer one. A list gets back the items this
      *   program added and loses the ones it removed, the items the other
      *   programs added stay ; the same for the attributes of a model.
-     * A model changed again since it was held was sent with that change.
+     * A model changed again since it was held did not leave (changedWhileHeld): mine is its state with that change.
+     * added: what was added to a value since, and never left
      */
     private settle;
+    /** what waits to be sent of a model is dropped: its whole state is compared with the one of the hub */
+    private dropWaiting;
     /**
      * The items the hub lost are pushed again and the ones taken out are taken out again, when that is what changed: the
      * list written whole undid what the other programs changed in it since the hub sent it (after a restart they all

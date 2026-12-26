@@ -434,14 +434,15 @@ async function openNode(fs, url, headers, signal) {
     };
 }
 async function openBrowser(fs, url, headers, signal) {
-    var _a;
+    var _a, _b;
     const all = { ...headers };
     if (fs._accessToken)
         all.authorization = fs._accessToken;
-    const response = await fetch(url, { headers: all, signal, cache: 'no-store' });
+    const redirect = ((_a = fs._hub_list) === null || _a === void 0 ? void 0 : _a.plain) === false ? 'error' : 'follow';
+    const response = await fetch(url, { headers: all, signal, cache: 'no-store', redirect });
     if (!response.ok && response.status !== 416) {
         try {
-            await ((_a = response.body) === null || _a === void 0 ? void 0 : _a.cancel());
+            await ((_b = response.body) === null || _b === void 0 ? void 0 : _b.cancel());
         }
         catch (e) {
             // nothing to free
