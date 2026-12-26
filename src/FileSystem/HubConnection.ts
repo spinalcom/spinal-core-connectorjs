@@ -2226,6 +2226,8 @@ export class HubConnection {
   }
 
   private sessionOpened(changedMeanwhile?: number): void {
+    // a hub that opens a session writes
+    this.located = true;
     this.sessionTerm = this.hubs.term;
     if (this.keepsLedger()) void this.supplyLedger(this.fs._session_num);
     this.loginDelay = 0;
@@ -2430,7 +2432,7 @@ export class HubConnection {
       this.noteHubVersion(response.headers?.powerby);
       this.seenAt = Date.now();
       this.hubs.learn(response, true);
-      // it answers a session: it writes
+      // (the same for one that answers a session given by the program)
       if (isOpenSession(fs._session_num)) this.located = true;
       // (a session the program gave: opened in the term of the first hub that takes it)
       if (this.sessionTerm === 0 && isOpenSession(fs._session_num)) this.sessionTerm = this.hubs.term;
