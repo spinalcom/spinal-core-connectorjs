@@ -30,7 +30,8 @@
 //
 // Prints one line per bad round, then RESULT and a JSON object. torn: the rounds where the hub that came back had a
 // part of a request only (SpinalHub 4.8.0 writes the changes of a round in blocks of 500 models: killed between two
-// blocks, a request is there with its receipt and without some of its models). Told by asking that hub before the
+// blocks, a request is there with its receipt and without some of its models; and a round writes a model as it is when
+// it comes to it, with the changes of requests made since the round began, whose receipts are for the next one). Told by asking that hub before the
 // program sends it anything (tornBy); what the changes give is not known then: the run goes on with new hubs. FUZZ_LOG=1: what the connection said in a bad round.
 
 const fs = require('fs');
@@ -108,6 +109,53 @@ class One {
   }
 }
 
+/**
+ * Gives the models of requests a hub has in part, asked in another session when it comes back, before the program sends
+ * it anything: those of a request whose receipt it has that are not there, or without the value they were created with
+ * (the id and the text of an item, never 0 nor empty); and those there of an answered request whose receipt is not
+ */
+function watchTorn(conn) {
+  const torn = [];
+  const { readLedger } = conn._hub;
+  // (an older connector: FUZZ_CONNECTOR)
+  if (!readLedger) return torn;
+  const { readAside } = require(`${where}/dist/FileSystem/HubLedger`);
+  const ask = async (body) => readAside(await conn._hub.request('post', '', body, 20000, undefined, undefined, 20000, true));
+  const look = async ({ fates, ids }) => {
+    const made = new Map();
+    const lost = new Set();
+    for (const [sent, fate] of fates) {
+      sent.created.forEach((model, i) => {
+        const id = ids.has(sent) ? ids.get(sent)[i] : model._server_id;
+        if (!(id > 0) || id % 4 !== 0) return;
+        if (fate === 'made') made.set(id, model);
+        else if (fate === 'lost' && sent.answered) lost.add(id);
+      });
+    }
+    const all = [...made.keys(), ...lost];
+    const session = all.length > 0 ? (await ask(conn._hub.opening(0))).session : undefined;
+    for (let i = 0; i < all.length; i += 2000) {
+      const some = all.slice(i, i + 2000);
+      const { loads, values } = await ask(`s ${session} ${some.map((id) => `l ${id} ${id} `).join('')}E `);
+      for (const id of some) {
+        const there = loads.get(id) > 0;
+        const model = made.get(id);
+        if (there !== (model !== undefined)) torn.push(id);
+        else if (there && values.has(id)) {
+          const [item] = [].concat(model._parents || []);
+          if (item && item.t && ((item.id === model && values.get(id) === 0) || (item.t === model && values.get(id) === ''))) torn.push(id);
+        }
+      }
+    }
+  };
+  conn._hub.readLedger = async function (...args) {
+    const plan = await readLedger.apply(this, args);
+    if (plan !== undefined) await look(plan).catch((error) => kept.push(`not asked: ${error.message}`));
+    return plan;
+  };
+  return torn;
+}
+
 /** another process that reads what the hub has, or that changes the same models */
 async function second() {
   quiet();
@@ -116,6 +164,7 @@ async function second() {
   if (hubs.length === 1 && !pooled) FileSystem.receipts = 'always';
   const conn = spinalCore.connect(hubs.length === 1 ? hubs[0] : hubs);
   FileSystem.onConnectionError = (code) => (process.stderr.write(`second program: gave up ${code}\n`), process.exit(3));
+  const torn = watchTorn(conn);
   const root = await load(conn, '/fuzz');
   if (mode === 'read') {
     let kids;
@@ -197,7 +246,7 @@ async function second() {
       const ok = await idle();
       await fill();
       process.send({ ok });
-    } else if (cmd === 'did') process.send({ did, sees: { b: root.b.get(), sum: root.sum.get(), shared: root.shared.get().map((o) => o.id).sort(), theirs: root.theirs.get() } });
+    } else if (cmd === 'did') process.send({ did, torn: torn.splice(0), sees: { b: root.b.get(), sum: root.sum.get(), shared: root.shared.get().map((o) => o.id).sort(), theirs: root.theirs.get() } });
     else process.exit(0);
   });
   await idle();
@@ -221,8 +270,10 @@ async function main(given) {
   };
   const batch = FileSystem.max_batch_size;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'spinal-fuzz-'));
-  const args = family.native === false ? [] : ['--graph-native'];
+  const args = [...(family.native === false ? [] : ['--graph-native']), ...(single ? ['-g', '*/2 * * * * *'] : [])];
   const pair = single ? new One(path.join(dir, 'hub'), args) : new (require('./hubPair').HubPair)(path.join(dir, 'pair'), hubs, args);
+  // the garbage collector runs every 2 s (every hour by default): what the connection keeps on the hub is there all along
+  if (!single) pair.collects = '*/2 * * * * *';
   await pair.start();
 
   // the requests wait while closed; loseAnswers: the hub runs them, the program gets no answer
@@ -266,42 +317,7 @@ async function main(given) {
   await idle();
   await sleep(2500);
 
-  /**
-   * the models of the requests a hub has the receipt of, that it does not have, or without the value they were created
-   * with (the id and the text of an item, never 0 nor empty). Asked in another session
-   */
-  const tornBy = async ({ fates, ids }) => {
-    const asked = new Map();
-    for (const [sent, fate] of fates) {
-      if (fate !== 'made') continue;
-      sent.created.forEach((model, i) => {
-        const id = ids.has(sent) ? ids.get(sent)[i] : model._server_id;
-        if (id > 0 && id % 4 === 0) asked.set(id, model);
-      });
-    }
-    const all = [...asked.keys()];
-    const torn = [];
-    for (let i = 0; i < all.length; i += 2000) {
-      const some = all.slice(i, i + 2000);
-      const answer = await (single ? pair.hub.change(some.map((id, k) => `l ${k} ${id} `).join('')) : pair.post(some.map((id, k) => `l ${k} ${id} `).join('')));
-      for (const [, k] of answer.matchAll(/_c\.push\(\[(\d+),0,true\]\)/g)) torn.push(some[k]);
-      for (const [, id, value] of answer.matchAll(/FSo\[(\d+)\]\.set\(([^;]*)\);/g)) {
-        const model = asked.get(Number(id));
-        const [item] = (model && [].concat(model._parents || [])) || [];
-        if (item && item.t && ((item.id === model && value === '0') || (item.t === model && !/[a-z0-9]\d/.test(value)))) torn.push(Number(id));
-      }
-    }
-    return torn;
-  };
-  let torn = [];
-  const { readLedger } = conn._hub;
-  if (readLedger) {
-    conn._hub.readLedger = async function (...args) {
-      const plan = await readLedger.apply(this, args);
-      if (plan !== undefined) torn = torn.concat(await tornBy(plan).catch((error) => (kept.push(`not asked: ${error.message}`), [])));
-      return plan;
-    };
-  }
+  const torn = watchTorn(conn);
 
   const spawnSecond = (mode) => {
     const child = fork(__filename, [mode, JSON.stringify({ hubs: pair.addresses(), nodes: !!family.nodes, seed: seed + 1, pooled })], { stdio: ['ignore', 'ignore', 'inherit', 'ipc'] });
@@ -525,7 +541,7 @@ async function main(given) {
     await fill();
     if (family.batch) FileSystem.max_batch_size = family.batch;
     log = [];
-    torn = [];
+    torn.length = 0;
     if (other) await other.ask('start');
     const how = ways[rnd(ways.length)];
     for (let i = 5 + rnd(25); i > 0; i--) {
@@ -593,7 +609,9 @@ async function main(given) {
     let did;
     if (other) {
       ok = (await other.ask('stop')).ok && ok;
-      did = (await other.ask('did')).did;
+      const told = await other.ask('did');
+      did = told.did;
+      torn.push(...told.torn);
     }
     await sleep(700);
     ok = (await idle()) && ok;
@@ -615,7 +633,7 @@ async function main(given) {
     const right = ok && refused.length === 0 && canon(wanted) === canon(hub) && canon(wanted) === canon(here) && (!did || there.root.b === did.b);
     if (right) continue;
     if (torn.length > 0) {
-      say(`TORN by the hub: ${given.family} seed ${seed} round ${r} ${how}: ${torn.length} models of requests whose receipt it has were not there, or empty, before the program sent it anything (${torn.slice(0, 5)})`);
+      say(`TORN by the hub: ${given.family} seed ${seed} round ${r} ${how}: ${torn.length} models of requests there in part (without their receipt, or the receipt without them) before the program sent it anything (${torn.slice(0, 5)})`);
       conn.close();
       if (other) other.kill();
       await pair.stop();

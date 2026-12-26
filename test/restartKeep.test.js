@@ -313,6 +313,16 @@ describe('changes around the restarts of a hub', { skip, timeout: 400000 }, () =
     await conn.load('/');
     assert.ok(conn._loaded_paths().includes('/'));
     assert.ok(conn._loaded_paths().length <= 256, `${conn._loaded_paths().length} paths kept`);
+    // (the tests before this one left models the hub has no more)
+    const restart = async () => {
+      const { sessionsOpened } = conn.getConnectionStatus();
+      await hub.stop();
+      await hub.start();
+      assert.ok(await until(() => conn.getConnectionStatus().sessionsOpened > sessionsOpened, 20000));
+      assert.ok(await idle());
+      return conn.getConnectionStatus().lastResync.missing;
+    };
+    const missing = await restart();
     // in memory with an id the hub does not have
     const gone = new Val(1);
     gone._server_id = root._server_id + 4 * 2 ** 30;
@@ -323,13 +333,9 @@ describe('changes around the restarts of a hub', { skip, timeout: 400000 }, () =
       asked.push(where);
       return load.call(this, where, ...more);
     };
-    const { sessionsOpened } = conn.getConnectionStatus();
-    await hub.stop();
-    await hub.start();
-    assert.ok(await until(() => conn.getConnectionStatus().sessionsOpened > sessionsOpened, 20000));
-    assert.ok(await idle());
+    const more = await restart();
     FileSystem._models.delete(gone._server_id);
-    assert.equal(conn.getConnectionStatus().lastResync.missing, 1);
+    assert.equal(more, missing + 1);
     assert.deepEqual(asked, []);
   });
 

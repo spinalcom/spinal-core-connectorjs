@@ -64,7 +64,7 @@ class PairHub {
     const log = fs.openSync(path.join(this.dir, 'hub.log'), 'a');
     const { pair } = this;
     const peers = pair.hubs.map((hub) => `${hub.name}=127.0.0.1:${hub.replicaPort}@${hub.url}`).join(',');
-    const args = ['--listen', '127.0.0.1', '-b', 'html', '-p', String(this.port), '-t', '2', '-g', '0 0 0 1 1 *',
+    const args = ['--listen', '127.0.0.1', '-b', 'html', '-p', String(this.port), '-t', '2', '-g', pair.collects || '0 0 0 1 1 *',
       '-d', '0 0 0 1 1 *', '-x', pair.password, '-w', `${pair.password}-root`, '-r', `${pair.password}-user`,
       '--replica-id', this.name, '--replica-pair', 'test', '--replica-machine', `machine-${this.name}`,
       '--replica-listen', `127.0.0.1:${this.replicaPort}`, '--replica-key-file', path.join(pair.dir, 'key'),

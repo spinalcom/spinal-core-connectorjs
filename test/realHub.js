@@ -54,6 +54,17 @@ const canConnect = (port) =>
     socket.once('error', () => resolve(false));
   });
 
+const second = () => Math.floor(Date.now() / 1000);
+/**
+ * The first id a hub gives is the second it starts in (x 2^21): killed and started again within one second, it gives the
+ * ids it had given since the last start to other models (seen on 4.2.28, 4.7.1 and 4.8.0). No program can tell them apart.
+ * Rare outside the tests, which start a hub again at once: a hub that stops in its first second. SAME_SECOND=1: not
+ * waited for
+ */
+async function nextSecond(hub) {
+  while (!process.env.SAME_SECOND && hub.startedIn !== undefined && second() <= hub.startedIn) await sleep(20);
+}
+
 class Hub {
   constructor(dir, port, binaryPort) {
     Object.assign(this, { dir, port, binaryPort, password: Math.random().toString(36).slice(2, 14), proc: null });
@@ -63,6 +74,7 @@ class Hub {
     fs.mkdirSync(path.join(this.dir, 'memory'), { recursive: true });
     fs.mkdirSync(path.join(this.dir, 'html'), { recursive: true });
     // its output kept: why it did not start is in the error (bug hunt 2026-12-19, round 8)
+    await nextSecond(this);
     const log = fs.openSync(path.join(this.dir, 'hub.log'), 'a');
     // this.binary: another hub than SPINALHUB_BIN (SPINALHUB_TLS_BIN)
     this.proc = spawn(this.binary || hubBinary, ['-b', 'html', '--db-file', 'memory/dump.db', '--db-dir', 'memory/data.db',
@@ -79,6 +91,7 @@ class Hub {
       if (Date.now() - startedAt > 20000) throw new Error('the hub did not start');
       await sleep(50);
     }
+    this.startedIn = second();
   }
   async stop() {
     const proc = this.proc;
@@ -126,4 +139,4 @@ const skipBefore = (from) => {
   return false;
 };
 
-module.exports = { Hub, hubBinary, skip, skipBefore, sleep, until, freePort };
+module.exports = { nextSecond, second, Hub, hubBinary, skip, skipBefore, sleep, until, freePort };
