@@ -306,6 +306,9 @@ describe('SpinalUserManager with the admin session', { skip: !hubBinary && 'SPIN
     const admin = { adminId: 168, adminPassword: password };
     // a user's connection (its user is known and is not the admin): the credentials at once
     const userId = idOf(await call(SpinalUserManager.get_user_id, url, 'carol@test', 'pw-carol'));
+    // (two accounts in one program, with a hub that knows rights)
+    FileSystem.several_accounts = 'allow';
+    t.after(() => (FileSystem.several_accounts = 'refuse'));
     userFs = new FileSystem({ protocol: 'http:', url: '127.0.0.1', port: direct.port, userid: userId, password: 'pw-carol' });
     for (let i = 0; typeof userFs._session_num !== 'string'; i++) {
       if (i > 200) throw new Error('no session');
