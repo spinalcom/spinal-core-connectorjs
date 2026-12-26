@@ -162,6 +162,14 @@ class HubLedger {
             for (const { batch } of this.sent.splice(0, n))
                 this.past = Math.max(this.past, batch);
     }
+    /** the last requests carried at least that many models */
+    inSeveralBlocks(models) {
+        let count = 0;
+        for (const sent of this.sent)
+            if (!sent.never)
+                count += sent.created.length + sent.taken.length;
+        return count >= models;
+    }
     /** the receipts whose id is known, to ask to the hub that took over */
     receipts() {
         return Array.from(new Set(this.sent.filter((sent) => sent.receipt !== undefined).map((sent) => sent.receipt)));
@@ -292,7 +300,7 @@ function withIds(command, idOf) {
 function readAside(answer) {
     if (answer === null || typeof answer === 'string')
         return undefined;
-    const out = { values: new Map(), lists: new Map(), ids: new Map(), loads: new Map() };
+    const out = { values: new Map(), lists: new Map(), ids: new Map(), filled: new Set(), loads: new Map() };
     const standIns = new Map();
     const nothing = () => true;
     const model = (id) => {
@@ -301,9 +309,17 @@ function readAside(answer) {
             const items = [];
             known = {
                 id,
-                set: (value) => void out.values.set(id, value),
-                set_attr: nothing,
+                set: (value) => {
+                    out.values.set(id, value);
+                    if (value)
+                        out.filled.add(id);
+                },
+                set_attr: (attributes) => {
+                    if (Object.keys(attributes || {}).length > 0)
+                        out.filled.add(id);
+                },
                 set_or_push: (i, item) => {
+                    out.filled.add(id);
                     items[i] = item ? item.id : 0;
                     out.lists.set(id, items);
                 },
@@ -311,6 +327,8 @@ function readAside(answer) {
                 _list_set: (_version, _epoch, list) => {
                     list.forEach((item, i) => (items[i] = item ? item.id : 0));
                     items.length = list.length;
+                    if (list.length > 0)
+                        out.filled.add(id);
                     out.lists.set(id, items);
                 },
                 _list_splice: nothing,

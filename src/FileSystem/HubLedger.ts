@@ -63,6 +63,8 @@ export interface Wrote {
   model: Model;
   /** added to a value (I) */
   added?: number;
+  /** the value it gave, with what the program knew */
+  value?: number;
   /** the changes of a list, as made */
   ops?: { op: 'A' | 'X' | 'S'; item?: Model; items?: Model[]; removed?: number }[];
   /** the list, or the model with attributes, as written whole */
@@ -207,6 +209,13 @@ export class HubLedger {
     if (n > 0) for (const { batch } of this.sent.splice(0, n)) this.past = Math.max(this.past, batch);
   }
 
+  /** the last requests carried at least that many models */
+  inSeveralBlocks(models: number): boolean {
+    let count = 0;
+    for (const sent of this.sent) if (!sent.never) count += sent.created.length + sent.taken.length;
+    return count >= models;
+  }
+
   /** the receipts whose id is known, to ask to the hub that took over */
   receipts(): number[] {
     return Array.from(new Set(this.sent.filter((sent) => sent.receipt !== undefined).map((sent) => sent.receipt)));
@@ -341,6 +350,8 @@ export interface Read {
   lists: Map<number, number[]>;
   /** the ids given for the temporary ones */
   ids: Map<number, number>;
+  /** the models that have something: a value, items, attributes */
+  filled: Set<number>;
   /** the loads answered: the id, 0 when the hub did not give the model */
   loads: Map<number, number>;
 }
@@ -348,7 +359,7 @@ export interface Read {
 /** reads a binary or JSON answer aside; undefined for the JavaScript of a hub that answers with it */
 export function readAside(answer: HubAnswer): Read | undefined {
   if (answer === null || typeof answer === 'string') return undefined;
-  const out: Read = { values: new Map(), lists: new Map(), ids: new Map(), loads: new Map() };
+  const out: Read = { values: new Map(), lists: new Map(), ids: new Map(), filled: new Set(), loads: new Map() };
   const standIns = new Map<number, any>();
   const nothing = (): boolean => true;
   const model = (id: number): any => {
@@ -357,9 +368,15 @@ export function readAside(answer: HubAnswer): Read | undefined {
       const items: number[] = [];
       known = {
         id,
-        set: (value: any): void => void out.values.set(id, value),
-        set_attr: nothing,
+        set: (value: any): void => {
+          out.values.set(id, value);
+          if (value) out.filled.add(id);
+        },
+        set_attr: (attributes: { [name: string]: any }): void => {
+          if (Object.keys(attributes || {}).length > 0) out.filled.add(id);
+        },
         set_or_push: (i: number, item: any): void => {
+          out.filled.add(id);
           items[i] = item ? item.id : 0;
           out.lists.set(id, items);
         },
@@ -367,6 +384,7 @@ export function readAside(answer: HubAnswer): Read | undefined {
         _list_set: (_version: number, _epoch: unknown, list: any[]): void => {
           list.forEach((item, i) => (items[i] = item ? item.id : 0));
           items.length = list.length;
+          if (list.length > 0) out.filled.add(id);
           out.lists.set(id, items);
         },
         _list_splice: nothing,

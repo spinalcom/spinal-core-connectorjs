@@ -34,6 +34,8 @@ export interface Wrote {
     model: Model;
     /** added to a value (I) */
     added?: number;
+    /** the value it gave, with what the program knew */
+    value?: number;
     /** the changes of a list, as made */
     ops?: {
         op: 'A' | 'X' | 'S';
@@ -110,6 +112,8 @@ export declare class HubLedger {
     dropped(sent: Sent): void;
     /** the requests answered before that date are of no use anymore */
     forget(before: number): void;
+    /** the last requests carried at least that many models */
+    inSeveralBlocks(models: number): boolean;
     /** the receipts whose id is known, to ask to the hub that took over */
     receipts(): number[];
     /** the request never answered, when the list is needed to tell what became of it (or the ids it gave) */
@@ -144,6 +148,8 @@ export interface Read {
     lists: Map<number, number[]>;
     /** the ids given for the temporary ones */
     ids: Map<number, number>;
+    /** the models that have something: a value, items, attributes */
+    filled: Set<number>;
     /** the loads answered: the id, 0 when the hub did not give the model */
     loads: Map<number, number>;
 }

@@ -12,6 +12,9 @@
     models created, changes of nodes, commands. A newer value of another program is never overwritten.
   - `getConnectionStatus()`: `hubs`, `term`, `switches`, `lastSwitch`. `FileSystem.hub_look_timeout`,
     `FileSystem.hub_watch_interval`.
+  - A hub killed while it writes its changes has a part of the last requests. When they created models or were large, the
+    program asks which models it has, creates the others again and compares what they changed, instead of trusting the
+    receipts. A list of thousands of items ended empty, on the hub and in the program.
   - A pair taken apart, or made again from the start, is noticed after a while (`FileSystem.hub_apart_delay`).
   - `FileSystem.receipts = 'always'`: the receipts with one hub without a pair too (`'pair'` by default),
     from SpinalHub 4.7.1 on (the garbage collector of the older ones frees them).
@@ -33,10 +36,12 @@
     they were made in;
   - a load answered by the hub whose data was to come by the long poll never settled when the hub died: it is asked
     again in the next session;
-  - an item another program had pushed or taken out, lost by a second restart, was put back by this one.
+  - an item another program had pushed or taken out, lost by a second restart, was put back by this one;
+  - a value changed all along by a program that changes more than 10,000 other models meanwhile could go back to an older
+    one in that program, until its next change (a push of the hub that came after the answer; hubs from 4.4.0 on).
 - Tests: `test/hubAddresses.test.js` (no hub), `test/hubSwitch.test.js`, `test/hubSwitchKeep.test.js`,
   `test/hubSwitchLoad.test.js`, `test/hubFront.test.js`, `test/hubRights.test.js` (pairs of real hubs),
-  `test/restartKeep.test.js` (one hub), `test/hubLedger.test.js`, `test/restartFuzz.test.js` (random changes
+  `test/restartKeep.test.js` (one hub), `test/cutRound.test.js` (killed while it writes), `test/hubLedger.test.js`, `test/restartFuzz.test.js` (random changes
   through restarts and changes of writer; `FUZZ_ROUNDS`, `FUZZ_SEED`, `FUZZ_FAMILY` for a long run).
 
 - **A new connection (or the one left open) follows the models a closed connection loaded.** The models are kept in

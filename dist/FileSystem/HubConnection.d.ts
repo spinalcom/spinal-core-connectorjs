@@ -406,6 +406,11 @@ export declare class HubConnection {
      */
     private readLedger;
     /**
+     * The request never answered has no receipt there, the list may name what it created all the same: ids this program
+     * was never given, or it is the list of an earlier request
+     */
+    private idsOfUnanswered;
+    /**
      * Another hub took over. What it has of what this program sent is known (readLedger): the changes it has are left
      * as they are there, whatever they became since; the ones it lost, answered or not, are made again:
      * - the models it does not have are created again (new ids), by what holds them
@@ -413,6 +418,9 @@ export declare class HubConnection {
      * - a value, a list or attributes written whole wait for the state of the hub and are sent only if nobody else
      *   changed them since (settle)
      * - the changes of nodes (K), the commands of the program that change something, in their order
+     * A hub killed while it wrote its changes (Plan.parts) has receipts of changes it lost, and changes without their
+     * receipt: the models it does not have are created again, the others are not, and what the last requests changed is
+     * compared with its state, whatever the receipts say.
      * Cannot be told ('unknown', an account with limited rights): the changes answered are compared as after a restart,
      * the ones not answered are made again.
      */

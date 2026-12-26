@@ -91,8 +91,22 @@ const LOST_AT_MOST = 3000;
 // answered longer than that before (ms): the hub has it, whatever its receipt says (freed by the garbage collector of
 // the hub, in a program that changed nothing since)
 const SURELY_WRITTEN = 60000;
+// the hub writes its changes in blocks of 500 models, the new models (the receipts too) before the changed ones: from
+// that many in the last requests on, it may have been killed between two blocks, with receipts of changes it lost
+const SEVERAL_BLOCKS = 400;
 // the recent changes older than the replay window are forgotten at most every FORGET_INTERVAL ms
 const FORGET_INTERVAL = 1000;
+
+/** what became of the last requests on the hub that took over (readLedger) */
+interface Plan {
+  fates: Map<Sent, Fate>;
+  ids: Map<Sent, number[]>;
+  /**
+   * when it may have been killed while it wrote its changes: the models these requests created that it has and those it
+   * does not have, whatever the receipts say, those it has empty; the values add() changed, as it has them
+   */
+  parts?: { there: Set<number>; absent: Set<number>; empty: Set<number>; values: Map<number, number> };
+}
 
 type LocalState =
   | { kind: 'value'; value: any }
@@ -1878,7 +1892,7 @@ export class HubConnection {
    * Asks the hub that took over what it has of the requests of the ledger. answer: the one that gave the new session,
    * not applied yet. Undefined: it cannot be told (answers in JavaScript). Rejects when that hub is lost too
    */
-  private async readLedger(answer: HubAnswer): Promise<{ fates: Map<Sent, Fate>; ids: Map<Sent, number[]> } | undefined> {
+  private async readLedger(answer: HubAnswer): Promise<Plan | undefined> {
     const opened = this.keepsLedger() ? readAside(answer) : undefined;
     if (opened === undefined || opened.session === undefined) return undefined;
     // nothing left: nothing to ask
@@ -1912,7 +1926,54 @@ export class HubConnection {
       const seen = id !== undefined ? await ask(opened.session, load([id])) : undefined;
       told.readable = seen !== undefined && seen.values.has(id);
     }
-    return this.ledger.fates(told);
+    const plan: Plan = this.ledger.fates(told);
+    this.idsOfUnanswered(plan, told.items);
+    const parts = { there: new Set<number>(), absent: new Set<number>(), empty: new Set<number>(), values: new Map<number, number>() };
+    const idsOfCreated = (sent: Sent): number[] =>
+      (plan.ids.get(sent) || sent.created.map((model) => model._server_id)).filter((id) => id > 0 && id % 4 === 0);
+    const look = async (ids: number[]): Promise<void> => {
+      for (let i = 0; i < ids.length; i += 2000) {
+        const some = ids.slice(i, i + 2000);
+        const read = await aside(some.map((id, n) => `l ${n + 1} ${id} `).join(''));
+        if (read === undefined) return;
+        some.forEach((id, n) => {
+          const got = read.loads.get(n + 1);
+          if (got === undefined) return;
+          (got > 0 ? parts.there : parts.absent).add(id);
+          if (got > 0 && !read.filled.has(id)) parts.empty.add(id);
+          if (typeof read.values.get(id) === 'number') parts.values.set(id, read.values.get(id));
+        });
+      }
+    };
+    const requests = this.ledger.sent;
+    if (this.ledger.inSeveralBlocks(SEVERAL_BLOCKS)) await look([].concat(...requests.map(idsOfCreated)));
+    else {
+      // a round takes the changes made while it is written, for the models it did not come to yet: the first request
+      // without its receipt may be there in part
+      const first = requests.find((sent) => (sent.answered || plan.ids.has(sent)) && plan.fates.get(sent) === 'lost');
+      if (first === undefined) return plan;
+      await look(idsOfCreated(first));
+      if (parts.there.size === 0) return plan;
+    }
+    const addedTo = new Set<number>();
+    for (const { wrote } of requests) for (const { model, added } of wrote) if (added !== undefined && isOnHub(model)) addedTo.add(model._server_id);
+    await look(Array.from(addedTo).filter((id) => !parts.values.has(id)));
+    plan.parts = parts;
+    return plan;
+  }
+
+  /**
+   * The request never answered has no receipt there, the list may name what it created all the same: ids this program
+   * was never given, or it is the list of an earlier request
+   */
+  private idsOfUnanswered(plan: Plan, items: number[] | undefined): void {
+    const sent = this.ledger.sent.find((one) => !one.answered && !one.never);
+    if (sent === undefined || items === undefined || plan.fates.get(sent) !== 'lost' || sent.created.length === 0) return;
+    if (items.length !== sent.created.length + (sent.fresh ? 1 : 0)) return;
+    const given = new Set<number>();
+    for (const { answered, created } of this.ledger.sent) if (answered) for (const model of created) given.add(model._server_id);
+    const ids = items.slice(0, sent.created.length);
+    if (ids.every((id) => id > 0 && !given.has(id) && FileSystem._models.get(id) === undefined)) plan.ids.set(sent, ids);
   }
 
   /**
@@ -1923,10 +1984,13 @@ export class HubConnection {
    * - a value, a list or attributes written whole wait for the state of the hub and are sent only if nobody else
    *   changed them since (settle)
    * - the changes of nodes (K), the commands of the program that change something, in their order
+   * A hub killed while it wrote its changes (Plan.parts) has receipts of changes it lost, and changes without their
+   * receipt: the models it does not have are created again, the others are not, and what the last requests changed is
+   * compared with its state, whatever the receipts say.
    * Cannot be told ('unknown', an account with limited rights): the changes answered are compared as after a restart,
    * the ones not answered are made again.
    */
-  private recover(plan: { fates: Map<Sent, Fate>; ids: Map<Sent, number[]> }): void {
+  private recover(plan: Plan): void {
     const fs = this.fs;
     const count = { made: 0, lost: 0, unknown: 0 };
     const nodesMade: unknown[] = [];
@@ -1943,6 +2007,32 @@ export class HubConnection {
       this.unanswered = null;
     }
     const known = new Set<Model>();
+    const { parts } = plan;
+    let inPart = false;
+    // what was added to a value, in order. Not compared whole: the value of here can be an older one for a moment, when
+    // the long poll brings what an earlier request made
+    const additions = new Map<Model, { added: number; value: number; made: boolean }[]>();
+    const addsTo = (sent: Sent, isMade: boolean): Set<Model> => {
+      const values = new Set<Model>();
+      for (const { model, added, value } of sent.wrote) {
+        if (added === undefined) continue;
+        values.add(model);
+        const all = additions.get(model) || [];
+        all.push({ added, value, made: isMade });
+        additions.set(model, all);
+      }
+      return values;
+    };
+    const createAgain = (model: Model): void => {
+      const id = uncreate(model);
+      if (id === undefined) return;
+      again.set(model, id);
+      if (id !== 0) missing.set(id, model);
+      this.tracked.delete(model);
+      this.held.delete(model);
+      this.recentChanges.delete(model);
+    };
+    const absent: Model[] = [];
     // the last request the hub has: it has the ones before it too
     let madeBatch = this.ledger.past;
     for (const sent of this.ledger.sent) {
@@ -1966,8 +2056,18 @@ export class HubConnection {
             );
           }
         }
-        madeBatch = Math.max(madeBatch, sent.batch);
-        kept.push(sent);
+        if (parts === undefined) {
+          madeBatch = Math.max(madeBatch, sent.batch);
+          kept.push(sent);
+          continue;
+        }
+        for (const model of sent.created) {
+          if (!parts.absent.has(model._server_id)) continue;
+          inPart = true;
+          absent.push(model);
+        }
+        const added = addsTo(sent, true);
+        for (const model of sent.taken) if (isOnHub(model) && !added.has(model)) known.add(model);
         continue;
       }
       if (fate === 'unknown' && sent.answered) {
@@ -1975,15 +2075,25 @@ export class HubConnection {
         continue;
       }
       nodesLost.push(...sent.nodeOps);
-      for (const model of sent.created) {
-        const id = uncreate(model);
-        if (id === undefined) continue;
-        again.set(model, id);
-        if (id !== 0) missing.set(id, model);
-        this.tracked.delete(model);
-        this.held.delete(model);
-        this.recentChanges.delete(model);
+      if (parts !== undefined) {
+        const ids = plan.ids.get(sent);
+        if (ids !== undefined) {
+          FileSystem._apply_from_hub(() =>
+            sent.created.forEach((model, i) => {
+              const tmp = model._server_id;
+              if (parts.there.has(ids[i]) && FileSystem._tmp_objects[tmp] === model) void FileSystem._tmp_id_to_real(tmp, ids[i]);
+            })
+          );
+        }
+        for (const model of sent.created) {
+          if (parts.there.has(model._server_id)) inPart = true;
+          else absent.push(model);
+        }
+        const added = addsTo(sent, false);
+        for (const model of sent.taken) if (!added.has(model)) written.set(model, { added: 0, ops: [], whole: true });
+        continue;
       }
+      sent.created.forEach(createAgain);
       const told = new Map<Model, Wrote>();
       for (const wrote of sent.wrote) told.set(wrote.model, wrote);
       for (const model of sent.taken) {
@@ -1993,6 +2103,47 @@ export class HubConnection {
         if (wrote !== undefined && wrote.added !== undefined) entry.added += wrote.added;
         else if (wrote !== undefined && wrote.ops !== undefined && !wrote.ops.some((op) => op.op === 'S')) entry.ops.push(...wrote.ops);
         else entry.whole = true;
+      }
+    }
+    absent.forEach(createAgain);
+    additions.forEach((all, model) => {
+      if (known.has(model) || written.has(model) || !isOnHub(model)) return;
+      const lost = lostOf(all, parts.values.get(model._server_id));
+      if (lost !== 0) written.set(model, { added: lost, ops: [], whole: false });
+    });
+    // the ones it has since before what the same request put in them
+    if (parts !== undefined) {
+      for (const sent of this.ledger.sent) {
+        for (const model of sent.created as any[]) {
+          if (!isOnHub(model) || !parts.empty.has(model._server_id) || isEmpty(model)) continue;
+          const all = additions.get(model);
+          // (the value it was created with, then what was added: told above)
+          if (all !== undefined && all[0].value === all[0].added) continue;
+          inPart = true;
+          written.delete(model);
+          const tracked = this.tracked.get(model);
+          if (tracked !== undefined && all === undefined) {
+            // changed since: compared, empty is a state it had
+            const empty = emptyState(model);
+            if (empty !== undefined) addKnown(tracked, fingerprint(empty));
+            known.add(model);
+            continue;
+          }
+          if (kindOf(model) === 'items') model._merge_ops = null;
+          else if (all !== undefined) model._added = null;
+          FileSystem._objects_to_send.set(model.model_id, model);
+        }
+      }
+    }
+    // what the hub has and holds one of them, written again
+    for (const model of absent) {
+      for (const holder of [].concat(model._parents || []) as any[]) {
+        if (!isOnHub(holder)) continue;
+        if (this.tracked.has(holder)) known.add(holder);
+        else {
+          if (kindOf(holder) === 'items') holder._merge_ops = null;
+          FileSystem._objects_to_send.set(holder.model_id, holder);
+        }
       }
     }
     // a pointer that only knows the id of a model created again
@@ -2033,6 +2184,9 @@ export class HubConnection {
           (count.lost ? `, ${count.lost} were lost and are made again` : '') +
           (again.size ? ` (${again.size} models created again)` : '')
       );
+    }
+    if (inPart) {
+      console.warn('[hub] the hub was killed while it wrote its changes: what the last requests changed is compared with its state');
     }
     if (count.unknown > 0) {
       console.warn(
@@ -3123,6 +3277,38 @@ export function wroteAttributes(model: any): Wrote | undefined {
   if (model._attribute_names.length === 0 || !hasPlainState(model) || kindOf(model) !== 'attributes') return undefined;
   const state = snapshot(model);
   return state.kind === 'attributes' ? { model, attributes: state.attributes } : undefined;
+}
+
+/** a model the hub made and nothing more */
+function emptyState(model: any): LocalState | undefined {
+  switch (kindOf(model)) {
+    case 'items':
+      return { kind: 'items', items: [] };
+    case 'attributes':
+      return { kind: 'attributes', attributes: {} };
+    case 'value':
+      return { kind: 'value', value: typeof model.get() === 'string' ? '' : typeof model.get() === 'boolean' ? false : 0 };
+    default:
+      return undefined;
+  }
+}
+
+/** nothing to write in a new model */
+function isEmpty(model: any): boolean {
+  const kind = kindOf(model);
+  if (kind === 'items') return model.length === 0;
+  return kind === 'value' && !model.get();
+}
+
+/**
+ * What was added to a value and the hub does not have, told by the value it has: the one after or before one of the
+ * additions; another one (the other programs add too): by the receipts
+ */
+function lostOf(all: { added: number; value: number; made: boolean }[], theirs: number | undefined): number {
+  const sum = (some: { added: number }[]): number => some.reduce((total, { added }) => total + added, 0);
+  for (let i = all.length - 1; i >= 0; i--) if (all[i].value === theirs) return sum(all.slice(i + 1));
+  if (theirs === all[0].value - all[0].added) return sum(all);
+  return sum(all.filter(({ made }) => !made));
 }
 
 /** a model the hub does not have: created again by what holds it. Gives the id it had, 0 a temporary one; undefined: no id */

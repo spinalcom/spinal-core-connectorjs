@@ -129,10 +129,9 @@ session for one of the new hub (the password is sent only if that is refused), a
 
 Not made again: a file sent in the last second (its upload is another request; the program gets the error or sends it
 again), a model created by the very first request of a program given one address. What another program had created and never
-got back on the hub is missing for everyone. The hub writes its changes while it
-goes on: killed at that moment, it may keep a part of a request without its receipt, which is then made again (an
-`add()` counted twice, an item twice in a list), and above 500 models changed at once the receipt without a part of its
-request (values that stay at 0 or empty until they change). Rare, and to be fixed in the hub.
+got back on the hub is missing for everyone. A hub killed at the very moment
+it writes its changes can have a part of a request: the program finds out by the models that request created, and makes
+the rest again. An `add()` alone in its request tells nothing: it can then count twice. Rare, and to be fixed in the hub.
 
 ```ts
 FileSystem.hub_look_timeout = 3000;    // ms a hub has to say whether it writes
