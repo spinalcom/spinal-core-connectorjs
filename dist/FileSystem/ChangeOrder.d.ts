@@ -47,7 +47,7 @@ export declare class ChangeOrder {
     answeredOrder(id: number | undefined): number | undefined;
     /** a new session: the numbers of the previous one say nothing anymore */
     reset(): void;
-    /** models whose last answered change is remembered (the oldest are forgotten past it) */
+    /** models whose last answered change is remembered, at least (up to twice as many) */
     static keep: number;
     /** ms after which a request not answered no longer holds the values of its models */
     static wait: number;

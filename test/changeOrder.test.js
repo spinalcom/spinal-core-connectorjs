@@ -209,6 +209,33 @@ describe('ChangeOrder', () => {
     assert.notEqual(order.values(1, target), target);
   });
 
+  it('a value changed all along is remembered, however many models are changed meanwhile', () => {
+    const { keep } = ChangeOrder;
+    ChangeOrder.keep = 100;
+    try {
+      const order = new ChangeOrder(() => false);
+      const value = { _server_id: 4 };
+      let n = 0;
+      let id = 4;
+      const others = (count) => {
+        for (let i = 0; i < count; i++) order.changeAnswered((id += 4), ++n);
+      };
+      order.changeAnswered(4, ++n);
+      for (let round = 0; round < 5; round++) {
+        others(90);
+        const older = n;
+        order.changeAnswered(4, ++n);
+        others(50);
+        // a push the hub wrote before that change
+        order.pushed(4, older, value);
+        assert.notEqual(order.values(4, value), value, `round ${round}: an older value was applied`);
+        order.endPush();
+      }
+    } finally {
+      ChangeOrder.keep = keep;
+    }
+  });
+
   it('a request never answered stops holding after ChangeOrder.wait', () => {
     const { order } = setup();
     const m = model(1);

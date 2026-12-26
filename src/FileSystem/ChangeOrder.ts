@@ -44,6 +44,32 @@ class Recorder {
   }
 }
 
+/**
+ * The numbers of the models changed last, at least keep() of them. A model changed again is a recent one: kept by the
+ * order of the first change, a value changed all along was forgotten as soon as a program had created 10,000 models, and
+ * a push that brought an older value of it was applied
+ */
+class Recent {
+  private latest = new Map<number, number>();
+  private before = new Map<number, number>();
+  constructor(private readonly keep: () => number) {}
+  get(id: number): number | undefined {
+    const order = this.latest.get(id);
+    return order === undefined ? this.before.get(id) : order;
+  }
+  set(id: number, order: number): void {
+    if (this.latest.size >= this.keep() && !this.latest.has(id)) {
+      this.before = this.latest;
+      this.latest = new Map();
+    }
+    this.latest.set(id, order);
+  }
+  clear(): void {
+    this.latest.clear();
+    this.before.clear();
+  }
+}
+
 /** stands for a model whose values are dropped */
 const DROPPED = { set(): void {}, set_attr(): void {}, set_or_push(): void {}, trim(): void {} };
 
@@ -65,7 +91,7 @@ export class ChangeOrder {
   private inFlight: Set<Model> | null = null;
   private inFlightAt = 0;
   // by server id: the number of the last change of this client the hub answered (only the models it changed)
-  private readonly answered = new Map<number, number>();
+  private readonly answered = new Recent(() => ChangeOrder.keep);
   // by server id: the newest value a push brought while the model had a change not answered, with its number
   private readonly held = new Map<number, { order: number; recorder: Recorder }>();
   // what the push being applied does with the values of a model, by server id
@@ -84,11 +110,6 @@ export class ChangeOrder {
   changeAnswered(id: number, order: number): void {
     const known = this.answered.get(id);
     if (known === undefined || order > known) this.answered.set(id, order);
-    // a new entry goes last: the oldest go first
-    if (this.answered.size > ChangeOrder.keep) {
-      const oldest = this.answered.keys().next().value;
-      if (oldest !== undefined) this.answered.delete(oldest);
-    }
   }
 
   /** a local change the hub has not answered yet: still queued, or in the request in flight */
@@ -174,7 +195,7 @@ export class ChangeOrder {
     this.decisions.clear();
   }
 
-  /** models whose last answered change is remembered (the oldest are forgotten past it) */
+  /** models whose last answered change is remembered, at least (up to twice as many) */
   static keep = 10000;
   /** ms after which a request not answered no longer holds the values of its models */
   static wait = 60000;
