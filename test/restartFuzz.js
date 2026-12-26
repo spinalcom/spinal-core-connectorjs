@@ -111,17 +111,57 @@ class One {
 
 /**
  * Gives the models of requests a hub has in part, asked in another session when it comes back, before the program sends
- * it anything: those of a request whose receipt it has that are not there, or without the value they were created with
- * (the id and the text of an item, never 0 nor empty); and those there of an answered request whose receipt is not
+ * it anything: those of a request whose receipt it has that the program still uses (the hub frees the others) and that
+ * are not there, or without the value they were created with
+ * (the id and the text of an item, never 0 nor empty); and those there of an answered request whose receipt is not.
+ * There whole without its receipt: the hub can do it (a new item written with a list), a receipt lost by the connector
+ * looks the same. Excused only for a request answered in the 2 s before the last answer, or never answered when no
+ * value next to the last ids known holds its number; else torn.kept tells it
  */
 function watchTorn(conn) {
   const torn = [];
+  torn.kept = [];
   const { readLedger } = conn._hub;
   // (an older connector: FUZZ_CONNECTOR)
   if (!readLedger) return torn;
   const { readAside } = require(`${where}/dist/FileSystem/HubLedger`);
   const ask = async (body) => readAside(await conn._hub.request('post', '', body, 20000, undefined, undefined, 20000, true));
+  // what the program still uses, from what it loaded
+  const used = () => {
+    const all = new Set();
+    const next = [torn.root];
+    while (next.length > 0) {
+      const model = next.pop();
+      if (!model || all.has(model)) continue;
+      all.add(model);
+      for (const name of model._attribute_names || []) next.push(model[name]);
+      for (let i = 0; i < model.length && typeof model !== 'string' && model[i] instanceof Model; i++) next.push(model[i]);
+    }
+    return all;
+  };
+  // the items of the request never answered that are in the lists of the hub, by their texts
+  const unanswered = async (sent) => {
+    const items = sent.created.filter((model) => model.id && model.t).map((model) => model.id.get());
+    if (items.length === 0 || !torn.read) return;
+    const { root } = await torn.read();
+    const there = new Set([].concat(root.list, root.list2, root.shared).map((item) => item.id));
+    const found = items.filter((id) => there.has(id));
+    if (found.length === 0) return;
+    const { receipts, created } = { receipts: conn._hub.ledger.receipts(), created: sent.created.length };
+    const from = Math.max(...receipts, ...[...FileSystem._models.keys()].filter((id) => id > 0 && id % 4 === 0));
+    const { session } = await ask(conn._hub.opening(0));
+    let receipt = false;
+    for (let i = 1; i <= created + 2000 && !receipt; i += 2000) {
+      const { values } = await ask(`s ${session} ${Array.from({ length: 2000 }, (_v, k) => `l ${k} ${from + 4 * (i + k)} `).join('')}E `);
+      receipt = [...values.values()].includes(sent.number);
+    }
+    kept.push(`without its receipt: request ${sent.number} never answered, ${found.length} of its ${items.length} items in the lists${receipt ? ', ITS RECEIPT IS THERE' : ''}`);
+    torn.push(...found);
+    if (receipt) torn.kept.push(sent.number);
+  };
   const look = async ({ fates, ids }) => {
+    const inUse = used();
+    for (const [sent, fate] of fates) if (fate === 'lost' && !sent.answered && !sent.never) await unanswered(sent);
     const made = new Map();
     const lost = new Set();
     for (const [sent, fate] of fates) {
@@ -133,6 +173,8 @@ function watchTorn(conn) {
       });
     }
     const all = [...made.keys(), ...lost];
+    const present = new Set();
+    const last = conn._hub.droppedSessionAnsweredAt;
     const session = all.length > 0 ? (await ask(conn._hub.opening(0))).session : undefined;
     for (let i = 0; i < all.length; i += 2000) {
       const some = all.slice(i, i + 2000);
@@ -140,12 +182,28 @@ function watchTorn(conn) {
       for (const id of some) {
         const there = loads.get(id) > 0;
         const model = made.get(id);
-        if (there !== (model !== undefined)) torn.push(id);
-        else if (there && values.has(id)) {
+        if (there) present.add(id);
+        if (there !== (model !== undefined)) {
+          if (there || inUse.has(model)) torn.push(id);
+        } else if (there && values.has(id)) {
           const [item] = [].concat(model._parents || []);
           if (item && item.t && ((item.id === model && values.get(id) === 0) || (item.t === model && values.get(id) === ''))) torn.push(id);
         }
       }
+    }
+    kept.push(`receipts: ${inUse.size} models in use, ${torn.length} there in part`);
+    for (const [sent, fate] of fates) {
+      if (fate === 'made' && sent.created.length > 0) {
+        const mine = sent.created.filter((model) => inUse.has(model) && made.get(model._server_id) === model);
+        const absent = mine.filter((model) => !present.has(model._server_id)).length;
+        if (absent > 0) kept.push(`with its receipt: request ${sent.number}, ${absent} of ${mine.length} models in use not there, sent ${last - sent.at} ms before the last answer`);
+      }
+      const ids = sent.created.map((model) => model._server_id).filter((id) => lost.has(id));
+      if (fate !== 'lost' || ids.length === 0) continue;
+      const there = ids.filter((id) => present.has(id)).length;
+      const age = last - sent.at;
+      if (there > 0) kept.push(`without its receipt: request ${sent.number}, ${there} of ${ids.length} models there, answered ${age} ms before the last answer`);
+      if (there === ids.length && !(age <= 2000)) torn.kept.push(sent.number);
     }
   };
   conn._hub.readLedger = async function (...args) {
@@ -166,6 +224,7 @@ async function second() {
   FileSystem.onConnectionError = (code) => (process.stderr.write(`second program: gave up ${code}\n`), process.exit(3));
   const torn = watchTorn(conn);
   const root = await load(conn, '/fuzz');
+  torn.root = root;
   if (mode === 'read') {
     let kids;
     if (nodes) {
@@ -246,7 +305,7 @@ async function second() {
       const ok = await idle();
       await fill();
       process.send({ ok });
-    } else if (cmd === 'did') process.send({ did, torn: torn.splice(0), sees: { b: root.b.get(), sum: root.sum.get(), shared: root.shared.get().map((o) => o.id).sort(), theirs: root.theirs.get() } });
+    } else if (cmd === 'did') process.send({ did, torn: torn.splice(0), whole: torn.kept.splice(0), sees: { b: root.b.get(), sum: root.sum.get(), shared: root.shared.get().map((o) => o.id).sort(), theirs: root.theirs.get() } });
     else process.exit(0);
   });
   await idle();
@@ -331,6 +390,8 @@ async function main(given) {
     return child;
   };
   const read = () => spawnSecond('read').ask();
+  torn.read = read;
+  torn.root = root;
   const other = family.other ? spawnSecond('other') : undefined;
   if (other) await other.ask();
 
@@ -541,7 +602,7 @@ async function main(given) {
     await fill();
     if (family.batch) FileSystem.max_batch_size = family.batch;
     log = [];
-    torn.length = 0;
+    torn.length = torn.kept.length = 0;
     if (other) await other.ask('start');
     const how = ways[rnd(ways.length)];
     for (let i = 5 + rnd(25); i > 0; i--) {
@@ -612,6 +673,7 @@ async function main(given) {
       const told = await other.ask('did');
       did = told.did;
       torn.push(...told.torn);
+      torn.kept.push(...told.whole);
     }
     await sleep(700);
     ok = (await idle()) && ok;
@@ -632,8 +694,10 @@ async function main(given) {
     const here = mine();
     const right = ok && refused.length === 0 && canon(wanted) === canon(hub) && canon(wanted) === canon(here) && (!did || there.root.b === did.b);
     if (right) continue;
-    if (torn.length > 0) {
+    if (torn.length > 0 && torn.kept.length === 0) {
       say(`TORN by the hub: ${given.family} seed ${seed} round ${r} ${how}: ${torn.length} models of requests there in part (without their receipt, or the receipt without them) before the program sent it anything (${torn.slice(0, 5)})`);
+      if (process.env.FUZZ_LOG) say(`   program: ${difference(wanted, here)}\n   hub: ${difference(wanted, hub)}`);
+      if (process.env.FUZZ_LOG) say(`   | ${kept.filter((line) => /receipt|of the last/.test(line)).join('\n   | ')}`);
       conn.close();
       if (other) other.kill();
       await pair.stop();
