@@ -14,7 +14,8 @@
     `FileSystem.hub_watch_interval`.
   - A hub killed while it writes its changes has a part of the last requests. When they created models or were large, the
     program asks which models it has, creates the others again and compares what they changed, instead of trusting the
-    receipts. A list of thousands of items ended empty, on the hub and in the program.
+    receipts. A list of thousands of items ended empty, on the hub and in the program. A small program beside one
+    that writes much is told too (by the receipts there and what the list of the ledger names).
   - A pair taken apart, or made again from the start, is noticed after a while (`FileSystem.hub_apart_delay`).
   - `FileSystem.receipts = 'always'`: the receipts with one hub without a pair too (`'pair'` by default),
     from SpinalHub 4.7.1 on (the garbage collector of the older ones frees them).
