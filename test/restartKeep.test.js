@@ -287,6 +287,45 @@ describe('changes around the restarts of a hub', { skip, timeout: 400000 }, () =
     assert.deepEqual(await list(root.places), wanted, 'on the hub');
   });
 
+  it('an insertion the hub has, and a push that waits, as an older state of the list comes: all there', { skip: skipBefore('4.6.15') }, async () => {
+    root.add_attr('places', new Lst([1, 2, 3]));
+    root.add_attr('pool', new Lst([100, 101, 102, 103]));
+    assert.ok(await idle());
+    await saved();
+    const [first, sent, waits, after] = root.pool;
+    await kill();
+    root.places.push(first);
+    const { sessionsOpened } = conn.getConnectionStatus();
+    // the models loaded back come with a long poll: held. The answers to what is sent are not
+    gate.holdAnswers = true;
+    await hub.start();
+    const has = async (item) => {
+      for (let i = 0; i < 400; i++) {
+        release();
+        if (state() === 'resyncing' && !FileSystem.hasPendingChanges() && (await list(root.places)).includes(item.get())) return true;
+        await sleep(10);
+      }
+      return false;
+    };
+    assert.ok(await has(first));
+    root.places.insert(1, [sent]);
+    flush();
+    assert.ok(await has(sent));
+    for (let i = 0; i < 10; i++) release(), await sleep(10);
+    assert.equal(state(), 'resyncing');
+    root.places.push(waits);
+    open();
+    for (let i = 0; i < 200 && root.places.get().includes(sent.get()) && FileSystem._objects_to_send.has(root.places.model_id); i++) await new Promise(setImmediate);
+    root.places.insert(1, [after]);
+    assert.ok(await until(() => conn.getConnectionStatus().sessionsOpened > sessionsOpened, 20000));
+    assert.ok(await idle());
+    await sleep(1000);
+    assert.ok(await idle());
+    const wanted = [1, 103, 101, 2, 3, 100, 102];
+    assert.deepEqual(root.places.get(), wanted, 'in the program');
+    assert.deepEqual(await list(root.places), wanted, 'on the hub');
+  });
+
   it('attributes, one taken out and one replaced while no hub answers, the one replaced having been so just before: both', async () => {
     // (the hub gives the one taken out again: it comes after the others in the program. In another order the same
     // attributes were taken for the state of another program, whose value of k is newer)

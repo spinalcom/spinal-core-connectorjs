@@ -661,6 +661,7 @@ async function main(given) {
     }
     if (how === 'late') await sleep(rnd(700));
     const { sessionsOpened } = conn.getConnectionStatus();
+    const dense = rnd(4) === 0;
     const changing = async (steps, pause) => {
       for (; steps > 0; steps--) {
         step();
@@ -684,9 +685,16 @@ async function main(given) {
       return { from, next };
     };
     const back = async (opened) => {
-      for (let i = 0; i < 400 && conn.getConnectionStatus().sessionsOpened <= opened; i++) {
+      for (let i = 0; i < 400 && !dense && conn.getConnectionStatus().sessionsOpened <= opened; i++) {
         if (rnd(4) === 0) step();
         await sleep(20);
+      }
+      // one change every few ms, from the moment the hub answers to the end of the loads
+      for (let end = Date.now() + 8000, left = 60; dense && Date.now() < end && left > 0; await sleep(rnd(3))) {
+        const { sessionsOpened: now, state } = conn.getConnectionStatus();
+        if (now > opened) left--;
+        if (rnd(3) === 0 && (now > opened || state !== 'disconnected' || rnd(60) === 0)) step();
+        if (now > opened && rnd(4) === 0) flush();
       }
       await changing(rnd(6), 20);
     };
