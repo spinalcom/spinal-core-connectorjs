@@ -25,6 +25,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.HubConnection = void 0;
 exports.wroteAttributes = wroteAttributes;
+exports.brokenOff = brokenOff;
 exports.lostOf = lostOf;
 exports.errorText = errorText;
 exports.classify = classify;
@@ -1979,7 +1980,6 @@ class HubConnection {
         let inPart = plan.parts !== undefined && plan.parts.cut;
         // killed between two blocks for sure: a request whose receipt it has is there in part, or HubLedger.cutShort
         let cut = parts !== undefined && parts.cut;
-        const large = this.ledger.inSeveralBlocks(SEVERAL_BLOCKS, this.droppedSessionAnsweredAt - 1500);
         // what was added to a value, in order. Not compared whole: the value of here can be an older one for a moment, when
         // the long poll brings what an earlier request made
         const additions = new Map();
@@ -2063,7 +2063,7 @@ class HubConnection {
             }
             nodesLost.push(...sent.nodeOps);
             const some = parts !== undefined && (parts.during.has(sent) || (plan.ids.get(sent) || sent.created.map((model) => model._server_id)).some((id) => parts.there.has(id)));
-            const added = parts !== undefined ? addsTo(sent, false, some) : undefined;
+            const added = parts !== undefined ? addsTo(sent, false, some && !brokenOff(sent, parts)) : undefined;
             if (parts !== undefined && (parts.compared || some)) {
                 const ids = plan.ids.get(sent);
                 if (ids !== undefined) {
@@ -2075,9 +2075,6 @@ class HubConnection {
                 }
                 if (some)
                     inPart = true;
-                // (a list brings all its new models at once: a part of them, in a large round, is a block)
-                if (large && sent.created.some((model) => parts.there.has(model._server_id)) && sent.created.some((model) => !parts.there.has(model._server_id)))
-                    cut = true;
                 for (const model of sent.created)
                     if (!parts.there.has(model._server_id))
                         absent.push(model);
@@ -3334,10 +3331,18 @@ function isEmpty(model) {
     return kind === 'value' && !model.get();
 }
 /**
+ * A request of which the hub has a part of the new models: the round began while it made them, before what the request
+ * changes. The hub writes the values and the list of the ledger at the end of a round: with this request when the list
+ * names it (during), else before it came to them.
+ */
+function brokenOff(sent, parts) {
+    return sent.fresh && !parts.during.has(sent) && sent.created.some((model) => !parts.there.has(model._server_id));
+}
+/**
  * What was added to a value and the hub does not have: by the receipts. Not by the value alone: with another program
  * that adds as much, it is one of here by chance. It tells for
- * - a request there in part without its receipt, made while the round was written: taken as there, unless the value is
- *   below what it gave;
+ * - a request there in part without its receipt, made while the round was written (inPart): taken as there, unless the
+ *   value is below what it gave;
  * - a hub killed between two blocks (cut), before the values: it can have receipts without the value, what gave more
  *   than it has is not there. With additions below 0 too, only when nobody else adds: the value is the one after one of them.
  */

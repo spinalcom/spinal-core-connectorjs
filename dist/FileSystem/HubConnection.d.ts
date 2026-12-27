@@ -5,7 +5,7 @@ import type { IFsData } from '../interfaces/IFsData';
 import { FileSystem } from './FileSystem';
 import { type HubAnswer } from './HubAnswer';
 import { ChangeOrder } from './ChangeOrder';
-import { type Wrote } from './HubLedger';
+import { type Sent, type Wrote } from './HubLedger';
 /** what a request added to a value: the value it gave here, whether the hub has its receipt, or some of its models only */
 export interface Addition {
     added: number;
@@ -537,10 +537,19 @@ export declare class HubConnection {
 /** the attributes of a model as written, for the hub that may take over (Wrote); undefined: not a model of attributes */
 export declare function wroteAttributes(model: any): Wrote | undefined;
 /**
+ * A request of which the hub has a part of the new models: the round began while it made them, before what the request
+ * changes. The hub writes the values and the list of the ledger at the end of a round: with this request when the list
+ * names it (during), else before it came to them.
+ */
+export declare function brokenOff(sent: Pick<Sent, 'fresh' | 'created'>, parts: {
+    there: Set<number>;
+    during: Set<unknown>;
+}): boolean;
+/**
  * What was added to a value and the hub does not have: by the receipts. Not by the value alone: with another program
  * that adds as much, it is one of here by chance. It tells for
- * - a request there in part without its receipt, made while the round was written: taken as there, unless the value is
- *   below what it gave;
+ * - a request there in part without its receipt, made while the round was written (inPart): taken as there, unless the
+ *   value is below what it gave;
  * - a hub killed between two blocks (cut), before the values: it can have receipts without the value, what gave more
  *   than it has is not there. With additions below 0 too, only when nobody else adds: the value is the one after one of them.
  */

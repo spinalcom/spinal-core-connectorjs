@@ -31,7 +31,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { HubLedger, REUSE, readAside } = require('../dist/FileSystem/HubLedger');
-const { lostOf } = require('../dist/FileSystem/HubConnection');
+const { brokenOff, lostOf } = require('../dist/FileSystem/HubConnection');
 const { spinalCore, FileSystem, Model } = require('..');
 const { Hub, skipBefore, sleep, freePort } = require('./realHub');
 
@@ -128,6 +128,15 @@ describe('the ledger of a connection', () => {
     ]) {
       assert.equal(lostOf(all, theirs, last(all), cut), lost, what);
     }
+  });
+
+  it('a part of the new models of a request there: what it added is there when the list names it only', () => {
+    const sent = (fresh = true) => ({ fresh, created: [{ _server_id: 4 }, { _server_id: 8 }] });
+    const large = sent();
+    assert.equal(brokenOff(large, { there: new Set([4]), during: new Set() }), true, 'not named');
+    assert.equal(brokenOff(large, { there: new Set([4]), during: new Set([large]) }), false, 'named: the values were written after it');
+    assert.equal(brokenOff(large, { there: new Set([4, 8]), during: new Set() }), false, 'all there: the value tells');
+    assert.equal(brokenOff(sent(false), { there: new Set([4]), during: new Set() }), false, 'a receipt used again: the list says nothing');
   });
 
   it('a request never answered, lost, after one whose list has the length of its own: lost, not made with other models', () => {

@@ -146,6 +146,27 @@ describe('a hub killed between two blocks of a round', { skip: skipBefore('4.8.0
     await comesBack({ v: 1, sum: 28, attrs: { first: 1 }, list: count(0, item ? 7 : 6) });
   });
 
+  it('a large request made while the hub writes the one before, a part of its models there: what it added too, once', async () => {
+    const file = path.join(dir, 'hold');
+    fs.writeFileSync(file, String(root.list._server_id));
+    root.sum.add(7);
+    root.list.push(new Model({ id: 5, t: 't5' }));
+    flush();
+    assert.ok(await until(() => said().includes('test: dump round held'), 15000), 'no round was held');
+    assert.ok(await idle());
+    // the items are written with their list, now held; what goes under the root waits for the next round
+    root.sum.add(20);
+    for (const id of count(6, 200)) root.list.push(new Model({ id, t: `t${id}` }));
+    root.add_attr('more', new Model(Object.fromEntries(count(0, 30).map((i) => [`m${i}`, i + 1]))));
+    flush();
+    await idle(3000);
+    fs.writeFileSync(`${file}.kill`, '0');
+    fs.unlinkSync(file);
+    assert.ok(await until(() => hub.proc.signalCode !== null, 15000), 'the hub was not killed');
+    const read = await comesBack({ v: 1, sum: 28, attrs: { first: 1 }, list: count(0, 206) });
+    assert.deepEqual(Object.values(read.more), count(1, 30));
+  });
+
   // the new models of the request: three for an item, its marker and its receipt; a block ends after 501 models
   for (const [items, blocks, what] of [
     [800, 1, 'most of its new models are not there'],

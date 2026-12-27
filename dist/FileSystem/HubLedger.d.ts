@@ -120,8 +120,8 @@ export declare class HubLedger {
     dropped(sent: Sent): void;
     /** the requests answered before that date are of no use anymore */
     forget(before: number): void;
-    /** the last requests (since that date) carried at least that many models */
-    inSeveralBlocks(models: number, since?: number): boolean;
+    /** the last requests carried at least that many models */
+    inSeveralBlocks(models: number): boolean;
     /** the receipts whose id is known, to ask to the hub that took over */
     receipts(): number[];
     /** the request never answered, when the list is needed to tell what became of it (or the ids it gave) */

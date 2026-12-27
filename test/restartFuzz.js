@@ -166,7 +166,7 @@ function watchTorn(conn) {
     torn.push(...found);
     if (receipt) torn.kept.push(sent.number);
   };
-  const look = async ({ fates, ids }) => {
+  const look = async ({ fates, ids, parts }) => {
     const inUse = used();
     const first = [...fates].find(([sent, fate]) => fate === 'lost' && !sent.never);
     if (first && (!first[0].answered || conn._hub.droppedSessionAnsweredAt - first[0].at <= 2000)) {
@@ -175,10 +175,10 @@ function watchTorn(conn) {
     }
     if (process.env.FUZZ_LOG && torn.read) {
       const { root } = await torn.read();
-      kept.push(`receipts: the hub came back with sum ${root.sum}, the program has ${torn.root.sum.get()}; b ${root.b} (${torn.root.b.get()}); list ${root.list.length} (${torn.root.list.length}), list2 ${root.list2.length} (${torn.root.list2.length}), shared ${root.shared.length} (${torn.root.shared.length})`);
+      kept.push(`receipts: the hub came back${parts ? `, ${parts.cut ? 'cut' : 'not cut'}, named without their receipt: ${[...parts.during].map((sent) => sent.number)}` : ''}, with sum ${root.sum}, the program has ${torn.root.sum.get()}; b ${root.b} (${torn.root.b.get()}); list ${root.list.length} (${torn.root.list.length}), list2 ${root.list2.length} (${torn.root.list2.length}), shared ${root.shared.length} (${torn.root.shared.length})`);
       for (const [sent, fate] of fates) {
         const added = sent.wrote.filter(({ model }) => model === torn.root.sum).map(({ model, ...what }) => JSON.stringify(what).slice(0, 80));
-        kept.push(`receipt ${sent.number} ${fate}${sent.never ? ', never sent' : sent.answered ? '' : ', not answered'}, sent ${conn._hub.droppedSessionAnsweredAt - sent.at} ms before the last answer, ${sent.created.length} models${added.length ? `, sum ${added}` : ''}${sent.taken.includes(torn.root.b) ? ', b' : ''}`);
+        kept.push(`receipt ${sent.number} ${fate}${sent.never ? ', never sent' : sent.answered ? '' : ', not answered'}, sent ${conn._hub.droppedSessionAnsweredAt - sent.at} ms before the last answer, ${sent.created.length} models${sent.fresh ? '' : ', receipt used again'}, marker ${sent.marker}${added.length ? `, sum ${added}` : ''}${sent.taken.includes(torn.root.b) ? ', b' : ''}`);
       }
     }
     for (const [sent, fate] of fates) if (fate === 'lost' && !sent.answered && !sent.never) await unanswered(sent);
