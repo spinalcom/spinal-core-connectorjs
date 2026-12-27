@@ -29,7 +29,8 @@
   hand).
 - **Two connections of one program to one hub (same address): a push and an `add()` were done twice on the hub**, with no
   restart: each connection wrote the same request. A model created then stopped the program ("Cannot set properties of
-  undefined (setting '_server_id')"). One connection per hub writes the changes now, and all of them get the pushes. Two
+  undefined (setting '_server_id')"). One connection per hub writes the changes now, and all of them get the pushes. What the
+  others ask (a load) leaves once these changes are answered: it sees them. Two
   addresses of one hub (`localhost` and `127.0.0.1`, a gateway) are still two hubs for the program.
 - Tests: `test/twoConnections.test.js` (a real hub).
 - **A new connection (or the one left open) follows the models a closed connection loaded.** The models are kept in

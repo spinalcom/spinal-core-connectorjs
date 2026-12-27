@@ -187,6 +187,8 @@ export declare class HubConnection {
     private sameHubConnections;
     /** a change of the program the hub answered, with its number: the other connections to this hub are sent it back */
     tellAnswered(id: number, order: number, model?: Model): void;
+    /** changes it sent wait to be sent again */
+    carriesUnanswered(): boolean;
     /** changes another connection to this hub sent wait to be sent again: the next ones go after them (_changes_takers) */
     waitsForOther(): boolean;
     /**
