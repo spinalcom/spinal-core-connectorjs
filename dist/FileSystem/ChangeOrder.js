@@ -93,6 +93,9 @@ class ChangeOrder {
         this.inFlightAt = 0;
         // by server id: the number of the last change of this client the hub answered (only the models it changed)
         this.answered = new Recent(() => ChangeOrder.keep);
+        // the same for the models a request made: a list of thousands of items names as many in each request, the number of a
+        // value changed two seconds before was forgotten, and a push on its way put its older state over the change
+        this.made = new Recent(() => ChangeOrder.keep);
         // by server id: the newest value a push brought while the model had a change not answered, with its number
         this.held = new Map();
         // what the push being applied does with the values of a model, by server id
@@ -104,10 +107,11 @@ class ChangeOrder {
         this.inFlightAt = Date.now();
     }
     /** the answer to a POST: the number of a change of this client */
-    changeAnswered(id, order) {
-        const known = this.answered.get(id);
-        if (known === undefined || order > known)
-            this.answered.set(id, order);
+    changeAnswered(id, order, model) {
+        const known = this.answeredOrder(id);
+        if (known !== undefined && order <= known)
+            return;
+        (model !== undefined && this.inFlight !== null && this.inFlight.has(model) ? this.answered : this.made).set(id, order);
     }
     /** a local change the hub has not answered yet: still queued, or in the request in flight */
     pending(model) {
@@ -133,7 +137,7 @@ class ChangeOrder {
         }
         // a value held for a request never answered is older than this one
         this.held.delete(id);
-        const known = this.answered.get(id);
+        const known = this.answeredOrder(id);
         if (known === undefined)
             return;
         // written before the last change of this client the hub answered (that answer came first, on the other connection)
@@ -177,7 +181,7 @@ class ChangeOrder {
             if (held === undefined)
                 continue;
             this.held.delete(id);
-            const known = this.answered.get(id);
+            const known = this.answeredOrder(id);
             if (known === undefined || held.order > known) {
                 if (known !== undefined)
                     this.answered.set(id, held.order);
@@ -190,12 +194,17 @@ class ChangeOrder {
      * it (undefined: none known)
      */
     answeredOrder(id) {
-        return id == null ? undefined : this.answered.get(id);
+        if (id == null)
+            return undefined;
+        const changed = this.answered.get(id);
+        const made = this.made.get(id);
+        return changed === undefined || (made !== undefined && made > changed) ? made : changed;
     }
     /** a new session: the numbers of the previous one say nothing anymore */
     reset() {
         this.inFlight = null;
         this.answered.clear();
+        this.made.clear();
         this.held.clear();
         this.decisions.clear();
     }

@@ -1398,7 +1398,7 @@ export class FileSystem {
             if (fromPush && this._hub) this._hub.notePushed?.(id);
             if (order === undefined) return;
             if (fromPush) order.pushed(id, n, FileSystem._models.get(id));
-            else order.changeAnswered(id, n);
+            else order.changeAnswered(id, n, FileSystem._models.get(id));
           },
           values: (id) => {
             const m = FileSystem._models.get(id);

@@ -758,7 +758,7 @@ class FileSystem {
                         if (fromPush)
                             order.pushed(id, n, FileSystem._models.get(id));
                         else
-                            order.changeAnswered(id, n);
+                            order.changeAnswered(id, n, FileSystem._models.get(id));
                     },
                     values: (id) => {
                         const m = FileSystem._models.get(id);

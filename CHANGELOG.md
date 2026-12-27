@@ -11,7 +11,7 @@
     older one stayed;
   - a load answered by the hub whose data was to come by the long poll (4.4.0 and later) never settled when the hub
     died: it is asked again in the next session;
-  - a value changed all along by a program that changes more than 10,000 other models meanwhile could go back to an older
+  - a value changed by a program that changes or creates more than 10,000 other models meanwhile could go back to an older
     one in that program, until its next change (a push of the hub that came after the answer; hubs from 4.4.0 on).
 - Tests: `test/restartKeep.test.js` (a real hub); `test/restartFuzz.js` (random changes through restarts, started by
   hand).
