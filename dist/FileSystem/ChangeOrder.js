@@ -153,6 +153,10 @@ class ChangeOrder {
         this.inFlight = taken.length > 0 ? new Set(taken) : null;
         this.inFlightAt = Date.now();
     }
+    /** the same for a request another connection of the program to the same hub sends */
+    alsoSending(taken) {
+        this.sending(this.inFlight === null ? taken : [...this.inFlight, ...taken]);
+    }
     /** the answer to a POST: the number of a change of this client */
     changeAnswered(id, order, model) {
         const known = this.answeredOrder(id);

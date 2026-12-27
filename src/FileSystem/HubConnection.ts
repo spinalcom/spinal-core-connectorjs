@@ -152,6 +152,8 @@ interface Held {
   added: number;
   /** a value set again since it is held: it leaves (state), and is compared only with a state that comes after */
   sent?: boolean;
+  /** it has changes that never left (FileSystem.hasPendingChanges) */
+  unsaved?: boolean;
 }
 /**
  * what tells two states of a model apart (fingerprint): the value itself for a number or a boolean, a text for the
@@ -183,6 +185,8 @@ interface Unanswered {
   tooLarge: boolean;
   // its changes in binary or JSON (before batch), until it is turned back into text to be sent again
   writer?: CommandWriter;
+  // the same, once batch is its text (see leaveOutLists)
+  asWritten?: CommandWriter;
   // its number for a hub that numbers the requests (feature request-ids): sent again alone with it, the hub answers
   // the copy with the answer of the first run if it ran it (bug hunt 2026-12-19, H01-2, H03-5)
   request?: { session: unknown; number: number };
@@ -329,6 +333,8 @@ export class HubConnection {
   // after a restart, the local state of the models changed shortly before it, until the hub sends its own :
   // see settle
   private readonly held = new Map<Model, Held>();
+  /** the models held at the last new session (settled since, or not yet): see leaveOutLists */
+  private compared = new WeakSet<Model>();
   /** the requests carrying changes that left: what tells the changes of a list the hub has from the ones it lost */
   private batches = 0;
   private settled = { replayed: 0, merged: 0, kept: 0 };
@@ -646,7 +652,10 @@ export class HubConnection {
   /** changes left and not answered yet, or a batch of changes the hub did not answer waits to be sent again */
   hasUnsavedChanges(): boolean {
     if (this.closed) return false;
-    return this.changesInFlight > 0 || (this.unanswered !== null && carriesChanges(this.unanswered));
+    if (this.changesInFlight > 0 || (this.unanswered !== null && carriesChanges(this.unanswered))) return true;
+    // (that never left, and wait for the state of the hub after a restart: no longer in FileSystem._objects_to_send)
+    for (const held of this.held.values()) if (held.unsaved === true) return true;
+    return false;
   }
 
   /** the models loaded back after a new session are answered with their state on the hub */
@@ -999,6 +1008,7 @@ export class HubConnection {
       batch,
       written: resent ? resent.written : written.length,
       writer,
+      asWritten: resent ? resent.asWritten : undefined,
       registered: (resent ? resent.registered : []).concat(changes ? changes.registered : []),
       taken: (resent ? resent.taken : []).concat(changes && changes.taken ? changes.taken : []),
       timeout: resent ? resent.timeout : FileSystem.send_timeout > 0 ? Math.max(FileSystem.send_timeout, this.sendTimeout) : 0,
@@ -1281,6 +1291,7 @@ export class HubConnection {
       held.state = snapshot(model);
       held.added = 0;
       held.sent = true;
+      held.unsaved = false;
     }
   }
 
@@ -1556,6 +1567,7 @@ export class HubConnection {
       }
       attempt.batch = text + attempt.batch;
       attempt.written = text.length;
+      attempt.asWritten = attempt.writer;
       attempt.writer = undefined;
       if (kind === 'malformed') {
         // a hub that does not read binary or JSON (an older one after a restart), or a fault of the connector : the
@@ -1590,6 +1602,7 @@ export class HubConnection {
     if (session !== fs._session_num) {
       // the session of the batch was replaced, the batch leaves with the new one
       this.keepUnanswered(attempt);
+      this.leaveOutLists();
       FileSystem._send_data_to_hub_debounced();
       return;
     }
@@ -2353,6 +2366,7 @@ export class HubConnection {
     const since = (this.droppedSessionAnsweredAt || Date.now()) - FileSystem.replay_window;
     let held = 0;
     let replayed = 0;
+    this.compared = new WeakSet();
     // what this program put in a list or took out of it, that the hub has for sure (another program changed it since,
     // when the hub does not have it as it was left)
     const sure = only !== undefined
@@ -2365,7 +2379,9 @@ export class HubConnection {
       else if (waits !== undefined) {
         // since the restart before this one: with what was changed meanwhile, which never left
         waits.state = snapshot(model);
+        waits.unsaved = waits.unsaved === true || FileSystem._objects_to_send.has(model.model_id);
         this.dropWaiting(model);
+        this.compared.add(model);
         return;
       }
       const tracked = this.tracked.get(model);
@@ -2383,8 +2399,9 @@ export class HubConnection {
         if (this.unanswered !== null) tracked.own.lost(this.unanswered.number);
         foldOwn(tracked, sure);
       }
-      this.held.set(model, { state: snapshot(model), added: typeof model._added === 'number' ? model._added : 0 });
+      this.held.set(model, { state: snapshot(model), added: typeof model._added === 'number' ? model._added : 0, unsaved: FileSystem._objects_to_send.has(model.model_id) });
       this.dropWaiting(model);
+      this.compared.add(model);
       held++;
     };
     // (of the last seconds, answered: it may be lost with what waits)
@@ -2410,10 +2427,34 @@ export class HubConnection {
         if (at >= since && !FileSystem._objects_to_send.has(model.model_id)) hold(model);
       }
     }
+    this.leaveOutLists();
     if (held > 0) {
       console.log(`[hub] ${held} models changed shortly before the hub restarted wait for its state, to send again what it lost`);
     }
     if (replayed > 0) console.log(`[hub] sending again ${replayed} models changed shortly before the hub restarted`);
+  }
+
+  /**
+   * The batch the hub did not answer goes again in the new session, in text: a list this program pushed in was written
+   * whole there, over what the other programs did in it since the hub restarted. The lists compared with the state of
+   * the hub (before this batch comes back, or since) are left out: settle makes the pushes and removes again
+   */
+  private leaveOutLists(): void {
+    const attempt = this.unanswered;
+    if (attempt === null || attempt.asWritten === undefined) return;
+    const wait = new Set(
+      attempt.asWritten.pushedLists().filter((id) => {
+        const list = FileSystem._models.get(id);
+        return list !== undefined && this.compared.has(list);
+      })
+    );
+    // (the batch is the start of what is queued)
+    if (wait.size === 0 || !this.fs._data_to_send.startsWith(attempt.batch)) return;
+    const queued = this.fs._data_to_send.slice(attempt.batch.length);
+    const text = attempt.asWritten.toText(wait);
+    attempt.batch = text + attempt.batch.slice(attempt.written);
+    this.fs._data_to_send = attempt.batch + queued;
+    attempt.written = text.length;
   }
 
   /**

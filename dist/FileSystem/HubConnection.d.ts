@@ -123,6 +123,8 @@ export declare class HubConnection {
     private commandsRefused;
     private readonly tracked;
     private readonly held;
+    /** the models held at the last new session (settled since, or not yet): see leaveOutLists */
+    private compared;
     /** the requests carrying changes that left: what tells the changes of a list the hub has from the ones it lost */
     private batches;
     private settled;
@@ -298,6 +300,14 @@ export declare class HubConnection {
      * @memberof HubConnection
      */
     sendQueuedData(changes?: IFsData): Promise<void>;
+    /** the request that carried these models is answered: the values of the pushes kept aside for them are applied, or dropped */
+    private answeredHere;
+    /** the other open connections of the program to this hub */
+    private sameHubConnections;
+    /** a change of the program the hub answered, with its number: the other connections to this hub are sent it back */
+    tellAnswered(id: number, order: number, model?: Model): void;
+    /** changes another connection to this hub sent wait to be sent again: the next ones go after them (_changes_takers) */
+    waitsForOther(): boolean;
     /**
      * Resolves with the next push of the hub, retrying for as long as needed.
      * @return {*}  {Promise<string>}
@@ -461,6 +471,12 @@ export declare class HubConnection {
      * (recover), in place of those changed lately; madeBatch: the last request the hub has
      */
     private holdRecentChanges;
+    /**
+     * The batch the hub did not answer goes again in the new session, in text: a list this program pushed in was written
+     * whole there, over what the other programs did in it since the hub restarted. The lists compared with the state of
+     * the hub (before this batch comes back, or since) are left out: settle makes the pushes and removes again
+     */
+    private leaveOutLists;
     /**
      * The hub sent its state of a held model :
      * - the same as the local one : nothing to do

@@ -39,9 +39,24 @@
     they were made in;
   - a load answered by the hub whose data was to come by the long poll never settled when the hub died: it is asked
     again in the next session;
-  - an item another program had pushed or taken out, lost by a second restart, was put back by this one;
+  - an item another program had pushed or taken out, lost by a second restart, was put back by this one; so was one that
+    this program had only put back after the first restart (it was noted as its own change);
+  - with the hubs that take pushes but not the changes at an index (4.5.0 to 4.6.14), the request the hub did not answer
+    was sent again with the whole list, over what the other programs had done in it since the restart;
+  - an item pushed again after a restart, that the hub lost for good, took the others pushed with it away (the hub
+    ignores a whole push that names a model it does not have);
   - a value changed by a program that changes or creates more than 10,000 other models meanwhile could go back to an older
     one in that program, until its next change (a push of the hub that came after the answer; hubs from 4.4.0 on).
+- **One hub without receipts, as before**: a new model made in the last second before a kill is not made again (what was
+  pushed with it is), a value several programs `add()` to around a kill may count one twice or not at all. An item that
+  another program takes out of a list in the 10 s after this one pushed it, around a restart, may come back.
+- `FileSystem.hasPendingChanges()` is true too while changes wait for the state of the hub after a restart.
+- What is kept of the changes of a list while the hub is away is one note per item, not one per change.
+- **Two connections of one program to one hub (same address): a push and an `add()` were done twice on the hub**, with no
+  restart: each connection wrote the same request. A model created then stopped the program ("Cannot set properties of
+  undefined (setting '_server_id')"). One connection per hub writes the changes now, and all of them get the pushes. Two
+  addresses of one hub (`localhost` and `127.0.0.1`, a gateway) are still two hubs for the program.
+- Tests: `test/twoConnections.test.js` (a real hub).
 - Tests: `test/hubAddresses.test.js` (no hub), `test/hubSwitch.test.js`, `test/hubSwitchKeep.test.js`,
   `test/hubSwitchLoad.test.js`, `test/hubFront.test.js`, `test/hubRights.test.js` (pairs of real hubs),
   `test/restartKeep.test.js` (one hub), `test/cutRound.test.js` (killed while it writes), `test/hubLedger.test.js`, `test/restartFuzz.test.js` (random changes

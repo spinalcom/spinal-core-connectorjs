@@ -46,10 +46,11 @@ let removing: Model | undefined;
 
 /**
  * a change of a list made here, kept to be sent as such: a push (A; again: of an item the list held already), the
- * remove of an item (X: its first occurrence), or at an index (S: removed items go, items take their place)
+ * remove of an item (X: its first occurrence), or at an index (S: removed items go, items take their place). alone: a
+ * push in a command of its own (see Lst._take_and_push)
  */
 export type ListChange =
-  | { op: 'A' | 'X'; item: Model; again?: boolean }
+  | { op: 'A' | 'X'; item: Model; again?: boolean; alone?: boolean }
   | { op: 'S'; index: number; removed: number; items: Model[] };
 
 /**
@@ -319,6 +320,8 @@ export class Lst<T extends Model = any> extends Model {
    * removed taken out and added put at the end, in one walk and one signal; sent as the removes and the pushes they are.
    * No item twice, in the list nor in added (HubConnection.sendDifference: thousands of them after a restart; one by
    * one, each remove moved the rest of the list)
+   * An item with an id may have been lost by the hub with the changes: it is pushed alone (the hub ignores a whole push
+   * when it does not have one of its items: those pushed with it were lost too)
    */
   public _take_and_push(removed: T[], added: T[]): void {
     FileSystem.before_change(this);
@@ -343,7 +346,7 @@ export class Lst<T extends Model = any> extends Model {
       ModelArrays.addParent(item, this);
       if (this._holds_twice === true) this._hold(item, false);
       this[this.length++] = item;
-      this._note({ op: 'A', item });
+      this._note(item._server_id > 0 && item._server_id % 4 === 0 ? { op: 'A', item, alone: true } : { op: 'A', item });
     }
     this._signal_change();
   }
@@ -1124,15 +1127,15 @@ export class Lst<T extends Model = any> extends Model {
 
   /** the changes in commands, as they were made: the consecutive pushes in one, the consecutive removes in one */
   private static _grouped(changes: ListChange[]): { op: 'A' | 'X' | 'S'; items: Model[]; index?: number; removed?: number }[] {
-    const groups: { op: 'A' | 'X' | 'S'; items: Model[]; index?: number; removed?: number }[] = [];
+    const groups: { op: 'A' | 'X' | 'S'; items: Model[]; index?: number; removed?: number; alone?: boolean }[] = [];
     for (const change of changes) {
       if (change.op === 'S') {
         groups.push({ op: 'S', items: change.items, index: change.index, removed: change.removed });
         continue;
       }
-      const last = groups[groups.length - 1];
-      if (last !== undefined && last.op === change.op) last.items.push(change.item);
-      else groups.push({ op: change.op, items: [change.item] });
+      const last = change.alone === true ? undefined : groups[groups.length - 1];
+      if (last !== undefined && last.op === change.op && last.alone !== true) last.items.push(change.item);
+      else groups.push({ op: change.op, items: [change.item], alone: change.alone });
     }
     return groups;
   }
@@ -1141,8 +1144,8 @@ export class Lst<T extends Model = any> extends Model {
    * the pushes and removes in commands: a remove of an item pushed since cancels that push, a remove of an item the
    * hub never had (no id) is dropped, the consecutive ones of the same kind go in one command
    */
-  private static _merged(ops: { op: 'A' | 'X'; item: Model }[]): { op: 'A' | 'X'; items: Model[] }[] {
-    const kept: { op: 'A' | 'X'; item: Model }[] = [];
+  private static _merged(ops: { op: 'A' | 'X'; item: Model; alone?: boolean }[]): { op: 'A' | 'X'; items: Model[] }[] {
+    const kept: { op: 'A' | 'X'; item: Model; alone?: boolean }[] = [];
     // (the items pushed so far: the others are not looked for)
     const items = new Set<Model>();
     for (const o of ops) {
@@ -1158,11 +1161,11 @@ export class Lst<T extends Model = any> extends Model {
       }
       kept.push(o);
     }
-    const groups: { op: 'A' | 'X'; items: Model[] }[] = [];
+    const groups: { op: 'A' | 'X'; items: Model[]; alone?: boolean }[] = [];
     for (const o of kept) {
-      const last = groups[groups.length - 1];
-      if (last !== undefined && last.op === o.op) last.items.push(o.item);
-      else groups.push({ op: o.op, items: [o.item] });
+      const last = o.alone === true ? undefined : groups[groups.length - 1];
+      if (last !== undefined && last.op === o.op && last.alone !== true) last.items.push(o.item);
+      else groups.push({ op: o.op, items: [o.item], alone: o.alone });
     }
     return groups;
   }

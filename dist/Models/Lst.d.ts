@@ -6,12 +6,14 @@ import type { SpinalSortFunction } from '../interfaces/SpinalSortFunction';
 import { Model } from './Model';
 /**
  * a change of a list made here, kept to be sent as such: a push (A; again: of an item the list held already), the
- * remove of an item (X: its first occurrence), or at an index (S: removed items go, items take their place)
+ * remove of an item (X: its first occurrence), or at an index (S: removed items go, items take their place). alone: a
+ * push in a command of its own (see Lst._take_and_push)
  */
 export type ListChange = {
     op: 'A' | 'X';
     item: Model;
     again?: boolean;
+    alone?: boolean;
 } | {
     op: 'S';
     index: number;
@@ -132,6 +134,8 @@ export declare class Lst<T extends Model = any> extends Model {
      * removed taken out and added put at the end, in one walk and one signal; sent as the removes and the pushes they are.
      * No item twice, in the list nor in added (HubConnection.sendDifference: thousands of them after a restart; one by
      * one, each remove moved the rest of the list)
+     * An item with an id may have been lost by the hub with the changes: it is pushed alone (the hub ignores a whole push
+     * when it does not have one of its items: those pushed with it were lost too)
      */
     _take_and_push(removed: T[], added: T[]): void;
     /** a change made here that goes as the whole list */

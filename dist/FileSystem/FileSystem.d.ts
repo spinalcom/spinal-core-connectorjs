@@ -945,6 +945,10 @@ export declare class FileSystem {
      * @memberof FileSystem
      */
     _has_waiting_shares(): boolean;
+    /**
+     * writer: the connection to the same hub that writes the changes, when it is another one (_changes_takers): it
+     * creates the models, and the shares leave once they are
+     */
     private _write_waiting_shares;
     /**
      * explicitly send a command
@@ -964,6 +968,13 @@ export declare class FileSystem {
      * @memberof FileSystem
      */
     static _send_after_task(): void;
+    /**
+     * The connections that write the changes of the next request: one per hub. The models in memory are one table for
+     * the program: with two connections to one hub, each wrote the same request, and the hub did it twice (a push, an
+     * add(), the creation of a model). One that waits to send its changes again keeps the turn: the ones of the others
+     * would come before. others: the ones that could have, with the one that writes in their place
+     */
+    private static _changes_takers;
     /**
      * debounced function to send data to the server
      * @private

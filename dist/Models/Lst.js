@@ -287,6 +287,8 @@ class Lst extends Model_1.Model {
      * removed taken out and added put at the end, in one walk and one signal; sent as the removes and the pushes they are.
      * No item twice, in the list nor in added (HubConnection.sendDifference: thousands of them after a restart; one by
      * one, each remove moved the rest of the list)
+     * An item with an id may have been lost by the hub with the changes: it is pushed alone (the hub ignores a whole push
+     * when it does not have one of its items: those pushed with it were lost too)
      */
     _take_and_push(removed, added) {
         FileSystem_1.FileSystem.before_change(this);
@@ -315,7 +317,7 @@ class Lst extends Model_1.Model {
             if (this._holds_twice === true)
                 this._hold(item, false);
             this[this.length++] = item;
-            this._note({ op: 'A', item });
+            this._note(item._server_id > 0 && item._server_id % 4 === 0 ? { op: 'A', item, alone: true } : { op: 'A', item });
         }
         this._signal_change();
     }
@@ -1109,11 +1111,11 @@ class Lst extends Model_1.Model {
                 groups.push({ op: 'S', items: change.items, index: change.index, removed: change.removed });
                 continue;
             }
-            const last = groups[groups.length - 1];
-            if (last !== undefined && last.op === change.op)
+            const last = change.alone === true ? undefined : groups[groups.length - 1];
+            if (last !== undefined && last.op === change.op && last.alone !== true)
                 last.items.push(change.item);
             else
-                groups.push({ op: change.op, items: [change.item] });
+                groups.push({ op: change.op, items: [change.item], alone: change.alone });
         }
         return groups;
     }
@@ -1144,11 +1146,11 @@ class Lst extends Model_1.Model {
         }
         const groups = [];
         for (const o of kept) {
-            const last = groups[groups.length - 1];
-            if (last !== undefined && last.op === o.op)
+            const last = o.alone === true ? undefined : groups[groups.length - 1];
+            if (last !== undefined && last.op === o.op && last.alone !== true)
                 last.items.push(o.item);
             else
-                groups.push({ op: o.op, items: [o.item] });
+                groups.push({ op: o.op, items: [o.item], alone: o.alone });
         }
         return groups;
     }
