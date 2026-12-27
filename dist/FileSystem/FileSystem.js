@@ -638,7 +638,7 @@ class FileSystem {
         FileSystem._sending_data = false;
         // a closed connection takes nothing anymore : without the check, a change left at close() was tried again every
         // few ms for ever (and kept a Node process alive)
-        if ((FileSystem._some_to_send() || others.some(({ inst }) => inst._has_waiting_shares())) && !FileSystem._hubs_deferring() && FileSystem._hubs_open()) {
+        if ((FileSystem._some_to_send() || others.some(({ inst }) => inst._has_waiting_shares())) && !FileSystem._hubs_deferring() && FileSystem._hubs_open() && !FileSystem._hubs_wait()) {
             this._send_chan();
         }
         else {
@@ -1076,6 +1076,16 @@ class FileSystem {
             return FileSystem._insts[k];
         }
     }
+    /** the first connection not closed (one that gave up is still among the instances), to the hub of fs when it is given */
+    static _open_inst(fs) {
+        var _a, _b;
+        for (const k in FileSystem._insts) {
+            const inst = FileSystem._insts[k];
+            if (inst._hub && !inst._hub.isClosed() && (fs === undefined || ((_b = (_a = inst._hub).sameHub) === null || _b === void 0 ? void 0 : _b.call(_a, fs._hub))))
+                return inst;
+        }
+        return undefined;
+    }
     /**
      * calls callback for every model of the hub in memory, with its server id.
      * Unlike a walk of FileSystem._objects, works with more than 2^23 models
@@ -1242,7 +1252,7 @@ class FileSystem {
             const p = FileSystem._files_to_upload[tmp_id];
             delete FileSystem._files_to_upload[tmp_id];
             // sent through interruptions ; a failure is logged and kept in p.upload_error
-            (0, PathTransfer_1.uploadPath)(p, FileSystem.get_inst()).catch(() => undefined);
+            (0, PathTransfer_1.uploadPath)(p, FileSystem._open_inst() || FileSystem.get_inst()).catch(() => undefined);
         }
     }
     /** a plain model of the type name, for a registered class that can't be built without arguments */
@@ -1337,6 +1347,10 @@ class FileSystem {
                 return true;
         }
         return false;
+    }
+    /** every connection waits for the last answer to one that closed, which plans the next request (HubConnection.finish) */
+    static _hubs_wait() {
+        return FileSystem._open_hubs().every((hub) => { var _a; return hub.isClosed() || ((_a = hub.waitsForClosed) === null || _a === void 0 ? void 0 : _a.call(hub)) === true; });
     }
     /**
      * true when the connection of every instance waits for the hub

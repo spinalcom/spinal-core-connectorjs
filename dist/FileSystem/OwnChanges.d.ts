@@ -20,6 +20,8 @@ export declare class OwnChanges {
     note(item: Model, out: boolean): void;
     /** the last change of item here: true, taken out; undefined: none */
     last(item: Model): boolean | undefined;
+    /** before: the notes of another connection on the same list, begun earlier (the last change of an item is the one here) */
+    follow(before: OwnChanges): void;
     /** what waits is written in a request */
     leave(at: number, batch: number): void;
     /** the hub does not have that request (undefined: any of them): its changes wait again */

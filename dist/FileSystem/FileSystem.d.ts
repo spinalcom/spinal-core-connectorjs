@@ -859,6 +859,8 @@ export declare class FileSystem {
      * @memberof FileSystem
      */
     static get_inst(): FileSystem;
+    /** the first connection not closed (one that gave up is still among the instances), to the hub of fs when it is given */
+    static _open_inst(fs?: FileSystem): FileSystem | undefined;
     /**
      * calls callback for every model of the hub in memory, with its server id.
      * Unlike a walk of FileSystem._objects, works with more than 2^23 models
@@ -954,6 +956,8 @@ export declare class FileSystem {
      * @memberof FileSystem
      */
     private static _hubs_open;
+    /** every connection waits for the last answer to one that closed, which plans the next request (HubConnection.finish) */
+    private static _hubs_wait;
     /**
      * true when the connection of every instance waits for the hub
      * @private

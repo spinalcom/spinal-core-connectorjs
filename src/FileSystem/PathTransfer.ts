@@ -336,8 +336,11 @@ async function runUpload(path: Path, fs: FileSystem): Promise<void> {
   path.upload_error = undefined;
   let failures = 0;
   while (true) {
-    const session = await openSession(fs);
+    // (its connection closed: another one to this hub sends the file)
+    if (fs._hub.isClosed()) fs = FileSystem._open_inst(fs) || fs;
     if (fs._hub.isClosed()) return;
+    const session = await openSession(fs);
+    if (fs._hub.isClosed()) continue;
     const { query, headers } = fs._session_transport(session, `p=${id}`, 'put');
     const watchdog = new Watchdog();
     let lastProgress = 0;
@@ -377,7 +380,7 @@ async function runUpload(path: Path, fs: FileSystem): Promise<void> {
       return;
     } catch (error) {
       watchdog.done();
-      if (fs._hub.isClosed()) return;
+      if (fs._hub.isClosed()) continue;
       const kind = kindOf(error);
       const why = watchdog.stalled ? 'stalled' : describe(error);
       if (kind === 'missing' || kind === 'refused') {

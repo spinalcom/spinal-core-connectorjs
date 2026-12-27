@@ -59,6 +59,12 @@ export class OwnChanges {
     return out === undefined ? this.sent.get(item)?.out : out;
   }
 
+  /** before: the notes of another connection on the same list, begun earlier (the last change of an item is the one here) */
+  follow(before: OwnChanges): void {
+    before.sent.forEach((own, item) => this.last(item) === undefined && this.sent.set(item, own));
+    before.waiting.forEach((out, item) => this.last(item) === undefined && this.waiting.set(item, out));
+  }
+
   /** what waits is written in a request */
   leave(at: number, batch: number): void {
     this.waiting.forEach((out, item) => this.sent.set(item, { out, at, batch }));

@@ -40,6 +40,18 @@
   undefined (setting '_server_id')"). One connection per hub writes the changes now, and all of them get the pushes. What the
   others ask (a load) leaves once these changes are answered: it sees them. Two
   addresses of one hub (`localhost` and `127.0.0.1`, a gateway) are still two hubs for the program.
+- **A connection closed or given up while its last request was on its way, another one to the same hub staying open: the
+  changes of that request were lost** (the counter, the pushes, the new models and their files). They reach the hub once:
+  - the request is sent again as it was, in its own session and with its number, until it is answered: a hub that ran it
+    gives its answer again (hubs that name `request-ids`, 4.2.28 included). The other connections wait for that, then go
+    on with what the closed one knew;
+  - its session is refused, or the hub does not number the requests: the changes are compared with the state of the hub
+    and made again by the other connection. Such a hub that ran the request without its answer coming back may have a new
+    model twice, one of them held by nothing;
+  - with no other connection open nothing is sent; the next one opened to that hub, by the same program, sends it. A
+    program that closes all its connections ends as before, and what it had not saved is lost as before;
+- What waited for the state of the hub in the closed connection (`add()`, pushes, after a restart) goes on in the other one.
+- Tests: `test/closeOnTheWay.test.js` (a real hub).
 - Tests: `test/twoConnections.test.js` (a real hub).
 - **A new connection (or the one left open) follows the models a closed connection loaded.** The models are kept in
   one table for the program, by server id. After `close()` (or a connection that gave up) and a new

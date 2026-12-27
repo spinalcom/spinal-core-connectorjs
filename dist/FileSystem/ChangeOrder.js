@@ -110,6 +110,13 @@ class ChangeOrder {
     alsoSending(taken) {
         this.sending(this.inFlight === null ? taken : [...this.inFlight, ...taken]);
     }
+    /** the answer of the request with these models will not come: the values kept aside for them are asked again */
+    notAnswered(taken) {
+        this.inFlight = null;
+        for (const model of taken)
+            if (model._server_id != null)
+                this.held.delete(model._server_id);
+    }
     /** the answer to a POST: the number of a change of this client */
     changeAnswered(id, order, model) {
         const known = this.answeredOrder(id);

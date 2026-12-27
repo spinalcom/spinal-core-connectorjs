@@ -48,6 +48,8 @@ export interface IFsData {
   later?: Model[];
   /** the models taken from FileSystem._objects_to_send for this batch */
   taken?: Model[];
+  /** its number among the requests with changes of the program (HubConnection.batches), once it leaves */
+  batch?: number;
   /** the models given a temporary id in this batch */
   registered?: Model[];
   /** new models whose data is written after, from the top: a deep graph overflowed the stack (see
