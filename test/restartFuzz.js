@@ -122,6 +122,9 @@ class One {
 function watchTorn(conn) {
   const torn = [];
   torn.kept = [];
+  // what the first request without its receipt had added to the sum, at the cut: there or not, nothing tells it when it
+  // created nothing and the list of the ledger was written before (the hub writes a value as it is when it comes to it)
+  torn.added = [];
   const { readLedger } = conn._hub;
   // (an older connector: FUZZ_CONNECTOR)
   if (!readLedger) return torn;
@@ -165,6 +168,11 @@ function watchTorn(conn) {
   };
   const look = async ({ fates, ids }) => {
     const inUse = used();
+    const first = [...fates].find(([sent, fate]) => fate === 'lost' && !sent.never);
+    if (first && (!first[0].answered || conn._hub.droppedSessionAnsweredAt - first[0].at <= 2000)) {
+      const added = first[0].wrote.filter(({ model, added }) => model === torn.root.sum && added !== undefined).reduce((total, one) => total + one.added, 0);
+      if (added > 0) torn.added.push(added);
+    }
     if (process.env.FUZZ_LOG && torn.read) {
       const { root } = await torn.read();
       kept.push(`receipts: the hub came back with sum ${root.sum}, the program has ${torn.root.sum.get()}; b ${root.b} (${torn.root.b.get()}); list ${root.list.length} (${torn.root.list.length}), list2 ${root.list2.length} (${torn.root.list2.length}), shared ${root.shared.length} (${torn.root.shared.length})`);
@@ -332,7 +340,7 @@ async function second() {
       const ok = await idle();
       await fill();
       process.send({ ok });
-    } else if (cmd === 'did') process.send({ did, log: kept.splice(0), torn: torn.splice(0), whole: torn.kept.splice(0), sees: { b: root.b.get(), sum: root.sum.get(), shared: root.shared.get().map((o) => o.id).sort(), theirs: root.theirs.get() } });
+    } else if (cmd === 'did') process.send({ did, log: kept.splice(0), added: torn.added.splice(0), torn: torn.splice(0), whole: torn.kept.splice(0), sees: { b: root.b.get(), sum: root.sum.get(), shared: root.shared.get().map((o) => o.id).sort(), theirs: root.theirs.get() } });
     else process.exit(0);
   });
   await idle();
@@ -631,7 +639,7 @@ async function main(given) {
     await fill();
     if (family.batch) FileSystem.max_batch_size = family.batch;
     log = [];
-    torn.length = torn.kept.length = 0;
+    torn.length = torn.kept.length = torn.added.length = 0;
     if (other) await other.ask('start');
     const how = ways[rnd(ways.length)];
     for (let i = 5 + rnd(25); i > 0; i--) {
@@ -703,6 +711,7 @@ async function main(given) {
       const told = await other.ask('did');
       did = told.did;
       torn.push(...told.torn);
+      torn.added.push(...told.added);
       if (process.env.FUZZ_LOG) otherSaid = told.log;
       torn.kept.push(...told.whole);
     }
@@ -728,6 +737,9 @@ async function main(given) {
       if (torn.length > 0) mended++;
       continue;
     }
+    const over = there.root.sum - wanted.sum;
+    const atTheCut = ok && refused.length === 0 && canon({ ...wanted, sum: 0 }) === canon({ ...hub, sum: 0 }) && canon(here) === canon(hub) && (!did || there.root.b === did.b) && torn.added.includes(over);
+    if (atTheCut && torn.length === 0) torn.push(`${over} added twice, by the request at the cut`), (torn.kept.length = 0);
     if (torn.length > 0 && torn.kept.length === 0) {
       say(`TORN by the hub: ${given.family} seed ${seed} round ${r} ${how}: ${torn.length} models of requests there in part (without their receipt, or the receipt without them) before the program sent it anything (${torn.slice(0, 5)})`);
       if (process.env.FUZZ_LOG) say(`   program: ${difference(wanted, here)}\n   hub: ${difference(wanted, hub)}`);

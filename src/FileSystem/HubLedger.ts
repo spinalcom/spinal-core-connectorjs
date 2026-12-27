@@ -221,10 +221,10 @@ export class HubLedger {
     if (n > 0) for (const { batch } of this.sent.splice(0, n)) this.past = Math.max(this.past, batch);
   }
 
-  /** the last requests carried at least that many models */
-  inSeveralBlocks(models: number): boolean {
+  /** the last requests (since that date) carried at least that many models */
+  inSeveralBlocks(models: number, since = 0): boolean {
     let count = 0;
-    for (const sent of this.sent) if (!sent.never) count += sent.created.length + sent.taken.length;
+    for (const sent of this.sent) if (!sent.never && sent.at >= since) count += sent.created.length + sent.taken.length;
     return count >= models;
   }
 

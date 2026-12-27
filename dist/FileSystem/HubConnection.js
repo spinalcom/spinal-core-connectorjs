@@ -25,6 +25,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.HubConnection = void 0;
 exports.wroteAttributes = wroteAttributes;
+exports.lostOf = lostOf;
 exports.errorText = errorText;
 exports.classify = classify;
 exports.describe = describe;
@@ -1978,6 +1979,7 @@ class HubConnection {
         let inPart = plan.parts !== undefined && plan.parts.cut;
         // killed between two blocks for sure: a request whose receipt it has is there in part, or HubLedger.cutShort
         let cut = parts !== undefined && parts.cut;
+        const large = this.ledger.inSeveralBlocks(SEVERAL_BLOCKS, this.droppedSessionAnsweredAt - 1500);
         // what was added to a value, in order. Not compared whole: the value of here can be an older one for a moment, when
         // the long poll brings what an earlier request made
         const additions = new Map();
@@ -2073,6 +2075,9 @@ class HubConnection {
                 }
                 if (some)
                     inPart = true;
+                // (a list brings all its new models at once: a part of them, in a large round, is a block)
+                if (large && sent.created.some((model) => parts.there.has(model._server_id)) && sent.created.some((model) => !parts.there.has(model._server_id)))
+                    cut = true;
                 for (const model of sent.created)
                     if (!parts.there.has(model._server_id))
                         absent.push(model);
@@ -3331,9 +3336,10 @@ function isEmpty(model) {
 /**
  * What was added to a value and the hub does not have: by the receipts. Not by the value alone: with another program
  * that adds as much, it is one of here by chance. It tells for
- * - a request there in part without its receipt: taken as there, unless the value is below what it gave;
- * - a hub killed between two blocks (cut), which can have receipts without the value: what gave more than it has is
- *   not there. With additions below 0 too, only when nobody else adds: the value is the one after one of them.
+ * - a request there in part without its receipt, made while the round was written: taken as there, unless the value is
+ *   below what it gave;
+ * - a hub killed between two blocks (cut), before the values: it can have receipts without the value, what gave more
+ *   than it has is not there. With additions below 0 too, only when nobody else adds: the value is the one after one of them.
  */
 function lostOf(all, theirs, here, cut) {
     const sum = (some) => some.reduce((total, { added }) => total + added, 0);
@@ -3345,7 +3351,7 @@ function lostOf(all, theirs, here, cut) {
         if (theirs === all[0].value - all[0].added)
             return sum(all);
     }
-    return sum(all.filter(({ made, inPart, value }) => (made ? cut && grows && theirs < value : !(inPart && (grows ? theirs >= value : theirs === value)))));
+    return sum(all.filter(({ made, inPart, value }) => (made ? cut && grows && theirs < value : !(inPart && !cut && (grows ? theirs >= value : theirs === value)))));
 }
 /** a model the hub does not have: created again by what holds it. Gives the id it had, 0 a temporary one; undefined: no id */
 function uncreate(model) {

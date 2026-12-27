@@ -31,6 +31,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { HubLedger, REUSE, readAside } = require('../dist/FileSystem/HubLedger');
+const { lostOf } = require('../dist/FileSystem/HubConnection');
 const { spinalCore, FileSystem, Model } = require('..');
 const { Hub, skipBefore, sleep, freePort } = require('./realHub');
 
@@ -108,6 +109,25 @@ describe('the ledger of a connection', () => {
     const { sent: last } = send({}, false);
     assert.deepEqual(told([first, second, third], [third.receipt + 40]), [false, [last]]);
     assert.deepEqual(told([first, second, third], [third.marker]), [false, []]);
+  });
+
+  it('what the hub lost of what was added to a value', () => {
+    // value: what the program had after; what: made (its receipt there), lost, part (there without its receipt)
+    const add = (added, value, what) => ({ added, value, made: what === 'made', inPart: what === 'part' });
+    const last = (all) => all[all.length - 1].value;
+    for (const [what, all, theirs, cut, lost] of [
+      ['the receipts tell', [add(1, 11, 'made'), add(2, 13, 'lost'), add(3, 16, 'lost')], 11, false, 5],
+      ['the value of here by chance: another program added as much', [add(1, 11, 'made'), add(2, 13, 'lost')], 13, false, 2],
+      ['there in part, the value has it', [add(1, 11, 'made'), add(2, 13, 'part')], 13, false, 0],
+      ['there in part, with what another program added', [add(1, 11, 'made'), add(2, 13, 'part')], 15, false, 0],
+      ['there in part, the value from before', [add(1, 11, 'made'), add(2, 13, 'part')], 11, false, 2],
+      ['cut: the receipt there, the value from before', [add(1, 11, 'made'), add(2, 13, 'made'), add(3, 16, 'made')], 11, true, 5],
+      ['cut: some of its models there, the value from before with the additions of another program', [add(1, 11, 'made'), add(2, 13, 'part')], 14, true, 2],
+      ['not cut: the receipt there, a value below (another program took off it)', [add(1, 11, 'made'), add(2, 13, 'made')], 5, false, 0],
+      ['cut, additions below 0, alone', [add(5, 15, 'made'), add(-3, 12, 'made')], 15, true, -3],
+    ]) {
+      assert.equal(lostOf(all, theirs, last(all), cut), lost, what);
+    }
   });
 
   it('a request never answered, lost, after one whose list has the length of its own: lost, not made with other models', () => {
