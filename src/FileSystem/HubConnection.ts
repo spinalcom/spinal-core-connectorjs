@@ -937,6 +937,7 @@ export class HubConnection {
         const what = waited || {
           created: changes ? changes.registered.slice() : [],
           taken: changes && changes.taken ? changes.taken : [],
+          bare: new Set<Model>(),
           wrote: (changes && changes.wrote) || [],
           nodeOps: (changes && changes.nodeOps) || [],
           commands,
@@ -962,7 +963,7 @@ export class HubConnection {
         }
         if (waited !== undefined) this.ledger.dropped(waited);
         const { created, taken, wrote: lists, nodeOps, batch } = what;
-        const record = this.ledger.sending({ created, taken, wrote: lists, nodeOps, batch, commands: what.commands }, () => FileSystem._get_new_tmp_server_id());
+        const record = this.ledger.sending({ created, bare: new Set(created.filter(isEmpty)), taken, wrote: lists, nodeOps, batch, commands: what.commands }, () => FileSystem._get_new_tmp_server_id());
         sent = record.sent;
         queued += record.text;
       }
@@ -1973,8 +1974,7 @@ export class HubConnection {
       const first = requests.find((sent) => !sent.never && plan.fates.get(sent) === 'lost');
       if (first === undefined) return plan;
       await look(idsOfCreated(first));
-      // (what it added is told by the value too, when nobody else adds)
-      if (parts.there.size === 0 && during.size === 0 && !first.wrote.some(({ added }) => added !== undefined)) return plan;
+      if (parts.there.size === 0 && during.size === 0) return plan;
     }
     const addedTo = new Set<number>();
     for (const { wrote } of requests) for (const { model, added } of wrote) if (added !== undefined && isOnHub(model)) addedTo.add(model._server_id);
@@ -2097,7 +2097,8 @@ export class HubConnection {
           kept.push(sent);
           continue;
         }
-        for (const model of sent.taken) if (isOnHub(model) && !added.has(model)) known.add(model);
+        // (one without a state to compare with would be written as it is here: only when the hub lost it for sure)
+        for (const model of sent.taken) if (isOnHub(model) && !added.has(model) && (parts.cut || this.tracked.has(model))) known.add(model);
         continue;
       }
       if (fate === 'unknown' && sent.answered) {
@@ -2145,7 +2146,8 @@ export class HubConnection {
     if (parts !== undefined) {
       for (const sent of this.ledger.sent) {
         for (const model of sent.created as any[]) {
-          if (!isOnHub(model) || !parts.empty.has(model._server_id) || isEmpty(model)) continue;
+          // (created with nothing: empty is no loss, what another program put in it since is not for this one to write)
+          if (!isOnHub(model) || !parts.empty.has(model._server_id) || sent.bare.has(model) || isEmpty(model)) continue;
           const all = additions.get(model);
           // (the value it was created with, then what was added: told above)
           if (all !== undefined && all[0].value === all[0].added) continue;
@@ -3331,20 +3333,20 @@ function isEmpty(model: any): boolean {
 }
 
 /**
- * What was added to a value and the hub does not have. Nobody else adds to it: told by the value the hub has, the one
- * after or before one of the additions. Other programs do: that value is one of here by chance as well, the receipts
- * tell; the one of a request there in part without its receipt is taken as there unless the value is below it. The hub
- * killed between two blocks (cut) can have receipts without the value: what gave more than it has is not there.
+ * What was added to a value and the hub does not have: by the receipts. Not by the value alone: with another program
+ * that adds as much, it is one of here by chance. It tells for
+ * - a request there in part without its receipt: taken as there, unless the value is below what it gave;
+ * - a hub killed between two blocks (cut), which can have receipts without the value: what gave more than it has is
+ *   not there. With additions below 0 too, only when nobody else adds: the value is the one after one of them.
  */
 function lostOf(all: Addition[], theirs: number | undefined, here: number, cut: boolean): number {
   const sum = (some: { added: number }[]): number => some.reduce((total, { added }) => total + added, 0);
-  const alone = all[all.length - 1].value === here && all.every(({ value, added }, i) => i === 0 || value - added === all[i - 1].value);
-  if (alone) {
+  const grows = all.every(({ added }) => added > 0);
+  if (cut && !grows && all[all.length - 1].value === here && all.every(({ value, added }, i) => i === 0 || value - added === all[i - 1].value)) {
     for (let i = all.length - 1; i >= 0; i--) if (all[i].value === theirs) return sum(all.slice(i + 1));
     if (theirs === all[0].value - all[0].added) return sum(all);
   }
-  const grows = all.every(({ added }) => added > 0);
-  return sum(all.filter(({ made, inPart, value }) => (made ? cut && grows && theirs < value : !(inPart && grows && theirs >= value))));
+  return sum(all.filter(({ made, inPart, value }) => (made ? cut && grows && theirs < value : !(inPart && (grows ? theirs >= value : theirs === value)))));
 }
 
 /** a model the hub does not have: created again by what holds it. Gives the id it had, 0 a temporary one; undefined: no id */

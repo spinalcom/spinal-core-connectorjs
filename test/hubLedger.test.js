@@ -40,7 +40,7 @@ describe('the ledger of a connection', () => {
   let tmp;
   let ledger;
   const newTmp = () => (tmp += 4) + 1;
-  const what = (options) => ({ created: [], taken: [], wrote: [], nodeOps: [], commands: '', batch: 0, ...options });
+  const what = (options) => ({ created: [], bare: new Set(), taken: [], wrote: [], nodeOps: [], commands: '', batch: 0, ...options });
   const models = (...ids) => ids.map((id) => ({ _server_id: id }));
   /** a request that leaves; answered: the hub gave the id of its new receipt */
   let nextId;

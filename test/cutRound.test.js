@@ -107,6 +107,7 @@ describe('a hub killed between two blocks of a round', { skip: skipBefore('4.8.0
         const flush = () => (FileSystem._have_model_changed_debounced.flush(), FileSystem._send_data_to_hub_debounced.flush());
         const rest = async () => { do await new Promise((resolve) => setTimeout(resolve, 5)); while (FileSystem.hasPendingChanges() || FileSystem._sending_data); };
         process.stdin.on('data', async (n) => {
+          if (String(n) === 'zero') return root.zero.set(7), flush();
           if (String(n) !== 'small') return root.sum.add(Number(n)), flush();
           for (const value of root.small) value.set(6), flush(), await rest();
           console.log('SMALL');
@@ -243,6 +244,33 @@ describe('a hub killed between two blocks of a round', { skip: skipBefore('4.8.0
       assert.ok(await until(() => hub.proc.signalCode !== null, 15000), 'the hub was not killed');
       const read = await comesBack({ v: 2, sum: 1, attrs: { first: 1 }, list: count(0, 805) });
       assert.deepEqual(read.small, [6, 6, 6, 6, 6, 6, 6, 6]);
+    } finally {
+      other.kill('SIGKILL');
+    }
+  });
+
+  it('a value another program changed, lost with the hub: not written by the one that created it with 0', async () => {
+    const other = await otherProgram();
+    const file = path.join(dir, 'hold');
+    try {
+      // enough models for the program to compare them, saved
+      for (const id of count(5, 200)) root.list.push(new Model({ id, t: `t${id}` }));
+      root.add_attr('zero', 0);
+      flush();
+      assert.ok(await idle());
+      await sleep(2000);
+      fs.writeFileSync(file, String(root.zero._server_id));
+      other.stdin.write('zero');
+      assert.ok(await until(() => root.zero.get() === 7, 5000), `zero: ${root.zero.get()}`);
+      assert.ok(await until(() => said().includes('test: dump round held'), 15000), 'no round was held');
+      other.kill('SIGKILL');
+      const ended = new Promise((resolve) => hub.proc.once('exit', resolve));
+      hub.proc.kill('SIGKILL');
+      await ended;
+      fs.unlinkSync(file);
+      const read = await comesBack({ v: 1, sum: 1, attrs: { first: 1 }, list: count(0, 205) });
+      assert.equal(read.zero, 0);
+      assert.equal(root.zero.get(), 0);
     } finally {
       other.kill('SIGKILL');
     }

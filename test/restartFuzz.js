@@ -167,10 +167,10 @@ function watchTorn(conn) {
     const inUse = used();
     if (process.env.FUZZ_LOG && torn.read) {
       const { root } = await torn.read();
-      kept.push(`receipts: the hub came back with sum ${root.sum}, the program has ${torn.root.sum.get()}; list ${root.list.length} (${torn.root.list.length}), list2 ${root.list2.length} (${torn.root.list2.length}), shared ${root.shared.length} (${torn.root.shared.length})`);
+      kept.push(`receipts: the hub came back with sum ${root.sum}, the program has ${torn.root.sum.get()}; b ${root.b} (${torn.root.b.get()}); list ${root.list.length} (${torn.root.list.length}), list2 ${root.list2.length} (${torn.root.list2.length}), shared ${root.shared.length} (${torn.root.shared.length})`);
       for (const [sent, fate] of fates) {
         const added = sent.wrote.filter(({ model }) => model === torn.root.sum).map(({ model, ...what }) => JSON.stringify(what).slice(0, 80));
-        kept.push(`receipt ${sent.number} ${fate}${sent.never ? ', never sent' : sent.answered ? '' : ', not answered'}, sent ${conn._hub.droppedSessionAnsweredAt - sent.at} ms before the last answer, ${sent.created.length} models${added.length ? `, sum ${added}` : ''}`);
+        kept.push(`receipt ${sent.number} ${fate}${sent.never ? ', never sent' : sent.answered ? '' : ', not answered'}, sent ${conn._hub.droppedSessionAnsweredAt - sent.at} ms before the last answer, ${sent.created.length} models${added.length ? `, sum ${added}` : ''}${sent.taken.includes(torn.root.b) ? ', b' : ''}`);
       }
     }
     for (const [sent, fate] of fates) if (fate === 'lost' && !sent.answered && !sent.never) await unanswered(sent);
@@ -244,6 +244,9 @@ async function second() {
   const torn = watchTorn(conn);
   const root = await load(conn, '/fuzz');
   torn.root = root;
+  if (mode === 'other' && process.env.FUZZ_LOG) {
+    torn.read = () => new Promise((resolve) => fork(__filename, ['read', text], { stdio: ['ignore', 'ignore', 'inherit', 'ipc'] }).once('message', resolve));
+  }
   if (mode === 'read') {
     let kids;
     if (nodes) {
@@ -329,7 +332,7 @@ async function second() {
       const ok = await idle();
       await fill();
       process.send({ ok });
-    } else if (cmd === 'did') process.send({ did, torn: torn.splice(0), whole: torn.kept.splice(0), sees: { b: root.b.get(), sum: root.sum.get(), shared: root.shared.get().map((o) => o.id).sort(), theirs: root.theirs.get() } });
+    } else if (cmd === 'did') process.send({ did, log: kept.splice(0), torn: torn.splice(0), whole: torn.kept.splice(0), sees: { b: root.b.get(), sum: root.sum.get(), shared: root.shared.get().map((o) => o.id).sort(), theirs: root.theirs.get() } });
     else process.exit(0);
   });
   await idle();
@@ -694,11 +697,13 @@ async function main(given) {
     }
     let ok = await idle();
     let did;
+    let otherSaid = [];
     if (other) {
       ok = (await other.ask('stop')).ok && ok;
       const told = await other.ask('did');
       did = told.did;
       torn.push(...told.torn);
+      if (process.env.FUZZ_LOG) otherSaid = told.log;
       torn.kept.push(...told.whole);
     }
     await sleep(700);
@@ -741,6 +746,7 @@ async function main(given) {
     say(`BAD ${given.family} seed ${seed} round ${r} ${how}${ok ? '' : ', not at rest'}${refused.length ? `, refused ${refused}` : ''} ${JSON.stringify(conn.getConnectionStatus().lastSwitch || {})}\n   ops ${log.join(' ').slice(-2500)}\n   program: ${difference(wanted, here)}\n   hub: ${difference(wanted, hub)}${did && there.root.b !== did.b ? `\n   b of the other: want ${did.b} got ${there.root.b}` : ''}`);
     if (torn.kept.length > 0) say(`   not excused: ${torn.kept.join(', ')}`);
     if (process.env.FUZZ_LOG) say(`   | ${kept.join('\n   | ')}`);
+    if (otherSaid.length > 0) say(`   the other program:\n   o| ${otherSaid.join('\n   o| ')}`);
     refused.length = 0;
     // the next rounds start from what is there; not the same for both, or two programs: the end
     if (did || canon(here) !== canon(hub)) {

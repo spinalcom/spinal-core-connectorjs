@@ -91,6 +91,8 @@ export interface Sent {
   at: number;
   answered: boolean;
   created: Model[];
+  /** the ones of created that had nothing then: empty on the hub is what was written */
+  bare: Set<Model>;
   taken: Model[];
   wrote: Wrote[];
   /** the request with changes it is, counted by the connection (HubConnection.batches) */
@@ -169,7 +171,7 @@ export class HubLedger {
 
   /** a request leaves: its record, and the commands of its receipt, to put after everything else it carries */
   sending(
-    what: Pick<Sent, 'created' | 'taken' | 'wrote' | 'batch' | 'nodeOps' | 'commands'>,
+    what: Pick<Sent, 'created' | 'bare' | 'taken' | 'wrote' | 'batch' | 'nodeOps' | 'commands'>,
     newTmp: () => number
   ): { sent: Sent; text: string } {
     const now = Date.now();
@@ -197,7 +199,7 @@ export class HubLedger {
   }
 
   /** a request written that could not leave, before its receipt: lost for sure if another hub takes over meanwhile */
-  waiting(what: Pick<Sent, 'created' | 'taken' | 'wrote' | 'batch' | 'nodeOps' | 'commands'>): Sent {
+  waiting(what: Pick<Sent, 'created' | 'bare' | 'taken' | 'wrote' | 'batch' | 'nodeOps' | 'commands'>): Sent {
     const sent: Sent = { ...what, number: 0, fresh: false, at: Date.now(), answered: false, never: true };
     this.sent.push(sent);
     return sent;
