@@ -254,6 +254,39 @@ describe('changes around the restarts of a hub', { skip, timeout: 400000 }, () =
     assert.ok(lost > 0, 'never lost');
   });
 
+  it('an insertion lost by a hub that comes back with a part of the push before it: at its place', { skip: skipBefore('4.6.0') }, async () => {
+    root.add_attr('places', new Lst([1, 2, 3, 4, 5, 6]));
+    root.add_attr('pool', new Lst([100]));
+    assert.ok(await idle());
+    await saved();
+    const [one] = root.pool;
+    root.places.push(new Val(7));
+    root.places.push(new Val(8));
+    flush();
+    assert.ok(await idle());
+    await sleep(2500);
+    root.places.insert(1, [one]);
+    flush();
+    await sleep(8);
+    assert.ok(await idle());
+    await kill();
+    gate.closed = true;
+    await hub.start();
+    assert.deepEqual(await list(root.places), [1, 2, 3, 4, 5, 6, 7, 8], 'the insertion was not lost');
+    // the state a round leaves when it comes to the list in the middle of a request: the first push, not the second
+    await hub.change(`X ${root.places._server_id} ${root.places[8]._server_id} `);
+    assert.deepEqual(await list(root.places), [1, 2, 3, 4, 5, 6, 7]);
+    const { sessionsOpened } = conn.getConnectionStatus();
+    open();
+    assert.ok(await until(() => conn.getConnectionStatus().sessionsOpened > sessionsOpened, 20000));
+    assert.ok(await idle());
+    await sleep(1000);
+    assert.ok(await idle());
+    const wanted = [1, 100, 2, 3, 4, 5, 6, 7, 8];
+    assert.deepEqual(root.places.get(), wanted, 'in the program');
+    assert.deepEqual(await list(root.places), wanted, 'on the hub');
+  });
+
   it('attributes, one taken out and one replaced while no hub answers, the one replaced having been so just before: both', async () => {
     // (the hub gives the one taken out again: it comes after the others in the program. In another order the same
     // attributes were taken for the state of another program, whose value of k is newer)

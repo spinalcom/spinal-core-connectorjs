@@ -33,6 +33,8 @@
   - a value changed while the models are loaded back, then lost by a second restart, was not sent again;
   - a list the hub lost changes of was written whole, over what other programs pushed at the same moment: the items are
     pushed and taken out again instead (hubs with `list-ops`);
+  - an item inserted at an index, lost with a hub that comes back with a part of a request, goes back to its index and
+    not to the end of the list (when no other program changed it);
   - an attribute lost by the hub was not sent again when the hub gives the attributes in another order than the one
     they were made in;
   - a load answered by the hub whose data was to come by the long poll never settled when the hub died: it is asked

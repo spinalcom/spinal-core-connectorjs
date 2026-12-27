@@ -2393,11 +2393,12 @@ export class HubConnection {
     const theirs = snapshot(model);
     const theirFingerprint = fingerprint(theirs);
     const tracked = this.tracked.get(model);
-    const settled = this.settledState(tracked, mine, theirs, theirFingerprint);
+    const known = tracked === undefined || isKnown(tracked, theirFingerprint) || isOwnState(tracked, theirs);
+    const settled = this.settledState(tracked, mine, theirs, theirFingerprint, known);
     // the state of the hub, the base of the next changes
     if (tracked !== undefined) {
       // (changes of another program are in it: a second restart may bring back a state of before them, a known one)
-      if (!isKnown(tracked, theirFingerprint)) tracked.foreign = true;
+      if (!known) tracked.foreign = true;
       setBase(tracked, theirs.kind === 'items' || theirs.kind === 'attributes' ? theirs : NO_BASE, theirFingerprint);
       tracked.own = mine.kind === 'items' && theirs.kind === 'items' ? ownLeft(tracked.own, mine.items, theirs.items, this.batches) : undefined;
     }
@@ -2443,7 +2444,8 @@ export class HubConnection {
     tracked: Tracked | undefined,
     mine: LocalState,
     theirs: LocalState,
-    theirFingerprint: Fingerprint
+    theirFingerprint: Fingerprint,
+    known: boolean
   ): LocalState | undefined {
     if (theirFingerprint === fingerprint(mine)) return undefined;
     // a value or a pointer: the hub has the last state written here, nothing of this program was lost. The state here
@@ -2452,7 +2454,6 @@ export class HubConnection {
     if (tracked !== undefined && tracked.written === theirFingerprint && (mine.kind === 'value' || mine.kind === 'pointer')) {
       return undefined;
     }
-    const known = tracked === undefined || isKnown(tracked, theirFingerprint);
     // (a list another program changed too: what the hub lost of the changes of that one is for it to make again. Put
     // back from here with the rest, an item it pushed was there twice, one it took out since came back)
     if (known && !(tracked !== undefined && tracked.foreign === true && mine.kind === 'items')) {
@@ -3127,6 +3128,18 @@ function setBase(tracked: Tracked, base: LocalState, baseFingerprint: Fingerprin
 
 function isKnown(tracked: Tracked, state: Fingerprint): boolean {
   return tracked.known === undefined ? state === tracked.baseFingerprint : tracked.known.indexOf(state) >= 0;
+}
+
+/**
+ * a list with a part only of what this program changed in it: its base, some of its pushes there and some of its removes
+ * done, nothing else. The hub writes a list as it is when it comes to it, in the middle of a request too
+ */
+function isOwnState(tracked: Tracked, theirs: LocalState): boolean {
+  if (theirs.kind !== 'items' || tracked.base.kind !== 'items' || tracked.own === undefined || tracked.foreign === true) return false;
+  const own = new Set(tracked.own.map(({ item }) => item));
+  const base = tracked.base.items.filter((item) => !own.has(item));
+  const rest = theirs.items.filter((item) => !own.has(item));
+  return base.length === rest.length && base.every((item, i) => item === rest[i]);
 }
 
 function addKnown(tracked: Tracked, known: Fingerprint): void {
