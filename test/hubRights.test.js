@@ -158,6 +158,40 @@ describe('an account with limited rights', { skip, timeout: 300000 }, () => {
     }
   });
 
+  it('the hub starts to enforce while a program has two accounts: said once, both go on, a third connection is refused', async (t) => {
+    const writer = await pair.writer();
+    const said = [];
+    const { warn } = console;
+    const open = [];
+    try {
+      // (with off or observe the hub does not name it)
+      await route('mode', { mode: 'observe' });
+      conn = spinalCore.connect(limited(writer));
+      assert.ok(await connected());
+      const second = spinalCore.connect(pair.address(writer));
+      open.push(second);
+      assert.ok((await within(second.load('/shared/b'), 8000, 'the second')).length >= 1);
+      assert.equal(conn._hub_has('rights-enforced'), false);
+      console.warn = (...what) => void said.push(what.join(' '));
+      await route('mode', { mode: 'enforce_reads' });
+      // (a session of a limited account is closed: opened again)
+      await until(() => conn._hub_has('rights-enforced'), 8000);
+      if (!conn._hub_has('rights-enforced')) return t.diagnostic('the hub does not name rights-enforced');
+      await second.load('/shared/a');
+      assert.ok(await connected());
+      await conn.load('/shared/a');
+      assert.equal(said.filter((line) => /two accounts/.test(line)).length, 1, said.join('\n'));
+      assert.deepEqual([conn, second].map((one) => one.getConnectionStatus().state), ['connected', 'connected']);
+      const third = spinalCore.connect(pair.address(writer));
+      open.push(third);
+      await assert.rejects(within(third.load('/shared/b'), 8000, 'the third'), HubRefusedError);
+    } finally {
+      console.warn = warn;
+      open.forEach((one) => one.close());
+      await route('mode', { mode: 'enforce_reads' });
+    }
+  });
+
   it('through the kill of the writer: the models are followed again, a change is kept, the rest stays refused', async () => {
     await pair.inStep();
     conn = spinalCore.connect(pair.hubs.map(limited));

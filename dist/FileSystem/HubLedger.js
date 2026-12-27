@@ -57,6 +57,10 @@ const HubAnswer_1 = require("./HubAnswer");
  * the ledger too, takes the ids of the models it creates and of a marker made just before the receipt: the hub gives
  * the ids in order, so the receipt is one of the next ones (NEAR: other programs create models at the same time), the
  * one that holds the number. The numbers start anywhere, no other program has the same.
+ *
+ * A round of more than 500 models (of all the programs together) is written in several blocks, the new models first:
+ * killed in between, the hub has receipts and not the changes. The list is one of the changed models, written last: a
+ * receipt there made after what the list names tells it, or one there when an earlier one is not (cutShort).
  */
 /** a receipt serves again after that long (ms): several rounds of the hub (one every 500 ms) */
 exports.REUSE = 5000;
@@ -71,7 +75,7 @@ class HubLedger {
         /** the receipts, the one used first at the start */
         this.free = [];
         this.coming = new Map();
-        this.markers = new Set();
+        this.markers = new Map();
         this.count = Math.floor(Math.random() * 1e9) * 1000;
     }
     /** the ids belong to a session of a hub: a new one makes its own */
@@ -100,8 +104,11 @@ class HubLedger {
             this.list = id;
             return true;
         }
-        if (this.markers.delete(tmp))
-            return true;
+        const marked = this.markers.get(tmp);
+        if (marked !== undefined) {
+            marked.marker = id;
+            return this.markers.delete(tmp);
+        }
         const sent = this.coming.get(tmp);
         if (sent === undefined)
             return false;
@@ -121,7 +128,7 @@ class HubLedger {
         if (receipt === undefined) {
             const marker = newTmp();
             name = newTmp();
-            this.markers.add(marker);
+            this.markers.set(marker, sent);
             this.coming.set(name, sent);
             text = `N ${marker} Val N ${name} Val `;
             ids.push(marker);
@@ -177,6 +184,53 @@ class HubLedger {
     /** the request never answered, when the list is needed to tell what became of it (or the ids it gave) */
     asksList() {
         return this.sent.find((sent) => !sent.answered && sent.list !== undefined && (sent.fresh || sent.created.length > 0));
+    }
+    /** the list to ask, and the one the last requests wrote */
+    asked() {
+        const unanswered = this.asksList();
+        if (unanswered !== undefined)
+            return unanswered.list;
+        for (let i = this.sent.length - 1; i >= 0; i--)
+            if (this.sent[i].list !== undefined)
+                return this.sent[i].list;
+        return undefined;
+    }
+    /**
+     * the hub was killed between two blocks of a round, for sure: it has a receipt made with a change of the list that it
+     * does not have (the ids grow), or made after the one of a request answered that it does not have (the list is new
+     * itself at the start of a session, written first too)
+     */
+    cutShort(items, fates) {
+        const last = items === undefined || items.length === 0 ? 0 : items[items.length - 1];
+        let missing = false;
+        for (const sent of this.sent) {
+            const fate = fates.get(sent);
+            if (fate === 'made' && sent.marker !== undefined && (missing || (sent.list !== undefined && sent.marker > last)))
+                return true;
+            if (fate === 'lost' && sent.answered)
+                missing = true;
+        }
+        return false;
+    }
+    /**
+     * the requests the hub ran while it wrote its last round: the list, written late, names them, their receipts are not
+     * there (they were for the next round). It has a part of what they changed
+     */
+    during(items, fates) {
+        const out = new Set();
+        if (items === undefined || items.length === 0)
+            return out;
+        const last = items[items.length - 1];
+        let known = 0;
+        for (const sent of this.sent) {
+            if (sent.answered)
+                known = Math.max(known, sent.marker || 0, ...sent.created.slice(-1).map((model) => model._server_id || 0));
+            if (sent.never || !sent.fresh || fates.get(sent) !== 'lost')
+                continue;
+            if (sent.answered ? sent.marker !== undefined && sent.marker <= last : last > known && items.length === sent.created.length + 1)
+                out.add(sent);
+        }
+        return out;
     }
     /**
      * where the receipt a request never answered made may be, by the marker in the list; the list may be the one of an

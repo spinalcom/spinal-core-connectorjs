@@ -602,6 +602,11 @@ class HubConnection {
             this.warnAccounts();
         }
     }
+    /** the same from an answer that refuses; not a 503 (or another failure): a hub that follows does not name everything */
+    noteHubOf(response) {
+        if (response && response.status < 500)
+            this.noteHubVersion((0, HubList_1.headerOf)(response, 'powerby'));
+    }
     /** the answer to a load if different (H): the branches the hub has the same */
     resyncSame(cb, ids) {
         if (this.check)
@@ -1404,14 +1409,13 @@ class HubConnection {
         return changed;
     }
     onSendFailed(error, opening, session, attempt) {
-        var _a, _b;
         const fs = this.fs;
         const kind = classify(error);
         // a request with a receipt goes again as it was to the same hub, which knows its number, or is dropped once another
         // one took over (recover). Its text would write whole the lists and the values it changed by a push or an add()
         if (attempt.writer && !(attempt.sent !== undefined && (kind === 'unreachable' || kind === 'http' || kind === 'rejected'))) {
             // sent again in text, as every batch the hub did not take
-            this.noteHubVersion((_b = (_a = error === null || error === void 0 ? void 0 : error.response) === null || _a === void 0 ? void 0 : _a.headers) === null || _b === void 0 ? void 0 : _b.powerby);
+            this.noteHubOf(error === null || error === void 0 ? void 0 : error.response);
             let text = '';
             try {
                 if (attempt.sent === undefined)
@@ -1849,9 +1853,11 @@ class HubConnection {
         const values = receipts.length > 0 ? await ask(opened.session, load(receipts)) : undefined;
         const told = { receipts: new Map(values ? values.values : []), readable: false };
         const unanswered = this.ledger.asksList();
+        const list = this.ledger.asked();
+        const read = list !== undefined ? await aside(load([list])) : undefined;
+        const items = read && read.lists.get(list);
         if (unanswered !== undefined) {
-            const read = await aside(load([unanswered.list]));
-            told.items = read && read.lists.get(unanswered.list);
+            told.items = items;
             const near = this.ledger.freshReceipts(unanswered, told.items);
             const more = near.length > 0 ? await aside(load(near)) : undefined;
             if (more !== undefined)
@@ -1871,7 +1877,7 @@ class HubConnection {
         if (!told.readable)
             return plan;
         this.idsOfUnanswered(plan, told.items);
-        const parts = { there: new Set(), absent: new Set(), empty: new Set(), values: new Map() };
+        const parts = { cut: false, during: new Set(), compared: false, there: new Set(), absent: new Set(), empty: new Set(), values: new Map() };
         const idsOfCreated = (sent) => (plan.ids.get(sent) || sent.created.map((model) => model._server_id)).filter((id) => id > 0 && id % 4 === 0);
         const look = async (ids) => {
             for (let i = 0; i < ids.length; i += 2000) {
@@ -1892,16 +1898,20 @@ class HubConnection {
             }
         };
         const requests = this.ledger.sent;
-        if (this.ledger.inSeveralBlocks(SEVERAL_BLOCKS))
+        const cut = read !== undefined && this.ledger.cutShort(items, plan.fates);
+        const during = cut ? new Set() : this.ledger.during(items, plan.fates);
+        const compared = cut || this.ledger.inSeveralBlocks(SEVERAL_BLOCKS);
+        if (compared)
             await look([].concat(...requests.map(idsOfCreated)));
         else {
             // a round takes the changes made while it is written, for the models it did not come to yet: the first request
             // without its receipt may be there in part
-            const first = requests.find((sent) => (sent.answered || plan.ids.has(sent)) && plan.fates.get(sent) === 'lost');
+            const first = requests.find((sent) => !sent.never && plan.fates.get(sent) === 'lost');
             if (first === undefined)
                 return plan;
             await look(idsOfCreated(first));
-            if (parts.there.size === 0)
+            // (what it added is told by the value too, when nobody else adds)
+            if (parts.there.size === 0 && during.size === 0 && !first.wrote.some(({ added }) => added !== undefined))
                 return plan;
         }
         const addedTo = new Set();
@@ -1910,6 +1920,7 @@ class HubConnection {
                 if (added !== undefined && isOnHub(model))
                     addedTo.add(model._server_id);
         await look(Array.from(addedTo).filter((id) => !parts.values.has(id)));
+        Object.assign(parts, { cut, during, compared });
         plan.parts = parts;
         return plan;
     }
@@ -1964,9 +1975,9 @@ class HubConnection {
         }
         const known = new Set();
         const { parts } = plan;
-        let inPart = false;
-        // killed between two blocks for sure: a request whose receipt it has is there in part
-        let cut = false;
+        let inPart = plan.parts !== undefined && plan.parts.cut;
+        // killed between two blocks for sure: a request whose receipt it has is there in part, or HubLedger.cutShort
+        let cut = parts !== undefined && parts.cut;
         // what was added to a value, in order. Not compared whole: the value of here can be an older one for a moment, when
         // the long poll brings what an earlier request made
         const additions = new Map();
@@ -2024,14 +2035,18 @@ class HubConnection {
                     continue;
                 }
                 for (const model of sent.created) {
-                    if (parts.empty.has(model._server_id) && !isEmpty(model))
-                        cut = true;
                     if (!parts.absent.has(model._server_id))
                         continue;
                     inPart = cut = true;
                     absent.push(model);
                 }
                 const added = addsTo(sent, true);
+                // (a round that is whole has all of it)
+                if (!parts.compared) {
+                    madeBatch = Math.max(madeBatch, sent.batch);
+                    kept.push(sent);
+                    continue;
+                }
                 for (const model of sent.taken)
                     if (isOnHub(model) && !added.has(model))
                         known.add(model);
@@ -2044,7 +2059,9 @@ class HubConnection {
                 continue;
             }
             nodesLost.push(...sent.nodeOps);
-            if (parts !== undefined) {
+            const some = parts !== undefined && (parts.during.has(sent) || (plan.ids.get(sent) || sent.created.map((model) => model._server_id)).some((id) => parts.there.has(id)));
+            const added = parts !== undefined ? addsTo(sent, false, some) : undefined;
+            if (parts !== undefined && (parts.compared || some)) {
                 const ids = plan.ids.get(sent);
                 if (ids !== undefined) {
                     FileSystem_1.FileSystem._apply_from_hub(() => sent.created.forEach((model, i) => {
@@ -2053,14 +2070,11 @@ class HubConnection {
                             void FileSystem_1.FileSystem._tmp_id_to_real(tmp, ids[i]);
                     }));
                 }
-                let some = false;
-                for (const model of sent.created) {
-                    if (parts.there.has(model._server_id))
-                        some = inPart = true;
-                    else
+                if (some)
+                    inPart = true;
+                for (const model of sent.created)
+                    if (!parts.there.has(model._server_id))
                         absent.push(model);
-                }
-                const added = addsTo(sent, false, some);
                 for (const model of sent.taken)
                     if (!added.has(model))
                         written.set(model, { added: 0, ops: [], whole: true });
@@ -2071,6 +2085,8 @@ class HubConnection {
             for (const wrote of sent.wrote)
                 told.set(wrote.model, wrote);
             for (const model of sent.taken) {
+                if (added !== undefined && added.has(model))
+                    continue;
                 let entry = written.get(model);
                 if (entry === undefined)
                     written.set(model, (entry = { added: 0, ops: [], whole: false }));
@@ -2827,7 +2843,7 @@ class HubConnection {
         catch (error) {
             if (error === null || error === void 0 ? void 0 : error.response) {
                 this.hubs.learn(error.response, false);
-                this.noteHubVersion((0, HubList_1.headerOf)(error.response, 'powerby'));
+                this.noteHubOf(error.response);
             }
             if (!idle)
                 throw error;

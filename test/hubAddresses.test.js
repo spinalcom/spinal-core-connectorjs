@@ -64,7 +64,7 @@ class FakeHub {
     this.requests.push({ at: Date.now(), method: req.method, url: req.url, body, headers: req.headers });
     if (this.instead && this.instead(req, res, body)) return;
     if (this.role !== 'writer') {
-      res.writeHead(503, { 'X-Spinal-Role': 'follower', 'X-Spinal-Term': this.term, 'Retry-After': '1', ...(this.writer ? { 'X-Spinal-Writer': this.writer } : {}), ...(this.hubs ? { 'X-Spinal-Hubs': this.hubs } : {}) });
+      res.writeHead(503, { PowerBy: 'SpinalHub v4.8.0 (rights)', 'X-Spinal-Role': 'follower', 'X-Spinal-Term': this.term, 'Retry-After': '1', ...(this.writer ? { 'X-Spinal-Writer': this.writer } : {}), ...(this.hubs ? { 'X-Spinal-Hubs': this.hubs } : {}) });
       return res.end();
     }
     // (a hub without a pair: term 0)
@@ -326,6 +326,19 @@ describe('the hubs of a pair a program may use', { timeout: 120000 }, () => {
       assert.deepEqual(states(), ['connected', 'closed'], `${late} answered last`);
       assert.match(open[1].getConnectionStatus().lastError.message, /another account/);
     }
+  });
+
+  it('what a hub that follows names (503) is not what the one that writes knows', async () => {
+    const a = await hub({ role: 'writer', term: 1, features: 'rights, rights-enforced, request-ids' });
+    conn = spinalCore.connect(url(a, '168:secret@'));
+    assert.ok(await until(() => conn._hub_has('rights-enforced')));
+    a.role = 'follower';
+    const { length } = a.requests;
+    conn.load('/x').catch(() => 0);
+    a.polls.splice(0).forEach((res) => res.destroy());
+    assert.ok(await until(() => a.requests.length > length + 1, 5000));
+    await sleep(200);
+    assert.ok(conn._hub_has('rights-enforced') && conn._hub_has('request-ids'));
   });
 
   it('close() while the hubs are being asked: the questions end with it', async () => {

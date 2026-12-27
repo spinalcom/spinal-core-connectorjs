@@ -47,7 +47,8 @@ describe('the ledger of a connection', () => {
   const send = (options, answered = true) => {
     const { sent, text } = ledger.sending(what(options), newTmp);
     if (answered) {
-      if (sent.fresh) ledger.made(Number(/N \d+ Val N (\d+) Val/.exec(text)[1]), (nextId += 4));
+      // (its marker, then its receipt)
+      if (sent.fresh) for (const name of /N (\d+) Val N (\d+) Val/.exec(text).slice(1)) ledger.made(Number(name), (nextId += 4));
       sent.answered = true;
       sent.at = now;
     }
@@ -82,6 +83,31 @@ describe('the ledger of a connection', () => {
     const { fates, ids } = ledger.fates({ receipts: new Map([[512, 7]]), items: [500, 504], readable: true });
     assert.equal(fates.get(sent), 'lost');
     assert.equal(ids.size, 0);
+  });
+
+  it('the hub killed while it wrote a round: told by the receipts and what the list names', () => {
+    // the ids grow: marker, receipt
+    const [first, second, third] = [send({}), send({}), send({})].map(({ sent }) => sent);
+    const told = (sents, items) => {
+      const { fates } = ledger.fates({ receipts: new Map(sents.map((sent) => [sent.receipt, sent.number])), items, readable: true });
+      return [ledger.cutShort(items, fates), [...ledger.during(items, fates)]];
+    };
+    assert.ok(first.marker < first.receipt && first.receipt < second.marker, 'the ids of the test');
+    // whole: every one, or the last ones lost
+    assert.deepEqual(told([first, second, third], [third.marker]), [false, []]);
+    assert.deepEqual(told([first], [first.marker]), [false, []]);
+    assert.deepEqual(told([], undefined), [false, []]);
+    // the list written before what the receipts say, or not at all
+    assert.deepEqual(told([first, second, third], [first.marker]), [true, []]);
+    assert.deepEqual(told([first], undefined), [true, []]);
+    // one missing before one that is there
+    assert.equal(told([first, third], [third.marker])[0], true);
+    // the last ones made while the round was written
+    assert.deepEqual(told([first], [third.marker]), [false, [second, third]]);
+    // never answered: ids this program does not know, after all it knows
+    const { sent: last } = send({}, false);
+    assert.deepEqual(told([first, second, third], [third.receipt + 40]), [false, [last]]);
+    assert.deepEqual(told([first, second, third], [third.marker]), [false, []]);
   });
 
   it('a request never answered, lost, after one whose list has the length of its own: lost, not made with other models', () => {

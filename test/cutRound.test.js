@@ -34,7 +34,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
-const { spinalCore, FileSystem, Model, Lst } = require('..');
+const { spinalCore, FileSystem, Model, Lst, Val } = require('..');
 const { Hub, skipBefore, sleep, until, freePort } = require('./realHub');
 
 describe('a hub killed between two blocks of a round', { skip: skipBefore('4.8.0'), timeout: 300000 }, () => {
@@ -62,7 +62,8 @@ describe('a hub killed between two blocks of a round', { skip: skipBefore('4.8.0
       gate.closed = true;
       return Promise.reject(Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }));
     });
-    root = new Model({ v: 1, sum: 1, list: new Lst(), attrs: new Model({ first: 1 }) });
+    root = new Model({ v: 1, sum: 1, list: new Lst(), attrs: new Model({ first: 1 }), small: new Lst() });
+    for (let i = 0; i < 8; i++) root.small.push(new Val(5));
     await new Promise((resolve, reject) => spinalCore.store(conn, root, '/cut', resolve, reject));
     count(0, 5).forEach((id) => root.list.push(new Model({ id, t: `t${id}` })));
     assert.ok(await idle());
@@ -94,14 +95,22 @@ describe('a hub killed between two blocks of a round', { skip: skipBefore('4.8.0
     const read = JSON.parse(/^READ (.*)$/m.exec(spawnSync(process.execPath, ['-e', code], { encoding: 'utf8', maxBuffer: 1e8 }).stdout)[1]);
     assert.deepEqual(seen(read), wanted, 'on the hub');
     assert.ok(read.list.every(({ id, t }) => t === `t${id}`), 'the texts, on the hub');
+    return read;
   }
 
   /** another program, that adds to the sum what it is told on its input */
   async function otherProgram() {
     const code = `const { spinalCore, FileSystem } = require(${JSON.stringify(path.join(__dirname, '..'))});
+      FileSystem.receipts = 'always';
       const conn = spinalCore.connect(${JSON.stringify(`http://168:${hub.password}@127.0.0.1:${hub.port}/`)});
       spinalCore.load(conn, '/cut', (root) => {
-        process.stdin.on('data', (n) => { root.sum.add(Number(n)); FileSystem._have_model_changed_debounced.flush(); });
+        const flush = () => (FileSystem._have_model_changed_debounced.flush(), FileSystem._send_data_to_hub_debounced.flush());
+        const rest = async () => { do await new Promise((resolve) => setTimeout(resolve, 5)); while (FileSystem.hasPendingChanges() || FileSystem._sending_data); };
+        process.stdin.on('data', async (n) => {
+          if (String(n) !== 'small') return root.sum.add(Number(n)), flush();
+          for (const value of root.small) value.set(6), flush(), await rest();
+          console.log('SMALL');
+        });
         console.log('LOADED');
       }, () => process.exit(3));`;
     const other = spawn(process.execPath, ['-e', code], { stdio: ['pipe', 'pipe', 'ignore'] });
@@ -111,10 +120,11 @@ describe('a hub killed between two blocks of a round', { skip: skipBefore('4.8.0
       other.kill('SIGKILL');
       assert.fail('the other program did not load');
     }
+    other.said = () => out;
     return other;
   }
 
-  for (const answered of [true, false]) it(`a request made while the hub writes the one before, ${answered ? 'answered' : 'its answer lost'}: there without its receipt, once`, async () => {
+  for (const [answered, item] of [[true, true], [false, true], [true, false], [false, false]]) it(`a request made while the hub writes the one before${item ? '' : ', only an add()'}, ${answered ? 'answered' : 'its answer lost'}: there without its receipt, once`, async () => {
     const file = path.join(dir, 'hold');
     fs.writeFileSync(file, String(root.list._server_id));
     root.sum.add(7);
@@ -124,7 +134,7 @@ describe('a hub killed between two blocks of a round', { skip: skipBefore('4.8.0
     assert.ok(await idle());
     gate.lose = !answered;
     root.sum.add(20);
-    root.list.push(new Model({ id: 6, t: 't6' }));
+    if (item) root.list.push(new Model({ id: 6, t: 't6' }));
     flush();
     // (the hub held that way does not always answer before it is let go: never answered then, with the same end)
     await (answered ? idle(3000) : until(() => gate.closed, 3000));
@@ -132,7 +142,7 @@ describe('a hub killed between two blocks of a round', { skip: skipBefore('4.8.0
     fs.unlinkSync(file);
     assert.ok(await until(() => hub.proc.signalCode !== null, 15000), 'the hub was not killed');
     gate.lose = gate.closed = false;
-    await comesBack({ v: 1, sum: 28, attrs: { first: 1 }, list: count(0, 7) });
+    await comesBack({ v: 1, sum: 28, attrs: { first: 1 }, list: count(0, item ? 7 : 6) });
   });
 
   // the new models of the request: three for an item, its marker and its receipt; a block ends after 501 models
@@ -210,6 +220,29 @@ describe('a hub killed between two blocks of a round', { skip: skipBefore('4.8.0
       fs.unlinkSync(file);
       assert.ok(await until(() => hub.proc.signalCode !== null, 15000), 'the hub was not killed');
       await comesBack({ v: 2, sum: 11, attrs: { first: 1 }, list: count(0, 805) });
+    } finally {
+      other.kill('SIGKILL');
+    }
+  });
+
+  it('a program that changes little beside one that writes much: its receipts are there and its values are not', async () => {
+    const other = await otherProgram();
+    const file = path.join(dir, 'hold');
+    try {
+      fs.writeFileSync(file, String(root.v._server_id));
+      for (const id of count(5, 800)) root.list.push(new Model({ id, t: `t${id}` }));
+      flush();
+      other.stdin.write('small');
+      assert.ok(await until(() => other.said().includes('SMALL'), 5000), 'the other program is not done');
+      root.v.set(2);
+      flush();
+      assert.ok(await until(() => said().includes('test: dump round held'), 15000), 'no round was held');
+      assert.ok(await idle());
+      fs.writeFileSync(`${file}.kill`, '3');
+      fs.unlinkSync(file);
+      assert.ok(await until(() => hub.proc.signalCode !== null, 15000), 'the hub was not killed');
+      const read = await comesBack({ v: 2, sum: 1, attrs: { first: 1 }, list: count(0, 805) });
+      assert.deepEqual(read.small, [6, 6, 6, 6, 6, 6, 6, 6]);
     } finally {
       other.kill('SIGKILL');
     }

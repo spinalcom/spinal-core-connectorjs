@@ -113,7 +113,7 @@ interface Plan {
    * when it may have been killed while it wrote its changes: the models these requests created that it has and those it
    * does not have, whatever the receipts say, those it has empty; the values add() changed, as it has them
    */
-  parts?: { there: Set<number>; absent: Set<number>; empty: Set<number>; values: Map<number, number> };
+  parts?: { cut: boolean; during: Set<Sent>; compared: boolean; there: Set<number>; absent: Set<number>; empty: Set<number>; values: Map<number, number> };
 }
 
 type LocalState =
@@ -741,6 +741,11 @@ export class HubConnection {
       this.fs._hub_features = features ? features[1].split(/[\s,]+/).filter(Boolean) : [];
       this.warnAccounts();
     }
+  }
+
+  /** the same from an answer that refuses; not a 503 (or another failure): a hub that follows does not name everything */
+  private noteHubOf(response: any): void {
+    if (response && response.status < 500) this.noteHubVersion(headerOf(response, 'powerby'));
   }
 
   /** the answer to a load if different (H): the branches the hub has the same */
@@ -1490,7 +1495,7 @@ export class HubConnection {
     // one took over (recover). Its text would write whole the lists and the values it changed by a push or an add()
     if (attempt.writer && !(attempt.sent !== undefined && (kind === 'unreachable' || kind === 'http' || kind === 'rejected'))) {
       // sent again in text, as every batch the hub did not take
-      this.noteHubVersion(error?.response?.headers?.powerby);
+      this.noteHubOf(error?.response);
       let text = '';
       try {
         if (attempt.sent === undefined) text = this.textOf(attempt.writer);
@@ -1918,9 +1923,11 @@ export class HubConnection {
     const values = receipts.length > 0 ? await ask(opened.session, load(receipts)) : undefined;
     const told: Told = { receipts: new Map(values ? values.values : []), readable: false };
     const unanswered = this.ledger.asksList();
+    const list = this.ledger.asked();
+    const read = list !== undefined ? await aside(load([list])) : undefined;
+    const items = read && read.lists.get(list);
     if (unanswered !== undefined) {
-      const read = await aside(load([unanswered.list]));
-      told.items = read && read.lists.get(unanswered.list);
+      told.items = items;
       const near = this.ledger.freshReceipts(unanswered, told.items);
       const more = near.length > 0 ? await aside(load(near)) : undefined;
       if (more !== undefined) more.values.forEach((value, id) => told.receipts.set(id, value));
@@ -1938,7 +1945,7 @@ export class HubConnection {
     // (an account with limited rights is given none of the models an earlier session made: they would all look lost)
     if (!told.readable) return plan;
     this.idsOfUnanswered(plan, told.items);
-    const parts = { there: new Set<number>(), absent: new Set<number>(), empty: new Set<number>(), values: new Map<number, number>() };
+    const parts: Plan['parts'] = { cut: false, during: new Set<Sent>(), compared: false, there: new Set<number>(), absent: new Set<number>(), empty: new Set<number>(), values: new Map<number, number>() };
     const idsOfCreated = (sent: Sent): number[] =>
       (plan.ids.get(sent) || sent.created.map((model) => model._server_id)).filter((id) => id > 0 && id % 4 === 0);
     const look = async (ids: number[]): Promise<void> => {
@@ -1956,18 +1963,23 @@ export class HubConnection {
       }
     };
     const requests = this.ledger.sent;
-    if (this.ledger.inSeveralBlocks(SEVERAL_BLOCKS)) await look([].concat(...requests.map(idsOfCreated)));
+    const cut = read !== undefined && this.ledger.cutShort(items, plan.fates);
+    const during = cut ? new Set<Sent>() : this.ledger.during(items, plan.fates);
+    const compared = cut || this.ledger.inSeveralBlocks(SEVERAL_BLOCKS);
+    if (compared) await look([].concat(...requests.map(idsOfCreated)));
     else {
       // a round takes the changes made while it is written, for the models it did not come to yet: the first request
       // without its receipt may be there in part
-      const first = requests.find((sent) => (sent.answered || plan.ids.has(sent)) && plan.fates.get(sent) === 'lost');
+      const first = requests.find((sent) => !sent.never && plan.fates.get(sent) === 'lost');
       if (first === undefined) return plan;
       await look(idsOfCreated(first));
-      if (parts.there.size === 0) return plan;
+      // (what it added is told by the value too, when nobody else adds)
+      if (parts.there.size === 0 && during.size === 0 && !first.wrote.some(({ added }) => added !== undefined)) return plan;
     }
     const addedTo = new Set<number>();
     for (const { wrote } of requests) for (const { model, added } of wrote) if (added !== undefined && isOnHub(model)) addedTo.add(model._server_id);
     await look(Array.from(addedTo).filter((id) => !parts.values.has(id)));
+    Object.assign(parts, { cut, during, compared });
     plan.parts = parts;
     return plan;
   }
@@ -2018,9 +2030,9 @@ export class HubConnection {
     }
     const known = new Set<Model>();
     const { parts } = plan;
-    let inPart = false;
-    // killed between two blocks for sure: a request whose receipt it has is there in part
-    let cut = false;
+    let inPart = plan.parts !== undefined && plan.parts.cut;
+    // killed between two blocks for sure: a request whose receipt it has is there in part, or HubLedger.cutShort
+    let cut = parts !== undefined && parts.cut;
     // what was added to a value, in order. Not compared whole: the value of here can be an older one for a moment, when
     // the long poll brings what an earlier request made
     const additions = new Map<Model, Addition[]>();
@@ -2074,12 +2086,17 @@ export class HubConnection {
           continue;
         }
         for (const model of sent.created) {
-          if (parts.empty.has(model._server_id) && !isEmpty(model)) cut = true;
           if (!parts.absent.has(model._server_id)) continue;
           inPart = cut = true;
           absent.push(model);
         }
         const added = addsTo(sent, true);
+        // (a round that is whole has all of it)
+        if (!parts.compared) {
+          madeBatch = Math.max(madeBatch, sent.batch);
+          kept.push(sent);
+          continue;
+        }
         for (const model of sent.taken) if (isOnHub(model) && !added.has(model)) known.add(model);
         continue;
       }
@@ -2088,7 +2105,9 @@ export class HubConnection {
         continue;
       }
       nodesLost.push(...sent.nodeOps);
-      if (parts !== undefined) {
+      const some = parts !== undefined && (parts.during.has(sent) || (plan.ids.get(sent) || sent.created.map((model) => model._server_id)).some((id) => parts.there.has(id)));
+      const added = parts !== undefined ? addsTo(sent, false, some) : undefined;
+      if (parts !== undefined && (parts.compared || some)) {
         const ids = plan.ids.get(sent);
         if (ids !== undefined) {
           FileSystem._apply_from_hub(() =>
@@ -2098,12 +2117,8 @@ export class HubConnection {
             })
           );
         }
-        let some = false;
-        for (const model of sent.created) {
-          if (parts.there.has(model._server_id)) some = inPart = true;
-          else absent.push(model);
-        }
-        const added = addsTo(sent, false, some);
+        if (some) inPart = true;
+        for (const model of sent.created) if (!parts.there.has(model._server_id)) absent.push(model);
         for (const model of sent.taken) if (!added.has(model)) written.set(model, { added: 0, ops: [], whole: true });
         continue;
       }
@@ -2111,6 +2126,7 @@ export class HubConnection {
       const told = new Map<Model, Wrote>();
       for (const wrote of sent.wrote) told.set(wrote.model, wrote);
       for (const model of sent.taken) {
+        if (added !== undefined && added.has(model)) continue;
         let entry = written.get(model);
         if (entry === undefined) written.set(model, (entry = { added: 0, ops: [], whole: false }));
         const wrote = told.get(model);
@@ -2839,7 +2855,7 @@ export class HubConnection {
     } catch (error) {
       if ((error as any)?.response) {
         this.hubs.learn((error as any).response, false);
-        this.noteHubVersion(headerOf((error as any).response, 'powerby'));
+        this.noteHubOf((error as any).response);
       }
       if (!idle) throw error;
       const timeout: any = new Error(`no byte for ${seconds(idleAbort)}`);

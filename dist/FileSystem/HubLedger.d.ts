@@ -26,6 +26,10 @@ import { type HubAnswer } from './HubAnswer';
  * the ledger too, takes the ids of the models it creates and of a marker made just before the receipt: the hub gives
  * the ids in order, so the receipt is one of the next ones (NEAR: other programs create models at the same time), the
  * one that holds the number. The numbers start anywhere, no other program has the same.
+ *
+ * A round of more than 500 models (of all the programs together) is written in several blocks, the new models first:
+ * killed in between, the hub has receipts and not the changes. The list is one of the changed models, written last: a
+ * receipt there made after what the list names tells it, or one there when an earlier one is not (cutShort).
  */
 /** a receipt serves again after that long (ms): several rounds of the hub (one every 500 ms) */
 export declare const REUSE = 5000;
@@ -56,6 +60,8 @@ export interface Sent {
     /** the id of its receipt; undefined for one it makes (fresh), until it is answered */
     receipt?: number;
     fresh: boolean;
+    /** the marker made just before its receipt, once answered */
+    marker?: number;
     /** the list that names the models it created, in the order of created, then the marker of its fresh receipt */
     list?: number;
     /** when it left, then when it was answered */
@@ -118,6 +124,19 @@ export declare class HubLedger {
     receipts(): number[];
     /** the request never answered, when the list is needed to tell what became of it (or the ids it gave) */
     asksList(): Sent | undefined;
+    /** the list to ask, and the one the last requests wrote */
+    asked(): number | undefined;
+    /**
+     * the hub was killed between two blocks of a round, for sure: it has a receipt made with a change of the list that it
+     * does not have (the ids grow), or made after the one of a request answered that it does not have (the list is new
+     * itself at the start of a session, written first too)
+     */
+    cutShort(items: number[] | undefined, fates: Map<Sent, Fate>): boolean;
+    /**
+     * the requests the hub ran while it wrote its last round: the list, written late, names them, their receipts are not
+     * there (they were for the next round). It has a part of what they changed
+     */
+    during(items: number[] | undefined, fates: Map<Sent, Fate>): Set<Sent>;
     /**
      * where the receipt a request never answered made may be, by the marker in the list; the list may be the one of an
      * earlier request: the receipt is the one that holds its number (fates)

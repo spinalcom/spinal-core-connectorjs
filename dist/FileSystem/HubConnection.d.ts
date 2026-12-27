@@ -248,6 +248,8 @@ export declare class HubConnection {
     rejectedByHub(session: unknown, error: any): void;
     /** the version of the hub, from the PowerBy header of an answer ("SpinalHub v4.3.0") */
     noteHubVersion(powerBy: unknown): void;
+    /** the same from an answer that refuses; not a 503 (or another failure): a hub that follows does not name everything */
+    private noteHubOf;
     /** the answer to a load if different (H): the branches the hub has the same */
     resyncSame(cb: number, ids: number[]): void;
     /** the answer to a load if different (H): the chunks [list, start, count] the hub has the same (SpinalHub 4.5.0) */
