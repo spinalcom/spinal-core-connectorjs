@@ -48,6 +48,8 @@
     list, over what the others had done in it;
   - an item pushed again after a restart, that the hub lost for good, took the others pushed with it away (the hub
     ignores a whole push that names a model it does not have);
+  - in a list other programs change too, an item put before theirs that the hub lost made this program write the whole
+    list, over what the others were sending as they came back. The item goes at the end of the list instead;
   - a list only this program changes could come back in another order after a restart, when an item was put at an index
     more than 10 s before and the hub came back with a part of the last request: its own state was taken for the one
     of another program;

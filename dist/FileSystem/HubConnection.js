@@ -2510,10 +2510,13 @@ class HubConnection {
                 model.add(added);
             return;
         }
+        // what the hub lost goes back at its place when nobody else changed the list; else at the end: for a place the list
+        // went whole, over what the others sent as they came back (an item pushed is before theirs here, once merged)
+        const placed = settled === mine && (tracked === null || tracked === void 0 ? void 0 : tracked.foreign) !== true;
         // what is put back is no change of this program: what it did is noted already (own), the rest is what the others did
         // or an item that only moved. Noted as its own, it was made again over them at the next restart
         asPutBack(() => {
-            if (settled.kind === 'items' && this.sendDifference(model, settled.items, settled === mine ? settled.items : undefined, theirs))
+            if (settled.kind === 'items' && this.sendDifference(model, settled.items, placed ? settled.items : undefined, theirs))
                 return;
             // written whole : the list operations of set_or_push would miss the items it replaces
             if (settled.kind === 'items')
