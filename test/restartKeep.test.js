@@ -433,6 +433,47 @@ describe('changes around the restarts of a hub', { skip, timeout: 400000 }, () =
     assert.deepEqual(root.places.get(), [1, 2, 3, 100, 101, 102], 'in the program');
   });
 
+  it('an item put in the middle of a list others change too, lost by the hub: back, over none of what they push meanwhile', { skip: skipBefore('4.6.0') }, async () => {
+    root.add_attr('places', new Lst([1, 2]));
+    root.add_attr('pool', new Lst(Array.from({ length: 10 }, (_v, i) => 100 + 10 * i)));
+    assert.ok(await idle());
+    await saved();
+    for (let n = 0; ; n++) {
+      assert.ok(n < 10, 'never lost');
+      const v = 100 + 10 * n;
+      // another program changes the list just after this one
+      root.places.push(new Val(3 + 10 * n));
+      flush();
+      assert.ok(await idle());
+      await hub.change(`N 1 Val C 1 ${v + 1} A ${root.places._server_id} 1 `);
+      assert.ok(await until(() => root.places.get().includes(v + 1), 10000));
+      await sleep(2500);
+      root.places.insert(1, [root.pool[n]]);
+      flush();
+      assert.ok(await idle());
+      await kill();
+      gate.closed = true;
+      await hub.start();
+      const lost = !(await list(root.places)).includes(v);
+      // the program has the list as this hub has it, and has not sent anything yet
+      gate.closeOnceLoaded = true;
+      gate.closed = false;
+      gate.waiting.splice(0).forEach((resolve) => resolve());
+      assert.ok(await until(() => gate.closed, 10000));
+      await hub.change(`N 1 Val C 1 ${v + 2} A ${root.places._server_id} 1 `);
+      open();
+      assert.ok(await idle());
+      await sleep(1000);
+      assert.ok(await idle());
+      const items = await list(root.places);
+      assert.deepEqual([v, v + 1, v + 2].filter((x) => !items.includes(x)), [], `missing: ${items}`);
+      assert.equal(new Set(items).size, items.length, `twice: ${items}`);
+      assert.deepEqual(root.places.get(), items);
+      if (lost) return;
+      await saved();
+    }
+  });
+
   it('changes made while the hub is away wait for its state: told as pending until they are on it', async () => {
     root.add_attr('pool', new Lst([new Val(2), new Val(3)]));
     assert.ok(await idle());

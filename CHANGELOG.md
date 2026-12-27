@@ -23,6 +23,8 @@
     was answered made it write the whole list, over what the others had done in it;
   - with the same hubs, such a state that came while other changes of the list waited took the pushes answered since out of
     the list of the program for a moment: one it removed then was not removed, and came back;
+  - in a list other programs change too, an item put before theirs that the hub lost made this program write the whole
+    list, over what the others were sending as they came back. The item goes at the end of the list instead;
   - a list only this program changes could come back in another order, when an item was put at an index more than 10 s
     before and the hub came back with a part of the last request: its own state was taken for the one of another program.
   With the older hubs (4.2) a list is written whole, as before: of two programs that change one list around a restart,
