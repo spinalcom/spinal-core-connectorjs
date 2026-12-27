@@ -157,6 +157,11 @@ export class ChangeOrder {
     this.inFlightAt = Date.now();
   }
 
+  /** the same for a request another connection of the program to the same hub sends */
+  alsoSending(taken: Model[]): void {
+    this.sending(this.inFlight === null ? taken : [...this.inFlight, ...taken]);
+  }
+
   /** the answer to a POST: the number of a change of this client */
   changeAnswered(id: number, order: number, model?: Model): void {
     const known = this.answeredOrder(id);

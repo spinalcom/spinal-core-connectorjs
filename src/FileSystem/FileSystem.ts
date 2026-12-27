@@ -1622,9 +1622,17 @@ export class FileSystem {
     return this._waiting_shares.length > 0;
   }
 
-  private _write_waiting_shares(changes?: IFsData): IFsData | undefined {
+  /**
+   * writer: the connection to the same hub that writes the changes, when it is another one (_changes_takers): it
+   * creates the models, and the shares leave once they are
+   */
+  private _write_waiting_shares(changes?: IFsData, writer: FileSystem = this): IFsData | undefined {
     if (this._waiting_shares.length === 0) return changes;
-    const out = changes || { cre: '', mod: '', later: [], taken: [], registered: [], graph: FileSystem._batch_graph(), ...FileSystem._keeper([this]) };
+    const out = changes || { cre: '', mod: '', later: [], taken: [], registered: [], graph: FileSystem._batch_graph([writer]), ...FileSystem._keeper([writer]) };
+    if (writer !== this && this._waiting_shares.some(({ model }) => !(model._server_id > 0 && model._server_id % 4 === 0))) {
+      for (const { model } of this._waiting_shares) FileSystem.set_server_id_if_necessary(out, model);
+      return out;
+    }
     for (const share of this._waiting_shares) {
       FileSystem.set_server_id_if_necessary(out, share.model);
       this._data_to_send += share_command(share.model._server_id, share.share_type, share.targetName, share.file_name);
@@ -1672,6 +1680,26 @@ export class FileSystem {
   }
 
   /**
+   * The connections that write the changes of the next request: one per hub. The models in memory are one table for
+   * the program: with two connections to one hub, each wrote the same request, and the hub did it twice (a push, an
+   * add(), the creation of a model). One that waits to send its changes again keeps the turn: the ones of the others
+   * would come before. others: the ones that could have, with the one that writes in their place
+   */
+  private static _changes_takers(): { takers: FileSystem[]; others: { inst: FileSystem; taker: FileSystem }[] } {
+    const takers: FileSystem[] = [];
+    const others: { inst: FileSystem; taker: FileSystem }[] = [];
+    for (const k in FileSystem._insts) {
+      const inst = FileSystem._insts[k];
+      const hub = inst._hub;
+      if (!hub || !hub.acceptsChanges() || hub.waitsForOther?.()) continue;
+      const taker = takers.find(({ _hub }) => _hub.sameHub?.(hub));
+      if (taker === undefined) takers.push(inst);
+      else others.push({ inst, taker });
+    }
+    return { takers, others };
+  }
+
+  /**
    * debounced function to send data to the server
    * @private
    * @static
@@ -1686,15 +1714,8 @@ export class FileSystem {
     // the changed models are written now, no request sending data is in flight : the models the previous one
     // created have their real id. Written when they were queued, a change to such a model carried its
     // temporary id, unknown to the hub outside the request that created it : the hub dropped it
-    const takers: FileSystem[] = [];
-    let resyncing = false;
-    for (const k in FileSystem._insts) {
-      const hub = FileSystem._insts[k]._hub;
-      if (hub && hub.acceptsChanges()) {
-        takers.push(FileSystem._insts[k]);
-        resyncing = resyncing || hub.isResyncing();
-      }
-    }
+    const { takers, others } = FileSystem._changes_takers();
+    const resyncing = takers.some((inst) => inst._hub.isResyncing());
     // while resyncing, the loads are answered with the state of the models : every change made before goes
     // in the batch
     // binary or JSON when every hub taking the batch reads it : the batch is written once for all of them
@@ -1706,7 +1727,7 @@ export class FileSystem {
             FileSystem.merge_ops && takers.every((inst) => inst._hub_has('list-ops')),
             FileSystem.merge_ops && takers.every((inst) => inst._hub_has('add')),
             // (the version of a list is the one of one hub, in one session)
-            FileSystem.merge_ops && takers.length === 1 && takers[0]._hub_list_delta() && takers[0]._hub.writesListChanges(),
+            FileSystem.merge_ops && takers.length === 1 && others.length === 0 && takers[0]._hub_list_delta() && takers[0]._hub.writesListChanges(),
             takers.length === 1 ? takers[0]._list_epoch() : undefined
           )
         : undefined;
@@ -1897,7 +1918,11 @@ export class FileSystem {
             if (fromPush && this._hub) this._hub.notePushed?.(id);
             if (order === undefined) return;
             if (fromPush) order.pushed(id, n, FileSystem._models.get(id));
-            else order.changeAnswered(id, n, FileSystem._models.get(id));
+            else {
+              const model = FileSystem._models.get(id);
+              order.changeAnswered(id, n, model);
+              this._hub.tellAnswered?.(id, n, model);
+            }
           },
           values: (id) => {
             const m = FileSystem._models.get(id);
@@ -2396,6 +2421,8 @@ export class FileSystem {
    */
   static async _tmp_id_to_real(tmp_id: number, res: number): Promise<void> {
     const tmp = FileSystem._tmp_objects[tmp_id];
+    // (created by two hubs: the program has it with the id of the first that answered)
+    if (tmp === undefined) return;
     FileSystem._models.set(res, tmp);
     tmp._server_id = res;
     delete FileSystem._tmp_objects[tmp_id];
@@ -2588,18 +2615,11 @@ export class FileSystem {
    * IFsData.graph of a batch written now: set when the graph entry point is loaded and every hub taking the batch
    * gives this session the operations of the nodes
    */
-  private static _batch_graph(): { epoch: unknown } | undefined {
-    if (FileSystem._graph === undefined) return undefined;
-    let epoch: unknown;
-    let takers = 0;
-    for (const k in FileSystem._insts) {
-      const inst = FileSystem._insts[k];
-      if (!inst._hub || !inst._hub.acceptsChanges()) continue;
-      if (!inst._hub_graph_nodes()) return undefined;
-      // (the versions of the nodes are those of one hub, in one session: the first one)
-      if (takers++ === 0) epoch = inst._node_epoch();
-    }
-    return takers > 0 ? { epoch } : undefined;
+  private static _batch_graph(takers: FileSystem[]): { epoch: unknown } | undefined {
+    if (FileSystem._graph === undefined || takers.length === 0) return undefined;
+    if (!takers.every((inst) => inst._hub_graph_nodes())) return undefined;
+    // (the versions of the nodes are those of one hub, in one session: the first one)
+    return { epoch: takers[0]._node_epoch() };
   }
 
   /** which connection keeps what a batch changes, for the hub that may take over (HubLedger): the first of a pair */
@@ -2625,7 +2645,7 @@ export class FileSystem {
       w: writer,
       deferred: [],
       depth: 0,
-      graph: FileSystem._batch_graph(),
+      graph: FileSystem._batch_graph(takers),
       ...FileSystem._keeper(takers),
     };
     let nb_model = 0;
