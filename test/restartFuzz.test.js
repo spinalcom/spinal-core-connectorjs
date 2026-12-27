@@ -48,7 +48,7 @@ describe('random changes through restarts', { skip, concurrency: Number(process.
     for (const [what, options, not] of [
       // (what a hub without receipts cannot tell: the nodes of a graph, see restartFuzz.js)
       ['one hub', { hubs: 1, native }, nodes ? 'needs receipts' : skipBefore('4.4.0')],
-      ['one hub, with receipts', { hubs: 1, native, receipts: true }, skipBefore(nodes ? '4.7.0' : '4.4.0')],
+      ['one hub, with receipts', { hubs: 1, native, receipts: true }, skipBefore('4.7.1')], // (no receipts on the ones before)
       ['a pair', { hubs: 3 }, noPair],
     ]) {
       const args = JSON.stringify({ family, rounds, seed: (seed += 1009), ...options });

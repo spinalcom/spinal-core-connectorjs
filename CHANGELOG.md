@@ -41,8 +41,9 @@
     again in the next session;
   - an item another program had pushed or taken out, lost by a second restart, was put back by this one; so was one that
     this program had only put back after the first restart (it was noted as its own change);
-  - with the hubs that take pushes but not the changes at an index (4.5.0 to 4.6.14), the request the hub did not answer
-    was sent again with the whole list, over what the other programs had done in it since the restart;
+  - with the hubs that take pushes but not the changes at an index (4.5.0 to 4.6.14), an item pushed while the models
+    are loaded back, and answered, was twice in the list; and the request the hub did not answer was sent again with the
+    whole list, over what the other programs had done in it since the restart;
   - an item pushed again after a restart, that the hub lost for good, took the others pushed with it away (the hub
     ignores a whole push that names a model it does not have);
   - a value changed by a program that changes or creates more than 10,000 other models meanwhile could go back to an older

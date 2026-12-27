@@ -1370,7 +1370,7 @@ class HubConnection {
      * in the list of the hub, and a value that add() changed was written whole, over what the other programs had added
      */
     restoreLocal(model, state) {
-        var _a;
+        var _a, _b;
         const held = this.held.get(model);
         // (a value set since: the hub may have written this state before that change reached it)
         if (held !== undefined && held.sent === true)
@@ -1388,9 +1388,11 @@ class HubConnection {
         // now. A hub that cannot be asked gets the state of here again, as before
         const askAgain = !FileSystem_1.FileSystem._objects_to_send.has(model.model_id);
         if (askAgain && !this.fs._hub_has('list-delta')) {
-            const own = (_a = this.tracked.get(model)) === null || _a === void 0 ? void 0 : _a.own;
-            if (own !== undefined && state.kind === 'items')
-                own.lostUnless(Array.from(model));
+            if (state.kind === 'items' && fingerprintOf(model) !== fingerprint(state)) {
+                // (written whole: the hub has the items, pushed once more they were twice in the list, 4.5.0 to 4.6.14)
+                model._merge_ops = null;
+                (_b = (_a = this.tracked.get(model)) === null || _a === void 0 ? void 0 : _a.own) === null || _b === void 0 ? void 0 : _b.lostUnless(Array.from(model));
+            }
             return asPutBack(() => restoreState(model, state));
         }
         const theirs = askAgain ? fingerprintOf(model) : undefined;
