@@ -236,6 +236,29 @@ describe('ChangeOrder', () => {
     }
   });
 
+  it('a value changed is remembered, however many models the requests after it make', () => {
+    const { keep } = ChangeOrder;
+    ChangeOrder.keep = 100;
+    try {
+      const order = new ChangeOrder(() => false);
+      const value = { _server_id: 4 };
+      order.sending([value]);
+      order.changeAnswered(4, 2, value);
+      order.requestAnswered([value], () => {});
+      for (let i = 0; i < 20; i++) {
+        const list = { _server_id: 8 };
+        order.sending([list]);
+        for (let k = 0; k < 90; k++) order.changeAnswered(1000 + 4 * (90 * i + k), 10 + 90 * i + k, { _server_id: 1000 });
+        order.requestAnswered([list], () => {});
+      }
+      // a push the hub wrote before that change, late
+      order.pushed(4, 1, value);
+      assert.notEqual(order.values(4, value), value, 'an older value was applied');
+    } finally {
+      ChangeOrder.keep = keep;
+    }
+  });
+
   it('a request never answered stops holding after ChangeOrder.wait', () => {
     const { order } = setup();
     const m = model(1);

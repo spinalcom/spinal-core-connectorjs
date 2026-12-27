@@ -40,7 +40,7 @@
   - a load answered by the hub whose data was to come by the long poll never settled when the hub died: it is asked
     again in the next session;
   - an item another program had pushed or taken out, lost by a second restart, was put back by this one;
-  - a value changed all along by a program that changes more than 10,000 other models meanwhile could go back to an older
+  - a value changed by a program that changes or creates more than 10,000 other models meanwhile could go back to an older
     one in that program, until its next change (a push of the hub that came after the answer; hubs from 4.4.0 on).
 - Tests: `test/hubAddresses.test.js` (no hub), `test/hubSwitch.test.js`, `test/hubSwitchKeep.test.js`,
   `test/hubSwitchLoad.test.js`, `test/hubFront.test.js`, `test/hubRights.test.js` (pairs of real hubs),

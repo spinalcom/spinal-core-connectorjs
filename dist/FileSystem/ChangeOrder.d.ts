@@ -19,6 +19,7 @@ export declare class ChangeOrder {
     private inFlight;
     private inFlightAt;
     private readonly answered;
+    private readonly made;
     private readonly held;
     private readonly decisions;
     /** queued: a model changed locally that waits for a next request (in FileSystem._objects_to_send) */
@@ -26,7 +27,7 @@ export declare class ChangeOrder {
     /** a request leaves with these models (and those of the attempts it sends again) */
     sending(taken: Model[]): void;
     /** the answer to a POST: the number of a change of this client */
-    changeAnswered(id: number, order: number): void;
+    changeAnswered(id: number, order: number, model?: Model): void;
     /** a local change the hub has not answered yet: still queued, or in the request in flight */
     private pending;
     /** a push: the number of the value of model id that follows */
