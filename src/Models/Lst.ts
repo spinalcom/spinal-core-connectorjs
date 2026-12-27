@@ -315,6 +315,39 @@ export class Lst<T extends Model = any> extends Model {
     ops.push(change);
   }
 
+  /**
+   * removed taken out and added put at the end, in one walk and one signal; sent as the removes and the pushes they are.
+   * No item twice, in the list nor in added (HubConnection.sendDifference: thousands of them after a restart; one by
+   * one, each remove moved the rest of the list)
+   */
+  public _take_and_push(removed: T[], added: T[]): void {
+    FileSystem.before_change(this);
+    if (removed.length > 0) {
+      const out = new Set<any>(removed);
+      const { length } = this;
+      let to = 0;
+      for (let i = 0; i < length; i++) {
+        const item = this[i];
+        if (out.has(item)) {
+          this._note({ op: 'X', item });
+          this.rem_attr(i.toString(10), false);
+        } else {
+          if (to !== i) this[to] = item;
+          to++;
+        }
+      }
+      for (let i = to; i < length; i++) delete this[i];
+      this.length = to;
+    }
+    for (const item of added as any[]) {
+      ModelArrays.addParent(item, this);
+      if (this._holds_twice === true) this._hold(item, false);
+      this[this.length++] = item;
+      this._note({ op: 'A', item });
+    }
+    this._signal_change();
+  }
+
   /** a change made here that goes as the whole list */
   private _merge_off(): void {
     if (!FileSystem._sig_server || this._merge_ops === null) return;
@@ -1110,10 +1143,13 @@ export class Lst<T extends Model = any> extends Model {
    */
   private static _merged(ops: { op: 'A' | 'X'; item: Model }[]): { op: 'A' | 'X'; items: Model[] }[] {
     const kept: { op: 'A' | 'X'; item: Model }[] = [];
+    // (the items pushed so far: the others are not looked for)
+    const items = new Set<Model>();
     for (const o of ops) {
-      if (o.op === 'X') {
+      if (o.op === 'A') items.add(o.item);
+      else {
         let pushed = -1;
-        for (let i = kept.length - 1; i >= 0 && pushed < 0; i--) if (kept[i].op === 'A' && kept[i].item === o.item) pushed = i;
+        for (let i = items.has(o.item) ? kept.length - 1 : -1; i >= 0 && pushed < 0; i--) if (kept[i].op === 'A' && kept[i].item === o.item) pushed = i;
         if (pushed >= 0) {
           kept.splice(pushed, 1);
           continue;

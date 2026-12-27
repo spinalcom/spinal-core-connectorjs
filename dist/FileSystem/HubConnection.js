@@ -2456,10 +2456,8 @@ class HubConnection {
         if (change === undefined)
             return false;
         model._merge_ops = undefined;
-        for (const item of change.removed)
-            model.remove_ref(item);
-        for (const item of change.added)
-            model.push(item);
+        if (change.removed.length + change.added.length > 0)
+            model._take_and_push(change.removed, change.added);
         return true;
     }
     /** see settle : the state to send, undefined to keep the one of the hub */
@@ -3351,8 +3349,17 @@ function hasPlainState(model) {
 }
 /** changes of a list made at an index (not only pushes and removes) */
 function hasPlaces(ops) {
-    return Array.isArray(ops) && ops.some((op) => op.op === 'S');
+    if (!Array.isArray(ops))
+        return false;
+    // asked at each change of a list that waits: only the ones made since are read (they are added at the end)
+    let read = placesRead.get(ops);
+    if (read === undefined)
+        placesRead.set(ops, (read = { to: 0, found: false }));
+    for (; !read.found && read.to < ops.length; read.to++)
+        read.found = ops[read.to].op === 'S';
+    return read.found;
 }
+const placesRead = new WeakMap();
 /** the attributes of a model as written, for the hub that may take over (Wrote); undefined: not a model of attributes */
 function wroteAttributes(model) {
     if (model._attribute_names.length === 0 || !hasPlainState(model) || kindOf(model) !== 'attributes')

@@ -128,6 +128,12 @@ export declare class Lst<T extends Model = any> extends Model {
      * is kept to be sent as such: change, or none for a change that is written as the whole list
      */
     private _note;
+    /**
+     * removed taken out and added put at the end, in one walk and one signal; sent as the removes and the pushes they are.
+     * No item twice, in the list nor in added (HubConnection.sendDifference: thousands of them after a restart; one by
+     * one, each remove moved the rest of the list)
+     */
+    _take_and_push(removed: T[], added: T[]): void;
     /** a change made here that goes as the whole list */
     private _merge_off;
     /** changes at an index kept per list between two requests; past it the whole list is written */

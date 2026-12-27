@@ -748,7 +748,7 @@ async function main(given) {
     const over = there.root.sum - wanted.sum;
     const atTheCut = ok && refused.length === 0 && canon({ ...wanted, sum: 0 }) === canon({ ...hub, sum: 0 }) && canon(here) === canon(hub) && (!did || there.root.b === did.b) && torn.added.includes(over);
     if (atTheCut && torn.length === 0) torn.push(`${over} added twice, by the request at the cut`), (torn.kept.length = 0);
-    if (torn.length > 0 && torn.kept.length === 0) {
+    if (ok && torn.length > 0 && torn.kept.length === 0) {
       say(`TORN by the hub: ${given.family} seed ${seed} round ${r} ${how}: ${torn.length} models of requests there in part (without their receipt, or the receipt without them) before the program sent it anything (${torn.slice(0, 5)})`);
       if (process.env.FUZZ_LOG) say(`   program: ${difference(wanted, here)}\n   hub: ${difference(wanted, hub)}`);
       if (process.env.FUZZ_LOG) say(`   | ${kept.filter((line) => /receipt|of the last/.test(line)).join('\n   | ')}`);
