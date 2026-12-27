@@ -744,6 +744,7 @@ async function main(given) {
       say(`TORN by the hub: ${given.family} seed ${seed} round ${r} ${how}: ${torn.length} models of requests there in part (without their receipt, or the receipt without them) before the program sent it anything (${torn.slice(0, 5)})`);
       if (process.env.FUZZ_LOG) say(`   program: ${difference(wanted, here)}\n   hub: ${difference(wanted, hub)}`);
       if (process.env.FUZZ_LOG) say(`   | ${kept.filter((line) => /receipt|of the last/.test(line)).join('\n   | ')}`);
+      if (otherSaid.length > 0) say(`   the other program:\n   o| ${otherSaid.filter((line) => /receipt|of the last/.test(line)).join('\n   o| ')}`);
       conn.close();
       if (other) other.kill();
       await pair.stop();

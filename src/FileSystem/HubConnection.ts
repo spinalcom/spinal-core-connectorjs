@@ -1969,11 +1969,11 @@ export class HubConnection {
     const compared = cut || this.ledger.inSeveralBlocks(SEVERAL_BLOCKS);
     if (compared) await look([].concat(...requests.map(idsOfCreated)));
     else {
-      // a round takes the changes made while it is written, for the models it did not come to yet: the first request
-      // without its receipt may be there in part
-      const first = requests.find((sent) => !sent.never && plan.fates.get(sent) === 'lost');
-      if (first === undefined) return plan;
-      await look(idsOfCreated(first));
+      // a round takes the changes made while it is written, for the models it did not come to yet: the requests without
+      // their receipt may be there in part (several of them when another program writes much)
+      const lost = requests.filter((sent) => !sent.never && plan.fates.get(sent) === 'lost');
+      if (lost.length === 0) return plan;
+      await look([].concat(...lost.map(idsOfCreated)));
       if (parts.there.size === 0 && during.size === 0) return plan;
     }
     const addedTo = new Set<number>();

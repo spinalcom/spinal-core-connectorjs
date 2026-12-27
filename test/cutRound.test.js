@@ -167,6 +167,26 @@ describe('a hub killed between two blocks of a round', { skip: skipBefore('4.8.0
     assert.deepEqual(Object.values(read.more), count(1, 30));
   });
 
+  it('several requests made while the hub writes the one before: all there without their receipt, once', async () => {
+    const file = path.join(dir, 'hold');
+    fs.writeFileSync(file, String(root.list._server_id));
+    root.sum.add(7);
+    root.list.push(new Model({ id: 5, t: 't5' }));
+    flush();
+    assert.ok(await until(() => said().includes('test: dump round held'), 15000), 'no round was held');
+    assert.ok(await idle());
+    for (const id of [6, 7, 8]) {
+      root.sum.add(id);
+      root.list.push(new Model({ id, t: `t${id}` }));
+      flush();
+      await idle(1000);
+    }
+    fs.writeFileSync(`${file}.kill`, '0');
+    fs.unlinkSync(file);
+    assert.ok(await until(() => hub.proc.signalCode !== null, 15000), 'the hub was not killed');
+    await comesBack({ v: 1, sum: 29, attrs: { first: 1 }, list: count(0, 9) });
+  });
+
   // the new models of the request: three for an item, its marker and its receipt; a block ends after 501 models
   for (const [items, blocks, what] of [
     [800, 1, 'most of its new models are not there'],
