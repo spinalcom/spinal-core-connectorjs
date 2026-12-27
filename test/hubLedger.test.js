@@ -124,9 +124,11 @@ describe('the ledger of a connection', () => {
       ['cut: the receipt there, the value from before', [add(1, 11, 'made'), add(2, 13, 'made'), add(3, 16, 'made')], 11, true, 5],
       ['cut: some of its models there, the value from before with the additions of another program', [add(1, 11, 'made'), add(2, 13, 'part')], 14, true, 2],
       ['not cut: the receipt there, a value below (another program took off it)', [add(1, 11, 'made'), add(2, 13, 'made')], 5, false, 0],
+      ['several blocks, the receipts there, the very value from before', [add(1, 11, 'made'), add(2, 13, 'made'), add(3, 16, 'made')], 11, 'large', 5],
+      ['several blocks, a value below by itself', [add(1, 11, 'made'), add(2, 13, 'made')], 9, 'large', 0],
       ['cut, additions below 0, alone', [add(5, 15, 'made'), add(-3, 12, 'made')], 15, true, -3],
     ]) {
-      assert.equal(lostOf(all, theirs, last(all), cut), lost, what);
+      assert.equal(lostOf(all, theirs, last(all), cut === true, cut === 'large'), lost, what);
     }
   });
 

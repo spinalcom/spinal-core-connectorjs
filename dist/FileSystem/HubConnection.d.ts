@@ -552,8 +552,10 @@ export declare function brokenOff(sent: Pick<Sent, 'fresh' | 'created'>, parts: 
  *   value is below what it gave;
  * - a hub killed between two blocks (cut), before the values: it can have receipts without the value, what gave more
  *   than it has is not there. With additions below 0 too, only when nobody else adds: the value is the one after one of them.
+ * Without that proof, after requests in several blocks (large): the hub can have been killed among the last models, the
+ * list of the ledger there and the value not. It is then the very one of here before the additions that are missing.
  */
-export declare function lostOf(all: Addition[], theirs: number | undefined, here: number, cut: boolean): number;
+export declare function lostOf(all: Addition[], theirs: number | undefined, here: number, cut: boolean, large?: boolean): number;
 /**
  * the body of an error answer as text. With a binary or JSON answer asked (responseType arraybuffer) it comes as
  * bytes: a Buffer in Node, whose String() is its text, but an ArrayBuffer in a browser, whose String() is
