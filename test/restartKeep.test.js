@@ -357,6 +357,42 @@ describe('changes around the restarts of a hub', { skip, timeout: 400000 }, () =
     }
   });
 
+  it('pushed while the models are loaded back, an older state of the list comes, another program pushed since: both', { skip: skipBefore('4.5.0') }, async () => {
+    root.add_attr('places', new Lst([1, 2, 3]));
+    root.add_attr('pool', new Lst([100, 101, 102]));
+    assert.ok(await idle());
+    await saved();
+    const [first, sent, other] = root.pool;
+    await kill();
+    root.places.push(first);
+    const { sessionsOpened } = conn.getConnectionStatus();
+    // the models loaded back come with a long poll: held. The answers to what is sent are not
+    gate.holdAnswers = true;
+    await hub.start();
+    const has = async (item) => {
+      for (let i = 0; i < 400; i++) {
+        release();
+        if (state() === 'resyncing' && !FileSystem.hasPendingChanges() && (await list(root.places)).includes(item.get())) return true;
+        await sleep(10);
+      }
+      return false;
+    };
+    assert.ok(await has(first));
+    root.places.push(sent);
+    flush();
+    assert.ok(await has(sent));
+    for (let i = 0; i < 10; i++) release(), await sleep(10);
+    assert.equal(state(), 'resyncing');
+    await hub.change(`A ${root.places._server_id} ${other._server_id} X ${root.places._server_id} ${root.places[0]._server_id} `);
+    open();
+    assert.ok(await until(() => conn.getConnectionStatus().sessionsOpened > sessionsOpened, 20000));
+    assert.ok(await idle());
+    await sleep(1000);
+    assert.ok(await idle());
+    assert.deepEqual(await list(root.places), [2, 3, 100, 101, 102], 'on the hub');
+    assert.deepEqual(root.places.get(), [2, 3, 100, 101, 102], 'in the program');
+  });
+
   it('changes made while the hub is away wait for its state: told as pending until they are on it', async () => {
     root.add_attr('pool', new Lst([new Val(2), new Val(3)]));
     assert.ok(await idle());

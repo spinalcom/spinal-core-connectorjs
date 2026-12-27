@@ -19,6 +19,8 @@
   - with the same hubs, in a list that other programs change too: the request the hub did not answer was sent again with
     the whole list, over what the others had done since the restart, and a list the hub had lost changes of was written
     whole too. An item another program had pushed or taken out was put back by this one;
+  - with the same hubs, an older state of a list that came, while the models are loaded back, after a push of this program
+    was answered made it write the whole list, over what the others had done in it;
   - a list only this program changes could come back in another order, when an item was put at an index more than 10 s
     before and the hub came back with a part of the last request: its own state was taken for the one of another program.
   With the older hubs (4.2) a list is written whole, as before: of two programs that change one list around a restart,

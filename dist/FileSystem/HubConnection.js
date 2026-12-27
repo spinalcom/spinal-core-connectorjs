@@ -934,6 +934,18 @@ class HubConnection {
         // (what add() added and is not sent stays added to the value of the hub: Val._set)
         if (state.kind === 'value' && typeof model._added === 'number')
             return;
+        const followed = this.tracked.get(model);
+        if (state.kind === 'items' && !FileSystem_1.FileSystem._objects_to_send.has(model.model_id) && followed !== undefined && followed.base.kind === 'items' &&
+            FileSystem_1.FileSystem.merge_ops && this.fs._hub_has('list-ops')) {
+            // sent and answered since, the hub has these changes: they are put on its list here, and nothing is sent. The
+            // whole list undid what the others changed in it since
+            const theirs = Array.from(model);
+            const back = mergedList(followed, followed.base.items, state, theirs, isKnown(followed, itemsFingerprint(theirs, theirs.length)));
+            this.onBeforeChange(model);
+            FileSystem_1.FileSystem._apply_from_hub(() => restoreState(model, back));
+            followed.rebase = false;
+            return;
+        }
         if (state.kind === 'items' && fingerprintOf(model) !== fingerprint(state)) {
             // sent already: the hub has the items, they are not pushed once more
             model._merge_ops = null;
