@@ -58,6 +58,11 @@ const HubAnswer_1 = require("./HubAnswer");
  * the ids in order, so the receipt is one of the next ones (NEAR: other programs create models at the same time), the
  * one that holds the number. The numbers start anywhere, no other program has the same.
  *
+ * That list links the models it names, and the next request takes them out: the hub then frees them after two
+ * collections, as it does what was linked once. A list too large for one request is written after the ones that make its
+ * items: those models are put in a second list (hold) until what holds them is written, else the hub had freed them
+ * when the list named them at last, and left them out of it.
+ *
  * A round of more than 500 models (of all the programs together) is written in several blocks, the new models first:
  * killed in between, the hub has receipts and not the changes. The list is one of the changed models, written last: a
  * receipt there made after what the list names tells it, or one there when an earlier one is not (cutShort).
@@ -74,6 +79,7 @@ class HubLedger {
         this.past = 0;
         /** the receipts, the one used first at the start */
         this.free = [];
+        this.holding = false;
         this.coming = new Map();
         this.markers = new Map();
         this.count = Math.floor(Math.random() * 1e9) * 1000;
@@ -81,7 +87,8 @@ class HubLedger {
     /** the ids belong to a session of a hub: a new one makes its own */
     reset() {
         this.free = [];
-        this.list = this.listComing = undefined;
+        this.list = this.listComing = this.hold = this.holdComing = undefined;
+        this.holding = false;
         this.coming.clear();
         this.markers.clear();
         this.sent = [];
@@ -90,18 +97,24 @@ class HubLedger {
     ready() {
         return this.list !== undefined;
     }
-    /** the command that makes the list ('' when it is there) */
+    /** the commands that make the lists ('' when they are there) */
     supply(newTmp) {
         if (this.list !== undefined)
             return '';
         this.listComing = newTmp();
-        return `N ${this.listComing} Lst `;
+        this.holdComing = newTmp();
+        return `N ${this.listComing} Lst N ${this.holdComing} Lst `;
     }
     /** the answer gives the id of a receipt or of the list: true, it is no model of the program */
     made(tmp, id) {
         if (tmp === this.listComing) {
             this.listComing = undefined;
             this.list = id;
+            return true;
+        }
+        if (tmp === this.holdComing) {
+            this.holdComing = undefined;
+            this.hold = id;
             return true;
         }
         const marked = this.markers.get(tmp);
@@ -124,13 +137,22 @@ class HubLedger {
         const sent = { ...what, number: ++this.count, receipt: receipt && receipt.id, fresh: receipt === undefined, list: this.list, at: now, answered: false };
         const ids = what.created.map((model) => model._server_id);
         let text = '';
+        // (after the commands of the request: what holds them has them by then)
+        if (this.hold !== undefined && what.partial && ids.length > 0) {
+            text = `A ${this.hold} ${ids.join(',')} `;
+            this.holding = true;
+        }
+        else if (this.holding && !what.partial) {
+            text = `C ${this.hold}  `;
+            this.holding = false;
+        }
         let name;
         if (receipt === undefined) {
             const marker = newTmp();
             name = newTmp();
             this.markers.set(marker, sent);
             this.coming.set(name, sent);
-            text = `N ${marker} Val N ${name} Val `;
+            text += `N ${marker} Val N ${name} Val `;
             ids.push(marker);
         }
         else {

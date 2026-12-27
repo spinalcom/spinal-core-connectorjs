@@ -32,7 +32,7 @@ const os = require('os');
 const path = require('path');
 const { HubLedger, REUSE, readAside } = require('../dist/FileSystem/HubLedger');
 const { brokenOff, lostOf } = require('../dist/FileSystem/HubConnection');
-const { spinalCore, FileSystem, Model } = require('..');
+const { spinalCore, FileSystem, Lst, Model } = require('..');
 const { Hub, skipBefore, sleep, freePort } = require('./realHub');
 
 describe('the ledger of a connection', () => {
@@ -61,8 +61,8 @@ describe('the ledger of a connection', () => {
     nextId = 1000;
     Date.now = () => now;
     ledger = new HubLedger();
-    ledger.supply(newTmp);
-    ledger.made(tmp + 1, 400);
+    const list = Number(/^N (\d+) Lst /.exec(ledger.supply(newTmp))[1]);
+    ledger.made(list, 400);
   });
   afterEach(() => (Date.now = realNow));
 
@@ -144,8 +144,8 @@ describe('the ledger of a connection', () => {
   it('a request never answered, lost, after one whose list has the length of its own: lost, not made with other models', () => {
     for (const [before, created] of [[[500], []], [[500, 504, 508], [101, 105]], [[500, 504], [101]]]) {
       ledger = new HubLedger();
-      ledger.supply(newTmp);
-      ledger.made(tmp + 1, 400);
+      const list = Number(/^N (\d+) Lst /.exec(ledger.supply(newTmp))[1]);
+      ledger.made(list, 400);
       const first = send({});
       // this one takes the receipt of the first again: the list ends with a model of the program
       now += REUSE + 1000;
@@ -221,6 +221,51 @@ describe('the ledger of a connection', () => {
 });
 
 describe('the ledger on a hub that collects its garbage', { skip: skipBefore('4.7.1') }, () => {
+  it('the items of a list written in many requests are there when the list names them', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'spinal-ledger-'));
+    const hub = new Hub(dir, await freePort(), await freePort());
+    const { receipts, max_batch_size } = FileSystem;
+    let conn;
+    try {
+      // a collection every second: what nothing holds is freed by the second one
+      await hub.start({}, ['-g', '* * * * * *']);
+      FileSystem.receipts = 'always';
+      const address = `http://168:${hub.password}@127.0.0.1:${hub.port}/`;
+      conn = spinalCore.connect(address);
+      const root = new Model({ list: new Lst() });
+      await new Promise((resolve, reject) => spinalCore.store(conn, root, '/ledger', resolve, reject));
+      const idle = async () => {
+        for (let quiet = 0; quiet < 10; quiet++) {
+          await sleep(50);
+          if (FileSystem.hasPendingChanges() || FileSystem._sending_data) quiet = 0;
+        }
+      };
+      await idle();
+      FileSystem.max_batch_size = 4000;
+      conn._axiosInst.interceptors.request.use(async (config) => (config.method === 'post' ? sleep(150).then(() => config) : config));
+      const before = conn._hub.batches;
+      for (let n = 0; n < 4000; n++) root.list.push(new Model({ n }));
+      await idle();
+      assert.ok(conn._hub.batches - before > 25, `${conn._hub.batches - before} requests`);
+      assert.equal(root.list.length, 4000);
+      // (a program of its own reads what the hub has)
+      const read = `const { spinalCore } = require(${JSON.stringify(path.join(__dirname, '..'))});
+        spinalCore.load(spinalCore.connect(process.env.HUB), '/ledger', (root) => {
+          process.stdout.write('ITEMS ' + root.list.length);
+          process.exit(0);
+        }, () => process.exit(1));`;
+      const other = require('child_process').spawnSync(process.execPath, ['-e', read], { env: { ...process.env, HUB: address }, encoding: 'utf8', timeout: 30000 });
+      assert.match(other.stdout, /ITEMS 4000$/);
+      const { ledger } = conn._hub;
+      assert.equal(ledger.holding, false, 'the models are still held by the ledger');
+    } finally {
+      Object.assign(FileSystem, { receipts, max_batch_size });
+      if (conn) conn.close();
+      await hub.stop();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('the receipts that serve are there after several collections', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'spinal-ledger-'));
     const hub = new Hub(dir, await freePort(), await freePort());

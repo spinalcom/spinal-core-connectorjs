@@ -27,6 +27,11 @@ import { type HubAnswer } from './HubAnswer';
  * the ids in order, so the receipt is one of the next ones (NEAR: other programs create models at the same time), the
  * one that holds the number. The numbers start anywhere, no other program has the same.
  *
+ * That list links the models it names, and the next request takes them out: the hub then frees them after two
+ * collections, as it does what was linked once. A list too large for one request is written after the ones that make its
+ * items: those models are put in a second list (hold) until what holds them is written, else the hub had freed them
+ * when the list named them at last, and left them out of it.
+ *
  * A round of more than 500 models (of all the programs together) is written in several blocks, the new models first:
  * killed in between, the hub has receipts and not the changes. The list is one of the changed models, written last: a
  * receipt there made after what the list names tells it, or one there when an earlier one is not (cutShort).
@@ -77,6 +82,8 @@ export interface Sent {
     nodeOps: unknown[];
     /** the commands of the program it carried (send()) */
     commands: string;
+    /** what holds some of the models made so far waits for a next request (the batch was full) */
+    partial?: boolean;
     /** it waits: written, and nothing of it left */
     never?: boolean;
 }
@@ -98,6 +105,10 @@ export declare class HubLedger {
     private free;
     private list;
     private listComing;
+    /** the list of the models made whose holder is not written yet, and whether it has some */
+    private hold;
+    private holdComing;
+    private holding;
     private readonly coming;
     private readonly markers;
     private count;
@@ -105,17 +116,17 @@ export declare class HubLedger {
     reset(): void;
     /** the next request can be told of, answered or not */
     ready(): boolean;
-    /** the command that makes the list ('' when it is there) */
+    /** the commands that make the lists ('' when they are there) */
     supply(newTmp: () => number): string;
     /** the answer gives the id of a receipt or of the list: true, it is no model of the program */
     made(tmp: number, id: number): boolean;
     /** a request leaves: its record, and the commands of its receipt, to put after everything else it carries */
-    sending(what: Pick<Sent, 'created' | 'bare' | 'taken' | 'wrote' | 'batch' | 'nodeOps' | 'commands'>, newTmp: () => number): {
+    sending(what: Pick<Sent, 'created' | 'bare' | 'taken' | 'wrote' | 'batch' | 'nodeOps' | 'commands' | 'partial'>, newTmp: () => number): {
         sent: Sent;
         text: string;
     };
     /** a request written that could not leave, before its receipt: lost for sure if another hub takes over meanwhile */
-    waiting(what: Pick<Sent, 'created' | 'bare' | 'taken' | 'wrote' | 'batch' | 'nodeOps' | 'commands'>): Sent;
+    waiting(what: Pick<Sent, 'created' | 'bare' | 'taken' | 'wrote' | 'batch' | 'nodeOps' | 'commands' | 'partial'>): Sent;
     /** the hub refused the request: it did nothing, or it cannot be asked again */
     dropped(sent: Sent): void;
     /** the requests answered before that date are of no use anymore */

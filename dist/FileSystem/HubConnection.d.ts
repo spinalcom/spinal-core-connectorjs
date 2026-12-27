@@ -63,6 +63,9 @@ export declare class HubConnection {
     private missedLooks;
     /** what was sent to a hub that has a pair, for the one that may take over */
     private readonly ledger;
+    /** the models written in part in this session: what they hold is made, they are not written (holdersWait) */
+    private readonly partly;
+    private partlyIn;
     private supplying;
     /** the models changed by the request that opened the session: it has no record there */
     private unrecorded;
@@ -203,6 +206,8 @@ export declare class HubConnection {
      * it waits too; a hub that answers and makes none: the request goes without
      */
     private supplyLedger;
+    /** a model of a request, or of one before in this session, was too large for it: what it holds is made, not linked */
+    private holdersWait;
     private makeList;
     /**
      * After the answer to a batch: a list it wrote whose version the answer did not give (a list of another type on the

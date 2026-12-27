@@ -138,6 +138,8 @@ class HubConnection {
         this.missedLooks = 0;
         /** what was sent to a hub that has a pair, for the one that may take over */
         this.ledger = new HubLedger_1.HubLedger();
+        /** the models written in part in this session: what they hold is made, they are not written (holdersWait) */
+        this.partly = new Set();
         this.supplying = null;
         this.sessionTerm = 0;
         // current wait between two attempts, 0 while the hub answers
@@ -433,6 +435,19 @@ class HubConnection {
         if (this.supplying === null)
             this.supplying = this.makeList(session).finally(() => (this.supplying = null));
         return this.supplying;
+    }
+    /** a model of a request, or of one before in this session, was too large for it: what it holds is made, not linked */
+    holdersWait(changes) {
+        if (this.partlyIn !== this.fs._session_num)
+            this.partly.clear();
+        this.partlyIn = this.fs._session_num;
+        if (changes) {
+            for (const model of changes.taken)
+                this.partly.delete(model);
+            for (const model of changes.later)
+                this.partly.add(model);
+        }
+        return this.partly.size > 0;
     }
     async makeList(session) {
         const text = this.ledger.supply(() => FileSystem_1.FileSystem._get_new_tmp_server_id());
@@ -820,6 +835,7 @@ class HubConnection {
                     nodeOps: (changes && changes.nodeOps) || [],
                     commands,
                     batch: this.batches,
+                    partial: this.holdersWait(changes),
                 };
                 const supplied = this.ledger.ready() || (await this.supplyLedger(session));
                 if (!supplied || session !== fs._session_num) {
@@ -841,8 +857,8 @@ class HubConnection {
                 }
                 if (waited !== undefined)
                     this.ledger.dropped(waited);
-                const { created, taken, wrote: lists, nodeOps, batch } = what;
-                const record = this.ledger.sending({ created, bare: new Set(created.filter(isEmpty)), taken, wrote: lists, nodeOps, batch, commands: what.commands }, () => FileSystem_1.FileSystem._get_new_tmp_server_id());
+                const { created, taken, wrote: lists, nodeOps, batch, partial } = what;
+                const record = this.ledger.sending({ created, bare: new Set(created.filter(isEmpty)), taken, wrote: lists, nodeOps, batch, commands: what.commands, partial }, () => FileSystem_1.FileSystem._get_new_tmp_server_id());
                 sent = record.sent;
                 queued += record.text;
             }
