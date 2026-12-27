@@ -534,7 +534,10 @@ export class HubConnection {
       protectFrom,
     };
     // the pushes of these models wait for this answer (4.4.0)
-    this.order.sending(attempt.taken);
+    // (and in the pushes the hub sends to the other connections to it: they set the same models)
+    const others = this.sameHubConnections();
+    if (attempt.taken.length > 0 || !others.some((other) => other.changesInFlight > 0)) this.order.sending(attempt.taken);
+    if (attempt.taken.length > 0) for (const other of others) other.order.alsoSending(attempt.taken);
 
     const carries = carriesChanges(attempt);
     if (carries) this.changesInFlight++;
@@ -559,9 +562,8 @@ export class HubConnection {
     if (this.fs._hub_loads_in_channel()) loadsOf(queued).forEach((command, cb) => this.asked.set(cb, command));
     this.applyResponse(responseText, protectFrom);
     this.forgetAsked();
-    this.order.requestAnswered(attempt.taken, (model, calls) =>
-      FileSystem._apply_from_hub(() => calls.forEach(([method, args]) => (model as any)[method](...args)))
-    );
+    this.answeredHere(attempt.taken);
+    if (attempt.taken.length > 0) for (const other of others) if (!other.closed) other.answeredHere(attempt.taken);
     if (!opening) return;
     if (!isOpenSession(fs._session_num)) {
       fs._session_num = NO_SESSION;
@@ -577,6 +579,33 @@ export class HubConnection {
     // models in memory a closed connection to this hub had loaded: followed again (handOver)
     if (this.modelsLeft()) void this.resync(this.generation, 'left');
     else this.setState('connected');
+  }
+
+  /** the request that carried these models is answered: the values of the pushes kept aside for them are applied, or dropped */
+  private answeredHere(taken: Model[]): void {
+    this.order.requestAnswered(taken, (model, calls) =>
+      FileSystem._apply_from_hub(() => calls.forEach(([method, args]) => (model as any)[method](...args)))
+    );
+  }
+
+  /** both talk to the same hub */
+  sameHub(other: HubConnection): boolean {
+    return other.hubUrl === this.hubUrl;
+  }
+
+  /** the other open connections of the program to this hub */
+  private sameHubConnections(): HubConnection[] {
+    return FileSystem._open_hubs().filter((other) => other !== this && !other.closed && other.sameHub?.(this));
+  }
+
+  /** a change of the program the hub answered, with its number: the other connections to this hub are sent it back */
+  tellAnswered(id: number, order: number, model?: Model): void {
+    for (const other of this.sameHubConnections()) other.order.changeAnswered(id, order, model);
+  }
+
+  /** changes another connection to this hub sent wait to be sent again: the next ones go after them (_changes_takers) */
+  waitsForOther(): boolean {
+    return this.sameHubConnections().some((other) => other.unanswered !== null && carriesChanges(other.unanswered) && other.state !== 'refused');
   }
 
   /**
