@@ -62,7 +62,7 @@ describe('merge ops, in the connector', () => {
     assert.equal(l._merge_ops, undefined);
   });
 
-  it('many items taken out and pushed at once: as one by one, in one signal, and without standing still', () => {
+  it('many items taken out and pushed at once: as one by one, in one signal, each push in its command, and without standing still', () => {
     let seed = 7;
     const rnd = (n) => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) >> 8) % n;
     for (let round = 0; round < 50; round++) {
@@ -79,14 +79,18 @@ describe('merge ops, in the connector', () => {
       l._take_and_push(removed, added);
       for (const item of removed) same.remove_ref(item);
       for (const item of added) same.push(item);
-      const state = (list) => [Array.from(list), list.length, list._mb, list._lv, list._merge_ops];
+      const state = (list) => [Array.from(list), list.length, list._mb, list._lv, list._merge_ops.map(({ op, item }) => [op, item])];
       assert.deepEqual(state(l), state(same));
       assert.equal(l[l.length], undefined);
       assert.equal(signals, 1);
       const parents = (item) => [].concat(item._par || []);
       assert.ok(removed.every((item) => !parents(item).includes(l)) && added.every((item) => parents(item).includes(l)));
       const text = (list) => written(list).sent.split(String(list._server_id)).join('L');
-      assert.equal(text(l), text(same));
+      // (the hub ignores a whole push when it does not have one of its items, lost with its last seconds)
+      const alone = (sent) => sent.replace(/A L (\S+) /g, (_all, ids) => ids.split(',').map((id) => `A L ${id} `).join(''));
+      const sent = text(l);
+      assert.equal(sent, alone(text(same)));
+      assert.equal(sent, alone(sent));
     }
     // (one by one, each remove moves the rest of the list)
     const items = Array.from({ length: 60000 }, () => known(new Val(1)));
