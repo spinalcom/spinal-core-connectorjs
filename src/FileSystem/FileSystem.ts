@@ -1737,10 +1737,25 @@ export class FileSystem {
         : undefined;
     for (const inst of takers) changes = inst._write_waiting_shares(changes);
     for (const { inst, taker } of others) if (inst._has_waiting_shares()) changes = inst._write_waiting_shares(changes, taker);
-    const map_prom = [];
+    const map_prom: Promise<void>[] = [];
+    // a load sees the changes made before it: the commands of a connection go once the hub answered the changes
+    // another one to the same hub writes in its place
+    const after: FileSystem[] = [];
+    const writers: { hub: HubConnection; sent: Promise<void> }[] = [];
     for (const k in FileSystem._insts) {
       const inst = FileSystem._insts[k];
-      map_prom.push(inst._send_data_to_hub_instance(takers.indexOf(inst) >= 0 ? changes : undefined));
+      const writes = takers.indexOf(inst) >= 0;
+      if (!writes && inst._hub && !inst._hub.carriesUnanswered?.()) {
+        after.push(inst);
+        continue;
+      }
+      const sent = inst._send_data_to_hub_instance(writes ? changes : undefined);
+      map_prom.push(sent);
+      if (inst._hub && (!writes || changes !== undefined)) writers.push({ hub: inst._hub, sent });
+    }
+    for (const inst of after) {
+      const before = writers.filter(({ hub }) => hub.sameHub?.(inst._hub)).map(({ sent }) => sent);
+      map_prom.push(before.length > 0 ? Promise.all(before).then(() => inst._send_data_to_hub_instance()) : inst._send_data_to_hub_instance());
     }
     try {
       await Promise.all(map_prom);

@@ -1104,9 +1104,14 @@ export class HubConnection {
     for (const other of this.sameHubConnections()) other.order.changeAnswered(id, order, model);
   }
 
+  /** changes it sent wait to be sent again */
+  carriesUnanswered(): boolean {
+    return this.unanswered !== null && carriesChanges(this.unanswered);
+  }
+
   /** changes another connection to this hub sent wait to be sent again: the next ones go after them (_changes_takers) */
   waitsForOther(): boolean {
-    return this.sameHubConnections().some((other) => other.unanswered !== null && carriesChanges(other.unanswered) && other.state !== 'refused');
+    return this.sameHubConnections().some((other) => other.carriesUnanswered() && other.state !== 'refused');
   }
 
   /**

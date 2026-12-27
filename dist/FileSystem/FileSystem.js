@@ -865,6 +865,7 @@ class FileSystem {
      * @memberof FileSystem
      */
     static async _send_data_to_hub_func() {
+        var _a, _b;
         if (FileSystem._sending_data === true) {
             FileSystem._send_data_to_hub_debounced();
             return;
@@ -892,9 +893,25 @@ class FileSystem {
             if (inst._has_waiting_shares())
                 changes = inst._write_waiting_shares(changes, taker);
         const map_prom = [];
+        // a load sees the changes made before it: the commands of a connection go once the hub answered the changes
+        // another one to the same hub writes in its place
+        const after = [];
+        const writers = [];
         for (const k in FileSystem._insts) {
             const inst = FileSystem._insts[k];
-            map_prom.push(inst._send_data_to_hub_instance(takers.indexOf(inst) >= 0 ? changes : undefined));
+            const writes = takers.indexOf(inst) >= 0;
+            if (!writes && inst._hub && !((_b = (_a = inst._hub).carriesUnanswered) === null || _b === void 0 ? void 0 : _b.call(_a))) {
+                after.push(inst);
+                continue;
+            }
+            const sent = inst._send_data_to_hub_instance(writes ? changes : undefined);
+            map_prom.push(sent);
+            if (inst._hub && (!writes || changes !== undefined))
+                writers.push({ hub: inst._hub, sent });
+        }
+        for (const inst of after) {
+            const before = writers.filter(({ hub }) => { var _a; return (_a = hub.sameHub) === null || _a === void 0 ? void 0 : _a.call(hub, inst._hub); }).map(({ sent }) => sent);
+            map_prom.push(before.length > 0 ? Promise.all(before).then(() => inst._send_data_to_hub_instance()) : inst._send_data_to_hub_instance());
         }
         try {
             await Promise.all(map_prom);

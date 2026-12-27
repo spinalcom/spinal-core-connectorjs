@@ -127,6 +127,27 @@ describe('two connections to one hub', { skip, timeout: 200000 }, () => {
     assert.deepEqual(await read(root.v), [400]);
   });
 
+  it('a load through one sees the changes made before it, though the other one writes them', async () => {
+    first._axiosInst.interceptors.request.use(async (config) => {
+      // (the changes are slow to leave)
+      if (/post/i.test(config.method)) await sleep(300);
+      return config;
+    });
+    const url = `http://168:${hub.password}@127.0.0.1:${hub.port}/`;
+    for (let i = 0; i < 4; i++) {
+      const made = new Model({ i });
+      await new Promise((resolve, reject) => spinalCore.store(first, made, `/made-${i}`, resolve, reject));
+      const other = spinalCore.connect(url);
+      try {
+        const found = await new Promise((resolve, reject) => spinalCore.load(other, `/made-${i}`, resolve, () => reject(new Error(`made-${i} is not there`))));
+        assert.equal(found, made);
+      } finally {
+        other.close();
+      }
+      assert.ok(await idle());
+    }
+  });
+
   it('one closes, or the hub restarts: the changes go on, once each', async () => {
     first.close();
     root.sum.add(1);
