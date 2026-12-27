@@ -151,6 +151,8 @@ export class CommandWriter {
   // items joined 20,000 ids for a request of 28 bytes, at each batch (a third of the cost of the push on the client)
   private fallbacks: (string | number[])[] = [];
   private jsonFallbacks = new Map<any[], string | number[]>();
+  // the list of each fallback (0: a value)
+  private fallbackLists: number[] = [];
 
   /**
    * listOps: every hub taking the batch appends to a list and removes from it (A, X); addOp: adds to a value (I)
@@ -172,6 +174,7 @@ export class CommandWriter {
       named: this.named,
       jsonSize: this.jsonSize,
       fallbacks: this.fallbacks.length,
+      fallbackLists: this.fallbackLists.length,
     };
   }
 
@@ -187,6 +190,7 @@ export class CommandWriter {
     }
     this.jsonSize = mark.jsonSize;
     this.fallbacks.length = mark.fallbacks;
+    this.fallbackLists.length = mark.fallbackLists;
   }
 
   /** bytes written so far (an estimate in JSON) : the budget of the batch */
@@ -281,6 +285,7 @@ export class CommandWriter {
   listOp(op: 'A' | 'X', id: number, items: number[], whole: number[] | null): void {
     // (whole is kept, not copied: the caller made it for this call)
     const fallback = whole === null ? '' : whole;
+    this.fallbackLists.push(id);
     if (this.format === 'json') {
       const cmd = [op, id, items];
       this.jsonFallbacks.set(cmd, fallback);
@@ -295,6 +300,7 @@ export class CommandWriter {
   /** I id n: n added to the value on the hub; value: the value now */
   add(id: number, n: number, value: number): void {
     const fallback = `C ${id} ${String(value)} `;
+    this.fallbackLists.push(0);
     if (this.format === 'json') {
       const cmd = ['I', id, n];
       this.jsonFallbacks.set(cmd, fallback);
@@ -342,18 +348,29 @@ export class CommandWriter {
     }
   }
 
-  /** the creations and changes in the text (cre + mod) : a batch to send again is text */
-  toText(): string {
+  /** the lists whose pushes and removes are in the batch as such (A, X) */
+  pushedLists(): number[] {
+    return this.fallbackLists.filter((id) => id !== 0);
+  }
+
+  /**
+   * the creations and changes in the text (cre + mod) : a batch to send again is text. without: the lists whose pushes
+   * and removes are left out (the others are written whole)
+   */
+  toText(without?: Set<number>): string {
     if (this.format === 'json') {
       return this.creJ
         .concat(this.modJ)
         .map((cmd) => {
-          const fallback = this.jsonFallbacks.get(cmd);
+          const fallback = without !== undefined && (cmd[0] === 'A' || cmd[0] === 'X') && without.has(cmd[1]) ? '' : this.jsonFallbacks.get(cmd);
           return fallback === undefined ? jsonToText(cmd) : wholeText(cmd[1], fallback);
         })
         .join('');
     }
-    return binaryToText(this.cre.view()) + binaryToText(this.mod.view(), this.fallbacks);
+    return binaryToText(this.cre.view()) + binaryToText(
+      this.mod.view(),
+      without === undefined ? this.fallbacks : this.fallbacks.map((fallback, i) => (without.has(this.fallbackLists[i]) ? '' : fallback))
+    );
   }
 }
 

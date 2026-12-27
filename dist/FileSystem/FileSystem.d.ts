@@ -3,6 +3,7 @@ import type { IFsData } from '../interfaces/IFsData';
 import type { IOptionFileSystemWithSessionId, IOptionFileSystemWithUser } from '../interfaces/IOptionFilesystem';
 import type { SpinalLoadCallBack } from '../interfaces/SpinalLoadCallBack';
 import type { Model } from '../Models/Model';
+import type { ListChange } from '../Models/Lst';
 import { Directory } from './Models/Directory';
 import type { Path } from './Models/Path';
 import type { RightsItem } from './Models/RightsItem';
@@ -722,6 +723,10 @@ export declare class FileSystem {
      * @memberof FileSystem
      */
     _has_waiting_shares(): boolean;
+    /**
+     * writer: the connection to the same hub that writes the changes, when it is another one (_changes_takers): it
+     * creates the models, and the shares leave once they are
+     */
     private _write_waiting_shares;
     /**
      * explicitly send a command
@@ -741,6 +746,13 @@ export declare class FileSystem {
      * @memberof FileSystem
      */
     static _send_after_task(): void;
+    /**
+     * The connections that write the changes of the next request: one per hub. The models in memory are one table for
+     * the program: with two connections to one hub, each wrote the same request, and the hub did it twice (a push, an
+     * add(), the creation of a model). One that waits to send its changes again keeps the turn: the ones of the others
+     * would come before. others: the ones that could have, with the one that writes in their place
+     */
+    private static _changes_takers;
     /**
      * debounced function to send data to the server
      * @private
@@ -962,6 +974,12 @@ export declare class FileSystem {
     private static _out_mark;
     /** takes back what was written in a batch since mark: its new models forget their temporary id */
     private static _out_rollback;
+    /** called by a list before a change made here, after before_change: see HubConnection.noteOwn */
+    static _list_change(list: Model, change: ListChange): void;
+    /** a changed model a connection keeps until the hub gave its state (HubConnection.waitsForHub) */
+    private static _waits_for_hub;
+    /** changed models can leave now (the ones that wait for the state of the hub leave once it came) */
+    private static _some_to_send;
     private static _get_chan_data;
     /**
      * @private

@@ -487,11 +487,20 @@ class FileSystem {
     _has_waiting_shares() {
         return this._waiting_shares.length > 0;
     }
-    _write_waiting_shares(changes) {
+    /**
+     * writer: the connection to the same hub that writes the changes, when it is another one (_changes_takers): it
+     * creates the models, and the shares leave once they are
+     */
+    _write_waiting_shares(changes, writer = this) {
         var _a, _b;
         if (this._waiting_shares.length === 0)
             return changes;
         const out = changes || { cre: '', mod: '', later: [], taken: [], registered: [] };
+        if (writer !== this && this._waiting_shares.some(({ model }) => !(model._server_id > 0 && model._server_id % 4 === 0))) {
+            for (const { model } of this._waiting_shares)
+                FileSystem.set_server_id_if_necessary(out, model);
+            return out;
+        }
         for (const share of this._waiting_shares) {
             FileSystem.set_server_id_if_necessary(out, share.model);
             this._data_to_send += share_command(share.model._server_id, share.share_type, share.targetName, share.file_name);
@@ -542,6 +551,29 @@ class FileSystem {
         });
     }
     /**
+     * The connections that write the changes of the next request: one per hub. The models in memory are one table for
+     * the program: with two connections to one hub, each wrote the same request, and the hub did it twice (a push, an
+     * add(), the creation of a model). One that waits to send its changes again keeps the turn: the ones of the others
+     * would come before. others: the ones that could have, with the one that writes in their place
+     */
+    static _changes_takers() {
+        var _a;
+        const takers = [];
+        const others = [];
+        for (const k in FileSystem._insts) {
+            const inst = FileSystem._insts[k];
+            const hub = inst._hub;
+            if (!hub || !hub.acceptsChanges() || ((_a = hub.waitsForOther) === null || _a === void 0 ? void 0 : _a.call(hub)))
+                continue;
+            const taker = takers.find(({ _hub }) => { var _a; return (_a = _hub.sameHub) === null || _a === void 0 ? void 0 : _a.call(_hub, hub); });
+            if (taker === undefined)
+                takers.push(inst);
+            else
+                others.push({ inst, taker });
+        }
+        return { takers, others };
+    }
+    /**
      * debounced function to send data to the server
      * @private
      * @static
@@ -556,15 +588,8 @@ class FileSystem {
         // the changed models are written now, no request sending data is in flight : the models the previous one
         // created have their real id. Written when they were queued, a change to such a model carried its
         // temporary id, unknown to the hub outside the request that created it : the hub dropped it
-        const takers = [];
-        let resyncing = false;
-        for (const k in FileSystem._insts) {
-            const hub = FileSystem._insts[k]._hub;
-            if (hub && hub.acceptsChanges()) {
-                takers.push(FileSystem._insts[k]);
-                resyncing = resyncing || hub.isResyncing();
-            }
-        }
+        const { takers, others } = FileSystem._changes_takers();
+        const resyncing = takers.some((inst) => inst._hub.isResyncing());
         // while resyncing, the loads are answered with the state of the models : every change made before goes
         // in the batch
         // binary or JSON when every hub taking the batch reads it : the batch is written once for all of them
@@ -577,6 +602,9 @@ class FileSystem {
             : undefined;
         for (const inst of takers)
             changes = inst._write_waiting_shares(changes);
+        for (const { inst, taker } of others)
+            if (inst._has_waiting_shares())
+                changes = inst._write_waiting_shares(changes, taker);
         const map_prom = [];
         for (const k in FileSystem._insts) {
             const inst = FileSystem._insts[k];
@@ -593,7 +621,7 @@ class FileSystem {
         FileSystem._sending_data = false;
         // a closed connection takes nothing anymore : without the check, a change left at close() was tried again every
         // few ms for ever (and kept a Node process alive)
-        if (FileSystem._objects_to_send.size !== 0 && !FileSystem._hubs_deferring() && FileSystem._hubs_open()) {
+        if ((FileSystem._some_to_send() || others.some(({ inst }) => inst._has_waiting_shares())) && !FileSystem._hubs_deferring() && FileSystem._hubs_open()) {
             this._send_chan();
         }
         else {
@@ -750,15 +778,18 @@ class FileSystem {
                             (_b = (_a = this._hub).resyncSameChunks) === null || _b === void 0 ? void 0 : _b.call(_a, cb, chunks);
                     },
                     seq: (id, n) => {
-                        var _a, _b;
+                        var _a, _b, _d, _e;
                         if (fromPush && this._hub)
                             (_b = (_a = this._hub).notePushed) === null || _b === void 0 ? void 0 : _b.call(_a, id);
                         if (order === undefined)
                             return;
                         if (fromPush)
                             order.pushed(id, n, FileSystem._models.get(id));
-                        else
-                            order.changeAnswered(id, n, FileSystem._models.get(id));
+                        else {
+                            const model = FileSystem._models.get(id);
+                            order.changeAnswered(id, n, model);
+                            (_e = (_d = this._hub).tellAnswered) === null || _e === void 0 ? void 0 : _e.call(_d, id, n, model);
+                        }
                     },
                     values: (id) => {
                         const m = FileSystem._models.get(id);
@@ -1172,6 +1203,9 @@ class FileSystem {
      */
     static async _tmp_id_to_real(tmp_id, res) {
         const tmp = FileSystem._tmp_objects[tmp_id];
+        // (created by two hubs: the program has it with the id of the first that answered)
+        if (tmp === undefined)
+            return;
         FileSystem._models.set(res, tmp);
         tmp._server_id = res;
         delete FileSystem._tmp_objects[tmp_id];
@@ -1335,6 +1369,29 @@ class FileSystem {
         if (out.w !== undefined && mark.w !== undefined)
             out.w.rollback(mark.w);
     }
+    /** called by a list before a change made here, after before_change: see HubConnection.noteOwn */
+    static _list_change(list, change) {
+        var _a, _b;
+        if (list._server_id == null || FileSystem.replay_window <= 0)
+            return;
+        for (const k in FileSystem._insts)
+            (_b = (_a = FileSystem._insts[k]._hub) === null || _a === void 0 ? void 0 : _a.noteOwn) === null || _b === void 0 ? void 0 : _b.call(_a, list, change);
+    }
+    /** a changed model a connection keeps until the hub gave its state (HubConnection.waitsForHub) */
+    static _waits_for_hub(model) {
+        var _a, _b;
+        for (const k in FileSystem._insts)
+            if ((_b = (_a = FileSystem._insts[k]._hub) === null || _a === void 0 ? void 0 : _a.waitsForHub) === null || _b === void 0 ? void 0 : _b.call(_a, model))
+                return true;
+        return false;
+    }
+    /** changed models can leave now (the ones that wait for the state of the hub leave once it came) */
+    static _some_to_send() {
+        for (const model of FileSystem._objects_to_send.values())
+            if (!FileSystem._waits_for_hub(model))
+                return true;
+        return false;
+    }
     static _get_chan_data(budget, writer) {
         var _a;
         const out = { cre: '', mod: '', budget, later: [], taken: [], registered: [], w: writer, deferred: [], depth: 0 };
@@ -1342,6 +1399,8 @@ class FileSystem {
         for (const [id, model] of FileSystem._objects_to_send) {
             if (nb_model >= FileSystem.send_model_limit || FileSystem._written_size(out) >= budget)
                 break;
+            if (FileSystem._waits_for_hub(model))
+                continue;
             nb_model++;
             FileSystem._objects_to_send.delete(id);
             // a stand-in of a model the hub has (see _stand_in): writing its empty state would empty the real model
@@ -1353,7 +1412,8 @@ class FileSystem {
                 model._get_fs_data(out);
                 while (out.deferred.length > 0)
                     out.deferred.pop()._get_fs_data(out);
-                if (FileSystem.replay_window > 0) {
+                // (not one the batch had no room for: its state is not one the hub had)
+                if (FileSystem.replay_window > 0 && out.later.indexOf(model, mark.later) < 0) {
                     for (const k in FileSystem._insts) {
                         const hub = FileSystem._insts[k]._hub;
                         if (hub)

@@ -81,6 +81,7 @@ describe('changes around the restarts of a hub', { skip, timeout: 400000 }, () =
     conn = spinalCore.connect(`http://168:${hub.password}@127.0.0.1:${hub.port}/`);
     conn._axiosInst.interceptors.request.use(async (config) => {
       while (gate.closed) await wait();
+      if (gate.drop && config.method === 'post') throw (gate.dropped++, Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }));
       return config;
     });
     conn._axiosInst.interceptors.response.use(async (response) => {
@@ -215,6 +216,167 @@ describe('changes around the restarts of a hub', { skip, timeout: 400000 }, () =
       await saved();
     }
     assert.ok(lost > 0, 'never lost');
+  });
+
+  it('pushed, taken out and added just before the hub is killed, and again while it is away: all there', async () => {
+    root.add_attr('pool', new Lst(Array.from({ length: 80 }, (_v, i) => 100 + i)));
+    root.add_attr('events', new Lst([1, 2, 3]));
+    assert.ok(await idle());
+    await saved();
+    let next = 0;
+    let lost = 0;
+    let sum = 0;
+    const wanted = [1, 2, 3];
+    const change = () => {
+      wanted.push(100 + next);
+      root.events.push(root.pool[next++]);
+      wanted.shift();
+      root.events.remove_ref(root.events[0]);
+      root.sum.add(5);
+      sum += 5;
+    };
+    for (let round = 0; round < 6; round++) {
+      change();
+      flush();
+      await sleep(5);
+      assert.ok(await idle());
+      await kill();
+      // round 0: nothing while it is away; 1: while it is away; 2: and while the models are loaded back
+      if (round % 3 > 0) change();
+      const onChange = FileSystem.onConnectionStateChange;
+      let changed = round % 3 < 2;
+      FileSystem.onConnectionStateChange = (status) => {
+        if (status.state !== 'resyncing' || changed) return;
+        changed = true;
+        setTimeout(() => (change(), flush()), round);
+      };
+      const { sessionsOpened } = conn.getConnectionStatus();
+      gate.closed = true;
+      await hub.start();
+      if (!(await list(root.events)).includes(100 + next - (round % 3 > 0 ? 2 : 1))) lost++;
+      open();
+      assert.ok(await until(() => conn.getConnectionStatus().sessionsOpened > sessionsOpened, 20000));
+      assert.ok(await idle());
+      await sleep(1000);
+      assert.ok(await idle());
+      FileSystem.onConnectionStateChange = onChange;
+      assert.ok(changed);
+      assert.deepEqual(await list(root.events), wanted, `round ${round}, on the hub`);
+      assert.deepEqual(root.events.get(), wanted, `round ${round}, in the program`);
+      assert.deepEqual([await values(root.sum), root.sum.get()], [[sum], sum], `round ${round}`);
+      await saved();
+    }
+    assert.ok(lost > 2, `lost ${lost} times`);
+  });
+
+  it('pushed just before the hub is killed, and while it is away; another program pushes before this one is back: all there', { skip: skipBefore('4.5.0') }, async () => {
+    root.add_attr('pool', new Lst(Array.from({ length: 20 }, (_v, i) => 100 + i)));
+    root.add_attr('events', new Lst([1, 2, 3]));
+    assert.ok(await idle());
+    await saved();
+    for (let n = 0; ; n += 2) {
+      assert.ok(n < 20, 'never lost');
+      root.events.push(root.pool[n]);
+      flush();
+      await sleep(5);
+      assert.ok(await idle());
+      const { sessionsOpened } = conn.getConnectionStatus();
+      gate.closed = true;
+      await kill();
+      root.events.push(root.pool[n + 1]);
+      await hub.start();
+      const lost = !(await list(root.events)).includes(100 + n);
+      await hub.change(`N 1 Val C 1 ${1000 + n} A ${root.events._server_id} 1 `);
+      open();
+      assert.ok(await until(() => conn.getConnectionStatus().sessionsOpened > sessionsOpened, 20000));
+      assert.ok(await idle());
+      await sleep(1000);
+      assert.ok(await idle());
+      const items = await list(root.events);
+      assert.deepEqual([100 + n, 101 + n, 1000 + n].filter((v) => !items.includes(v)), [], `the hub: ${items}`);
+      assert.equal(new Set(items).size, items.length, `twice: ${items}`);
+      assert.deepEqual(root.events.get(), items);
+      if (lost) return;
+      await saved();
+    }
+  });
+
+  it('changes made while the hub is away wait for its state: told as pending until they are on it', async () => {
+    root.add_attr('pool', new Lst([new Val(2), new Val(3)]));
+    assert.ok(await idle());
+    await saved();
+    root.list.push(root.pool[0]);
+    root.sum.add(5);
+    root.attrs.first.set(5);
+    flush();
+    assert.ok(await idle());
+    await kill();
+    root.list.push(root.pool[1]);
+    root.sum.add(6);
+    gate.holdAnswers = true;
+    await hub.start();
+    assert.ok(await until(() => state() === 'resyncing', 20000));
+    await sleep(300);
+    const pending = FileSystem.hasPendingChanges();
+    if (!(await list(root.list)).includes(3)) assert.equal(pending, true);
+    open();
+    assert.ok(await until(() => !FileSystem.hasPendingChanges(), 20000));
+    assert.deepEqual(await list(root.list), [1, 2, 3]);
+    assert.deepEqual(await values(root.attrs.first, root.sum), [5, 11]);
+  });
+
+  it('a push the hub did not answer, sent again to the restarted hub: over none of the changes of another program', { skip: skipBefore('4.5.0') }, async () => {
+    root.add_attr('pool', new Lst([new Val(2), new Val(3)]));
+    root.list.push(new Val(9));
+    assert.ok(await idle());
+    // (what was pushed in the last 10 s may have been lost by the hub: it would be pushed again)
+    await sleep(12000);
+    root.v.set(1);
+    assert.ok(await idle());
+    // the request leaves, and is lost on its way
+    gate.drop = true;
+    gate.dropped = 0;
+    root.list.push(root.pool[0]);
+    root.list.remove_ref(root.list[0]);
+    flush();
+    // (twice: it is in text the second time)
+    assert.ok(await until(() => gate.dropped > 1, 10000));
+    await kill();
+    await sleep(300);
+    const { sessionsOpened } = conn.getConnectionStatus();
+    gate.closed = true;
+    await hub.start();
+    await hub.change(`N 1 Val C 1 1000 A ${root.list._server_id} 1 X ${root.list._server_id} ${root.list[0]._server_id} `);
+    gate.drop = false;
+    open();
+    assert.ok(await until(() => conn.getConnectionStatus().sessionsOpened > sessionsOpened, 20000));
+    assert.ok(await idle());
+    await sleep(1000);
+    assert.ok(await idle());
+    assert.deepEqual((await list(root.list)).sort(), [1000, 2]);
+    assert.deepEqual(root.list.get().sort(), [1000, 2]);
+  });
+
+  it('a new item the hub lost with its last seconds: the others pushed since are there', async () => {
+    // (a model made in the last second before a kill is not made again; the hub ignores a whole push that names it)
+    for (let round = 0; ; round++) {
+      assert.ok(round < 5, 'never lost');
+      root.list.push(new Val(100 + round));
+      flush();
+      await sleep(5);
+      assert.ok(await idle());
+      await kill();
+      root.list.push(new Val(200 + round));
+      await hub.start();
+      assert.ok(await idle());
+      await sleep(1000);
+      assert.ok(await idle());
+      const items = await list(root.list);
+      assert.ok(items.includes(200 + round), `the hub: ${items}`);
+      assert.deepEqual(root.list.get(), items);
+      if (!items.includes(100 + round)) return;
+      await saved();
+    }
   });
 
   it('attributes, one taken out and one replaced while no hub answers, the one replaced having been so just before: both', async () => {

@@ -1,5 +1,6 @@
 import type { IConnectionStatus } from '../interfaces/IConnectionStatus';
 import type { Model } from '../Models/Model';
+import type { ListChange } from '../Models/Lst';
 import type { IFsData } from '../interfaces/IFsData';
 import { FileSystem } from './FileSystem';
 import { type HubAnswer } from './HubAnswer';
@@ -83,6 +84,10 @@ export declare class HubConnection {
     private commandsRefused;
     private readonly tracked;
     private readonly held;
+    /** the models held at the last new session (settled since, or not yet): see leaveOutLists */
+    private compared;
+    /** the requests carrying changes that left */
+    private batches;
     private settled;
     private pendingLoads;
     private deferring;
@@ -174,6 +179,16 @@ export declare class HubConnection {
      * @memberof HubConnection
      */
     sendQueuedData(changes?: IFsData): Promise<void>;
+    /** the request that carried these models is answered: the values of the pushes kept aside for them are applied, or dropped */
+    private answeredHere;
+    /** both talk to the same hub */
+    sameHub(other: HubConnection): boolean;
+    /** the other open connections of the program to this hub */
+    private sameHubConnections;
+    /** a change of the program the hub answered, with its number: the other connections to this hub are sent it back */
+    tellAnswered(id: number, order: number, model?: Model): void;
+    /** changes another connection to this hub sent wait to be sent again: the next ones go after them (_changes_takers) */
+    waitsForOther(): boolean;
     /**
      * Resolves with the next push of the hub, retrying for as long as needed.
      * @return {*}  {Promise<string>}
@@ -202,6 +217,15 @@ export declare class HubConnection {
     private sessionKnown;
     /** called by FileSystem.signal_change for every local change */
     onLocalChange(model: Model): void;
+    private changedWhileHeld;
+    /**
+     * called by a list before it changes, for a change made here: what is put in it and taken out of it
+     */
+    noteOwn(list: Model, change: ListChange): void;
+    /** a changed model that does not leave yet: it waits for the state of the hub (FileSystem._get_chan_data) */
+    waitsForHub(model: Model): boolean;
+    /** before an answer of the hub is applied: the state here of the models that wait for it */
+    private takeHeld;
     /**
      * the changes older than the replay window are forgotten, in one pass over the recent ones, at most every
      * FORGET_INTERVAL and only once the hub answered since the last pass (nothing got older than the window otherwise)
@@ -224,6 +248,8 @@ export declare class HubConnection {
      */
     onHubModels(ids: number[]): void;
     private applyResponse;
+    /** an answer of the hub put its state over a model changed here since: the local change comes back */
+    private restoreLocal;
     /** the local changes up to tick were answered: no answer of the hub can carry a state older than them anymore */
     private forgetAnswered;
     /** applied with a push: the models changed locally after tick get their local state back (undefined: none) */
@@ -252,9 +278,16 @@ export declare class HubConnection {
      * they are held instead until the hub sends its state, then settled (see
      * settle). The models changed while the hub did not answer are sent, as
      * they never reached it ; except the lists and the models with attributes,
-     * merged with the state of the hub.
+     * merged with the state of the hub, and the values add() changed: what was
+     * answered before is lost with them.
      */
     private holdRecentChanges;
+    /**
+     * The batch the hub did not answer goes again in the new session, in text: a list this program pushed in was written
+     * whole there, over what the other programs did in it since the hub restarted. The lists compared with the state of
+     * the hub (before this batch comes back, or since) are left out: settle makes the pushes and removes again
+     */
+    private leaveOutLists;
     /**
      * The hub sent its state of a held model :
      * - the same as the local one : nothing to do
@@ -264,9 +297,19 @@ export declare class HubConnection {
      *   the state of the hub, the newer one. A list gets back the items this
      *   program added and loses the ones it removed, the items the other
      *   programs added stay ; the same for the attributes of a model.
-     * A model changed again since it was held was sent with that change.
+     * A model changed again since it was held was sent with that change, or waits with it (Held.waits).
      */
     private settle;
+    /** what waits to be sent of a model is dropped: its whole state is compared with the one of the hub */
+    private dropWaiting;
+    /**
+     * The items the hub lost are pushed again and the ones taken out are taken out again, when that is what changed: the
+     * list written whole undid what the other programs changed in it since the hub sent it (after a restart they all
+     * write again at once). false: other changes (an order, an insertion).
+     * mine: the items of here when they are what is to be put back, undefined when others changed the list too (an item
+     * added goes after theirs, whatever its place was)
+     */
+    private sendDifference;
     /** see settle : the state to send, undefined to keep the one of the hub */
     private settledState;
     /** the held models the hub did not send : it lost them, they are sent again */

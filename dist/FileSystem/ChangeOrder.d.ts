@@ -26,6 +26,8 @@ export declare class ChangeOrder {
     constructor(queued: (model: Model) => boolean);
     /** a request leaves with these models (and those of the attempts it sends again) */
     sending(taken: Model[]): void;
+    /** the same for a request another connection of the program to the same hub sends */
+    alsoSending(taken: Model[]): void;
     /** the answer to a POST: the number of a change of this client */
     changeAnswered(id: number, order: number, model?: Model): void;
     /** a local change the hub has not answered yet: still queued, or in the request in flight */

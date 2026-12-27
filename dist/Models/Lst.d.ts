@@ -5,6 +5,19 @@ import type { SpinalFilterFunction } from '../interfaces/SpinalFilterFunction';
 import type { SpinalSortFunction } from '../interfaces/SpinalSortFunction';
 import { Model } from './Model';
 /**
+ * a change of the items of a list made here: a push (A), the remove of an item (X), or at an index (S: removed items go,
+ * items take their place)
+ */
+export type ListChange = {
+    op: 'A' | 'X';
+    item: Model;
+} | {
+    op: 'S';
+    index: number;
+    removed: number;
+    items: Model[];
+};
+/**
  * Bese representation of an Array
  * @export
  * @class Lst
@@ -31,6 +44,7 @@ export declare class Lst<T extends Model = any> extends Model {
         op: 'A' | 'X';
         item: Model;
         again?: boolean;
+        alone?: boolean;
     }[] | null;
     /** a list of this class is always written whole (a Directory: the hub keeps its names unique) */
     static _whole_lists_only: boolean;
@@ -98,7 +112,15 @@ export declare class Lst<T extends Model = any> extends Model {
     protected _unlink(item: Model, name: string): void;
     /** a push or a remove made here (not one the hub sends); again: the push of an item the list held already */
     private _merge_op;
-    /** another change made here: the whole list is written */
+    /**
+     * removed taken out and added put at the end, in one walk and one signal; sent as the removes and the pushes they are.
+     * No item twice, in the list nor in added (HubConnection.sendDifference: thousands of them after a restart; one by
+     * one, each remove moved the rest of the list)
+     * An item with an id may have been lost by the hub with the changes: it is pushed alone (the hub ignores a whole push
+     * when it does not have one of its items: those pushed with it were lost too)
+     */
+    _take_and_push(removed: T[], added: T[]): void;
+    /** another change made here (which one, when the items change): the whole list is written */
     private _merge_off;
     /**
      * @return {*}  {T}

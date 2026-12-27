@@ -32,6 +32,7 @@ import type {
 import type { SpinalLoadCallBack } from '../interfaces/SpinalLoadCallBack';
 import { ModelProcessManager } from '../ModelProcessManager';
 import type { Model } from '../Models/Model';
+import type { ListChange } from '../Models/Lst';
 import { ModelArrays } from '../Models/ModelArrays';
 import { NewAlertMsg } from '../Utils/DomHelper/NewAlertMsg';
 import { connectorVersion } from '../Utils/connectorVersion';
@@ -1254,6 +1255,7 @@ export class FileSystem {
         ? FileSystem._get_chan_data(resyncing ? Infinity : FileSystem.max_batch_size, writer)
         : undefined;
     for (const inst of takers) changes = inst._write_waiting_shares(changes);
+    for (const { inst, taker } of others) if (inst._has_waiting_shares()) changes = inst._write_waiting_shares(changes, taker);
     const map_prom = [];
     for (const k in FileSystem._insts) {
       const inst = FileSystem._insts[k];
@@ -1269,7 +1271,7 @@ export class FileSystem {
     FileSystem._sending_data = false;
     // a closed connection takes nothing anymore : without the check, a change left at close() was tried again every
     // few ms for ever (and kept a Node process alive)
-    if (FileSystem._objects_to_send.size !== 0 && !FileSystem._hubs_deferring() && FileSystem._hubs_open()) {
+    if ((FileSystem._some_to_send() || others.some(({ inst }) => inst._has_waiting_shares())) && !FileSystem._hubs_deferring() && FileSystem._hubs_open()) {
       this._send_chan();
     } else {
       SpinalEventEmitter.getInstance().emit(EventConnectorJS.SEND_RESPONSE_END);
@@ -2035,11 +2037,30 @@ export class FileSystem {
     if (out.w !== undefined && mark.w !== undefined) out.w.rollback(mark.w);
   }
 
+  /** called by a list before a change made here, after before_change: see HubConnection.noteOwn */
+  static _list_change(list: Model, change: ListChange): void {
+    if (list._server_id == null || FileSystem.replay_window <= 0) return;
+    for (const k in FileSystem._insts) FileSystem._insts[k]._hub?.noteOwn?.(list, change);
+  }
+
+  /** a changed model a connection keeps until the hub gave its state (HubConnection.waitsForHub) */
+  private static _waits_for_hub(model: Model): boolean {
+    for (const k in FileSystem._insts) if (FileSystem._insts[k]._hub?.waitsForHub?.(model)) return true;
+    return false;
+  }
+
+  /** changed models can leave now (the ones that wait for the state of the hub leave once it came) */
+  private static _some_to_send(): boolean {
+    for (const model of FileSystem._objects_to_send.values()) if (!FileSystem._waits_for_hub(model)) return true;
+    return false;
+  }
+
   private static _get_chan_data(budget: number, writer?: CommandWriter): IFsData {
     const out: IFsData = { cre: '', mod: '', budget, later: [], taken: [], registered: [], w: writer, deferred: [], depth: 0 };
     let nb_model = 0;
     for (const [id, model] of FileSystem._objects_to_send) {
       if (nb_model >= FileSystem.send_model_limit || FileSystem._written_size(out) >= budget) break;
+      if (FileSystem._waits_for_hub(model)) continue;
       nb_model++;
       FileSystem._objects_to_send.delete(id);
       // a stand-in of a model the hub has (see _stand_in): writing its empty state would empty the real model
@@ -2049,7 +2070,8 @@ export class FileSystem {
       try {
         model._get_fs_data(out);
         while (out.deferred.length > 0) out.deferred.pop()._get_fs_data(out);
-        if (FileSystem.replay_window > 0) {
+        // (not one the batch had no room for: its state is not one the hub had)
+        if (FileSystem.replay_window > 0 && out.later.indexOf(model, mark.later) < 0) {
           for (const k in FileSystem._insts) {
             const hub = FileSystem._insts[k]._hub;
             if (hub) hub.onWritten?.(model);

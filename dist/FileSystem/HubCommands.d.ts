@@ -29,6 +29,7 @@ export declare class CommandWriter {
     private jsonSize;
     private fallbacks;
     private jsonFallbacks;
+    private fallbackLists;
     /**
      * listOps: every hub taking the batch appends to a list and removes from it (A, X); addOp: adds to a value (I)
      * (SpinalHub 4.5.0, docs/feature-merge-ops.md)
@@ -66,8 +67,13 @@ export declare class CommandWriter {
      * "12abc"...) : the request goes in text, and the hub refuses it as before.
      */
     body(session: string, commands: string): Uint8Array | string | undefined;
-    /** the creations and changes in the text (cre + mod) : a batch to send again is text */
-    toText(): string;
+    /** the lists whose pushes and removes are in the batch as such (A, X) */
+    pushedLists(): number[];
+    /**
+     * the creations and changes in the text (cre + mod) : a batch to send again is text. without: the lists whose pushes
+     * and removes are left out (the others are written whole)
+     */
+    toText(without?: Set<number>): string;
 }
 /**
  * the commands a CommandWriter wrote, in the text; fallbacks: the whole values an A, X or I stands for, in order

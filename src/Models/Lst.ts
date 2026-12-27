@@ -33,6 +33,16 @@ import { Model } from './Model';
 import { ModelArrays } from './ModelArrays';
 
 /**
+ * a change of the items of a list made here: a push (A), the remove of an item (X), or at an index (S: removed items go,
+ * items take their place)
+ */
+export type ListChange =
+  | { op: 'A' | 'X'; item: Model }
+  | { op: 'S'; index: number; removed: number; items: Model[] };
+/** Lst.insert is moving the items after the place */
+let inserting = false;
+
+/**
  * The lists that hold one of their items more than once, with the number of times they hold each item (extra: the
  * holds past the first of each). Kept only while there is such an item. A list the hub sends again with its items
  * moved (another program removed the first one) holds each item twice for a moment, as they are put in place one by
@@ -65,7 +75,7 @@ export class Lst<T extends Model = any> extends Model {
    * the pushes and removes made here since the list was last written, sent as such to the hubs that take them
    * (SpinalHub 4.5.0, docs/feature-merge-ops.md); undefined: none; null: another change, the whole list is written
    */
-  public _merge_ops?: { op: 'A' | 'X'; item: Model; again?: boolean }[] | null;
+  public _merge_ops?: { op: 'A' | 'X'; item: Model; again?: boolean; alone?: boolean }[] | null;
   /** a list of this class is always written whole (a Directory: the hub keeps its names unique) */
   public static _whole_lists_only = false;
 
@@ -245,15 +255,54 @@ export class Lst<T extends Model = any> extends Model {
   }
 
   /** a push or a remove made here (not one the hub sends); again: the push of an item the list held already */
-  private _merge_op(op: 'A' | 'X', item: Model, again?: boolean): void {
-    if (!FileSystem._sig_server || this._merge_ops === null) return;
+  private _merge_op(op: 'A' | 'X', item: Model, again?: boolean, alone?: boolean): void {
+    if (!FileSystem._sig_server) return;
+    if (!inserting) FileSystem._list_change(this, { op, item });
+    if (this._merge_ops === null) return;
     if (this._merge_ops === undefined) this._merge_ops = [];
-    this._merge_ops.push(again ? { op, item, again } : { op, item });
+    this._merge_ops.push(again ? { op, item, again } : alone ? { op, item, alone } : { op, item });
   }
 
-  /** another change made here: the whole list is written */
-  private _merge_off(): void {
-    if (FileSystem._sig_server) this._merge_ops = null;
+  /**
+   * removed taken out and added put at the end, in one walk and one signal; sent as the removes and the pushes they are.
+   * No item twice, in the list nor in added (HubConnection.sendDifference: thousands of them after a restart; one by
+   * one, each remove moved the rest of the list)
+   * An item with an id may have been lost by the hub with the changes: it is pushed alone (the hub ignores a whole push
+   * when it does not have one of its items: those pushed with it were lost too)
+   */
+  public _take_and_push(removed: T[], added: T[]): void {
+    FileSystem.before_change(this);
+    if (removed.length > 0) {
+      const out = new Set<any>(removed);
+      const { length } = this;
+      let to = 0;
+      for (let i = 0; i < length; i++) {
+        const item = this[i];
+        if (out.has(item)) {
+          this._merge_op('X', item);
+          this.rem_attr(i.toString(10), false);
+        } else {
+          if (to !== i) this[to] = item;
+          to++;
+        }
+      }
+      for (let i = to; i < length; i++) delete this[i];
+      this.length = to;
+    }
+    for (const item of added as any[]) {
+      ModelArrays.addParent(item, this);
+      if (this._holds_twice === true) this._hold(item, false);
+      this[this.length++] = item;
+      this._merge_op('A', item, false, item._server_id > 0 && item._server_id % 4 === 0);
+    }
+    this._signal_change();
+  }
+
+  /** another change made here (which one, when the items change): the whole list is written */
+  private _merge_off(change?: ListChange): void {
+    if (!FileSystem._sig_server) return;
+    if (change !== undefined && !inserting) FileSystem._list_change(this, change);
+    this._merge_ops = null;
   }
 
   /**
@@ -265,7 +314,7 @@ export class Lst<T extends Model = any> extends Model {
     if (this.length <= 0) return;
     // before length changes
     FileSystem.before_change(this);
-    this._merge_off();
+    this._merge_off({ op: 'S', index: this.length - 1, removed: 1, items: [] });
     const res = this[--this.length];
     this.rem_attr(this.length.toString(10));
     return res;
@@ -298,7 +347,7 @@ export class Lst<T extends Model = any> extends Model {
     const again = ModelArrays.hasParent(value, this);
     if (!again) ModelArrays.addParent(value, this);
     if (again || this._holds_twice === true) this._hold(value, again);
-    this._merge_off();
+    this._merge_off({ op: 'S', index: 0, removed: 0, items: [value] });
 
     if (this.length) {
       for (let i = this.length - 1; i >= 0; i--) {
@@ -525,7 +574,7 @@ export class Lst<T extends Model = any> extends Model {
     n = Math.min(Math.trunc(Number(n)), length - index);
     if (!(index < length) || !(n > 0)) return;
     FileSystem.before_change(this);
-    this._merge_off();
+    this._merge_off({ op: 'S', index, removed: n, items: [] });
     for (let i = index; i < index + n; i++) this.rem_attr(i.toString(10));
     for (let i = index; i < length - n; i++) this[i] = this[i + n];
     for (let i = length - n; i < length; i++) delete this[i];
@@ -542,19 +591,32 @@ export class Lst<T extends Model = any> extends Model {
     index: number,
     lst: Lst<T> | T[] | ReturnType<T['get']>[]
   ): void {
-    const end = Math.max(this.length - index, 0);
-    const res = [];
-    for (let i = 0; i < end; i++) {
-      res.push(this.pop());
+    // (the items after the place leave the list and come back: no change of theirs)
+    const nested = inserting;
+    inserting = true;
+    let at: number;
+    try {
+      const end = Math.max(this.length - index, 0);
+      const res = [];
+      for (let i = 0; i < end; i++) {
+        res.push(this.pop());
+      }
+      res.reverse();
+      at = this.length;
+      for (let i = 0; i < lst.length; i++) {
+        // @ts-ignore
+        this.push(lst[i]);
+      }
+      for (let i = 0; i < res.length; i++) {
+        this.push(res[i]);
+      }
+    } finally {
+      inserting = nested;
     }
-    res.reverse();
-    for (let i = 0; i < lst.length; i++) {
-      // @ts-ignore
-      this.push(lst[i]);
-    }
-    for (let i = 0; i < res.length; i++) {
-      this.push(res[i]);
-    }
+    if (inserting || !FileSystem._sig_server) return;
+    const items: Model[] = [];
+    for (let i = at; i < at + lst.length && i < this.length; i++) items.push(this[i]);
+    FileSystem._list_change(this, { op: 'S', index: at, removed: 0, items });
   }
 
   /**
@@ -591,7 +653,7 @@ export class Lst<T extends Model = any> extends Model {
     const model: Model = ModelProcessManager.conv(instanceOfModel);
     // (an item replaced here is no push nor remove: the whole list is written. Called directly or by set_state it was
     // not noted: the pushes waiting left alone, and the new item never reached a hub taking the pushes as such)
-    this._merge_off();
+    this._merge_off({ op: 'S', index, removed: 1, items: [model] });
     const again = ModelArrays.hasParent(model, this);
     if (!again) ModelArrays.addParent(model, this);
     // (before model takes the place: old is counted in it)
@@ -776,12 +838,12 @@ export class Lst<T extends Model = any> extends Model {
   }
 
   /** the pushes and removes in commands, as they were made: the consecutive pushes in one, the consecutive removes in one */
-  private static _grouped(ops: { op: 'A' | 'X'; item: Model }[]): { op: 'A' | 'X'; items: Model[] }[] {
-    const groups: { op: 'A' | 'X'; items: Model[] }[] = [];
+  private static _grouped(ops: { op: 'A' | 'X'; item: Model; alone?: boolean }[]): { op: 'A' | 'X'; items: Model[] }[] {
+    const groups: { op: 'A' | 'X'; items: Model[]; alone?: boolean }[] = [];
     for (const o of ops) {
-      const last = groups[groups.length - 1];
-      if (last !== undefined && last.op === o.op) last.items.push(o.item);
-      else groups.push({ op: o.op, items: [o.item] });
+      const last = o.alone === true ? undefined : groups[groups.length - 1];
+      if (last !== undefined && last.op === o.op && last.alone !== true) last.items.push(o.item);
+      else groups.push({ op: o.op, items: [o.item], alone: o.alone });
     }
     return groups;
   }
@@ -790,12 +852,15 @@ export class Lst<T extends Model = any> extends Model {
    * the pushes and removes in commands: a remove of an item pushed since cancels that push, a remove of an item the
    * hub never had (no id) is dropped, the consecutive ones of the same kind go in one command
    */
-  private static _merged(ops: { op: 'A' | 'X'; item: Model }[]): { op: 'A' | 'X'; items: Model[] }[] {
-    const kept: { op: 'A' | 'X'; item: Model }[] = [];
+  private static _merged(ops: { op: 'A' | 'X'; item: Model; alone?: boolean }[]): { op: 'A' | 'X'; items: Model[] }[] {
+    const kept: { op: 'A' | 'X'; item: Model; alone?: boolean }[] = [];
+    // (the items pushed so far: the others are not looked for)
+    const items = new Set<Model>();
     for (const o of ops) {
-      if (o.op === 'X') {
+      if (o.op === 'A') items.add(o.item);
+      else {
         let pushed = -1;
-        for (let i = kept.length - 1; i >= 0 && pushed < 0; i--) if (kept[i].op === 'A' && kept[i].item === o.item) pushed = i;
+        for (let i = items.has(o.item) ? kept.length - 1 : -1; i >= 0 && pushed < 0; i--) if (kept[i].op === 'A' && kept[i].item === o.item) pushed = i;
         if (pushed >= 0) {
           kept.splice(pushed, 1);
           continue;
@@ -804,11 +869,11 @@ export class Lst<T extends Model = any> extends Model {
       }
       kept.push(o);
     }
-    const groups: { op: 'A' | 'X'; items: Model[] }[] = [];
+    const groups: { op: 'A' | 'X'; items: Model[]; alone?: boolean }[] = [];
     for (const o of kept) {
-      const last = groups[groups.length - 1];
-      if (last !== undefined && last.op === o.op) last.items.push(o.item);
-      else groups.push({ op: o.op, items: [o.item] });
+      const last = o.alone === true ? undefined : groups[groups.length - 1];
+      if (last !== undefined && last.op === o.op && last.alone !== true) last.items.push(o.item);
+      else groups.push({ op: o.op, items: [o.item], alone: o.alone });
     }
     return groups;
   }

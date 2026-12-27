@@ -12,9 +12,26 @@
   - a load answered by the hub whose data was to come by the long poll (4.4.0 and later) never settled when the hub
     died: it is asked again in the next session;
   - a value changed by a program that changes or creates more than 10,000 other models meanwhile could go back to an older
-    one in that program, until its next change (a push of the hub that came after the answer; hubs from 4.4.0 on).
+    one in that program, until its next change (a push of the hub that came after the answer; hubs from 4.4.0 on);
+  - with hubs that take pushes and `add()` as such (4.5.0 on): a push, a remove or an `add()` answered just before, when
+    the same list or value was changed again while the hub was away (what was changed since was sent, and hid the loss).
+    They are compared with the state of the hub now, and sent again together, as pushes and removes;
+  - with the same hubs, in a list that other programs change too: the request the hub did not answer was sent again with
+    the whole list, over what the others had done since the restart, and a list the hub had lost changes of was written
+    whole too. An item another program had pushed or taken out was put back by this one.
+  With the older hubs (4.2) a list is written whole, as before: of two programs that change one list around a restart,
+  the last one to write it wins.
+- **Not covered, as before**: a new model made in the last second before a kill is not made again (what was pushed with
+  it is); a value two programs `add()` to around a kill may count one twice or not at all; an item that another program
+  takes out of a list in the 10 s after this one pushed it, around a restart, may come back.
+- `FileSystem.hasPendingChanges()` is true too while changes wait for the state of the hub after a restart.
 - Tests: `test/restartKeep.test.js` (a real hub); `test/restartFuzz.js` (random changes through restarts, started by
   hand).
+- **Two connections of one program to one hub (same address): a push and an `add()` were done twice on the hub**, with no
+  restart: each connection wrote the same request. A model created then stopped the program ("Cannot set properties of
+  undefined (setting '_server_id')"). One connection per hub writes the changes now, and all of them get the pushes. Two
+  addresses of one hub (`localhost` and `127.0.0.1`, a gateway) are still two hubs for the program.
+- Tests: `test/twoConnections.test.js` (a real hub).
 - **A new connection (or the one left open) follows the models a closed connection loaded.** The models are kept in
   one table for the program, by server id. After `close()` (or a connection that gave up) and a new
   `spinalCore.connect` to the same hub, a model reached through a pointer (`File.load`, `Ptr.load`, `load_ptr`, so
