@@ -86,6 +86,29 @@ describe('the ledger of a connection', () => {
     assert.equal(ids.size, 0);
   });
 
+  it('the requests of a connection that closed: its list says nothing of the ones of another, and the other way round', () => {
+    const { sent: mine } = send({});
+    const other = new HubLedger();
+    ledger = [ledger, (ledger = other)][0];
+    other.supply(newTmp);
+    other.made(tmp + 1, 800);
+    const [marker, receipt] = [1500, 1504];
+    const { sent: theirs, text } = other.sending(what({}), newTmp);
+    /N (\d+) Val N (\d+) Val/.exec(text).slice(1).forEach((name, i) => other.made(Number(name), [marker, receipt][i]));
+    theirs.answered = true;
+    theirs.at = now;
+    ledger.adopt(other);
+    assert.deepEqual(ledger.sent, [mine, theirs]);
+    // the list asked is the one of the last request
+    assert.equal(ledger.asked(), 800);
+    const fates = new Map([[mine, 'made'], [theirs, 'made']]);
+    assert.equal(ledger.cutShort([marker], fates), false);
+    mine.marker = 1600;
+    assert.equal(ledger.cutShort([marker], fates), false, 'a request that writes another list');
+    theirs.marker = 1700;
+    assert.equal(ledger.cutShort([marker], fates), true);
+  });
+
   it('the hub killed while it wrote a round: told by the receipts and what the list names', () => {
     // the ids grow: marker, receipt
     const [first, second, third] = [send({}), send({}), send({})].map(({ sent }) => sent);
