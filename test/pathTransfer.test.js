@@ -297,6 +297,13 @@ describe('files of the Path models', { skip, timeout: 240000 }, () => {
     return p;
   }
 
+  /** what the hub has, once the 0 is there: the program has it first, the hub the last progress until it is sent */
+  async function remainingOnHub(p) {
+    let left;
+    for (const end = Date.now() + 5000; (left = await hub.value(p.remaining._server_id)) !== 0 && Date.now() < end; ) await sleep(50);
+    return left;
+  }
+
   /**
    * After a new session: waits for what the hub still has to send it. A hub before 4.4.0 gives the new session,
    * within its period of 500 ms, what the session before wrote last; it has no order of changes, so that state
@@ -350,7 +357,7 @@ describe('files of the Path models', { skip, timeout: 240000 }, () => {
   it('sends the file, the hub sets remaining to 0 for everyone', async () => {
     const data = bytes(300000);
     const p = await stored(data, 'plain.bin');
-    assert.equal(await hub.value(p.remaining._server_id), 0);
+    assert.equal(await remainingOnHub(p), 0);
     const raw = await hub.request('GET', `/sceen/_?u=${p._server_id}`, undefined, { 'X-Spinal-Session': String(conn._session_num) }); // a session: 4.5.0 needs one
     assert.equal(raw.status, 200);
     assert.ok(raw.body.equals(data));
@@ -440,7 +447,7 @@ describe('files of the Path models', { skip, timeout: 240000 }, () => {
     assert.equal(puts.length, 2, JSON.stringify(puts));
     const raw = await hub.request('GET', `/sceen/_?u=${p._server_id}`, undefined, { 'X-Spinal-Session': String(conn._session_num) }); // a session: 4.5.0 needs one
     assert.ok(raw.body.equals(data));
-    assert.equal(await hub.value(p.remaining._server_id), 0);
+    assert.equal(await remainingOnHub(p), 0);
   });
 
   it('sends the file again when the upload stalls', async () => {
