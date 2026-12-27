@@ -46,6 +46,13 @@
     whole list, over what the other programs had done in it since the restart;
   - an item pushed again after a restart, that the hub lost for good, took the others pushed with it away (the hub
     ignores a whole push that names a model it does not have);
+  - a list only this program changes could come back in another order after a restart, when an item was put at an index
+    more than 10 s before and the hub came back with a part of the last request: its own state was taken for the one
+    of another program;
+  - with receipts, a request the hub had written in part, or whole but without its receipt (it writes while it runs the
+    requests), was made again when it created no model: an `add()` counted twice, an item twice in a list, one taken out
+    that came back. The lists are compared with the state of the hub; a value too, when only this program adds to it (one
+    that several programs add to may still count one twice);
   - a value changed by a program that changes or creates more than 10,000 other models meanwhile could go back to an older
     one in that program, until its next change (a push of the hub that came after the answer; hubs from 4.4.0 on).
 - **One hub without receipts, as before**: a new model made in the last second before a kill is not made again (what was

@@ -142,6 +142,8 @@ interface Tracked {
   // a list: what this program put in it and took out of it since the base (see noteOwn). The base may be the state
   // after some of it (another program changed the list since): it is kept beside
   own?: OwnChanges;
+  // items of the base this program put in the list: the base has them at its end, not where they are (foldOwn)
+  unplaced?: Set<Model>;
   // a change of another program came from the hub in the window: the known states may differ by more than the changes
   // made here
   foreign?: boolean;
@@ -2034,7 +2036,9 @@ export class HubConnection {
       const lost = requests.filter((sent) => !sent.never && plan.fates.get(sent) === 'lost');
       if (lost.length === 0) return plan;
       await look([].concat(...lost.map(idsOfCreated)));
-      if (parts.there.size === 0 && during.size === 0) return plan;
+      // (a request that made no model leaves nothing but the values: read too, lostOf)
+      const adds = lost.some(({ wrote }) => wrote.some(({ model, added }) => added !== undefined && isOnHub(model)));
+      if (parts.there.size === 0 && during.size === 0 && !adds) return plan;
     }
     const addedTo = new Set<number>();
     for (const { wrote } of requests) for (const { model, added } of wrote) if (added !== undefined && isOnHub(model)) addedTo.add(model._server_id);
@@ -2253,7 +2257,9 @@ export class HubConnection {
       if (!entry.whole && entry.ops.length === 0 && entry.added !== 0 && model._added !== null) {
         model._added = (model._added || 0) + entry.added;
         FileSystem._objects_to_send.set(model.model_id, model);
-      } else if (!entry.whole && entry.ops.length > 0 && model._merge_ops !== null && !hasPlaces(model._merge_ops)) {
+      } else if (!entry.whole && entry.ops.length > 0 && model._merge_ops !== null && !hasPlaces(model._merge_ops) && !this.tracked.has(model)) {
+        // (one that is followed is compared: the hub may have written the list with a request whose receipt it lost. Made
+        // again, a push was there twice, and one taken out since cancelled the remove: the item stayed)
         model._merge_ops = entry.ops.concat(model._merge_ops || []);
         model._mb = undefined;
         FileSystem._objects_to_send.set(model.model_id, model);
@@ -3215,6 +3221,7 @@ function track(model: Model): Tracked {
 function setBase(tracked: Tracked, base: LocalState, baseFingerprint: Fingerprint): void {
   if (tracked.known === undefined && baseFingerprint !== tracked.baseFingerprint) tracked.known = [tracked.baseFingerprint];
   tracked.base = base;
+  tracked.unplaced = undefined;
   tracked.baseFingerprint = baseFingerprint;
   tracked.rebase = false;
   addKnown(tracked, baseFingerprint);
@@ -3233,7 +3240,13 @@ function isOwnState(tracked: Tracked, theirs: LocalState): boolean {
   const own = tracked.own;
   const base = tracked.base.items.filter((item) => own.last(item) === undefined);
   const rest = theirs.items.filter((item) => own.last(item) === undefined);
-  return base.length === rest.length && base.every((item, i) => item === rest[i]);
+  if (base.length !== rest.length) return false;
+  const { unplaced } = tracked;
+  if (unplaced === undefined) return base.every((item, i) => item === rest[i]);
+  // (the ones folded in the base are there, wherever; the others in their order)
+  const there = new Set(rest);
+  const placed = rest.filter((item) => !unplaced.has(item));
+  return base.every((item) => there.has(item)) && base.filter((item) => !unplaced.has(item)).every((item, i) => item === placed[i]);
 }
 
 function addKnown(tracked: Tracked, known: Fingerprint): void {
@@ -3299,8 +3312,18 @@ function foldOwn(tracked: Tracked, sure: (own: Own) => boolean): void {
   const known = own.take(sure);
   if (known.size === 0) return;
   const items = new Set(tracked.base.items);
-  known.forEach(({ out }, item) => (out ? items.delete(item) : items.add(item)));
+  const unplaced = tracked.unplaced || new Set<Model>();
+  known.forEach(({ out }, item) => {
+    if (out) {
+      items.delete(item);
+      unplaced.delete(item);
+    } else {
+      items.add(item);
+      unplaced.add(item);
+    }
+  });
   tracked.base = { kind: 'items', items: Array.from(items) };
+  tracked.unplaced = unplaced.size > 0 ? unplaced : undefined;
   if (own.size() === 0) tracked.own = undefined;
 }
 
@@ -3438,6 +3461,9 @@ export function brokenOff(sent: Pick<Sent, 'fresh' | 'created'>, parts: { there:
   return sent.fresh && !parts.during.has(sent) && sent.created.some((model) => !parts.there.has(model._server_id));
 }
 
+// that many additions in a row on the value the one before left: nobody else adds to it
+const ALONE = 4;
+
 /**
  * What was added to a value and the hub does not have: by the receipts. Not by the value alone: with another program
  * that adds as much, it is one of here by chance. It tells for
@@ -3445,13 +3471,21 @@ export function brokenOff(sent: Pick<Sent, 'fresh' | 'created'>, parts: { there:
  *   value is below what it gave;
  * - a hub killed between two blocks (cut), before the values: it can have receipts without the value, what gave more
  *   than it has is not there. With additions below 0 too, only when nobody else adds: the value is the one after one of them.
+ * - a value only this program adds to, for ALONE additions at least: the very one after one of them. The hub writes a value
+ *   as it is when it comes to it, with a request it is running, whose receipt is for the next round.
  * Without that proof, after requests in several blocks (large): the hub can have been killed among the last models, the
  * list of the ledger there and the value not. It is then the very one of here before the additions that are missing.
  */
 export function lostOf(all: Addition[], theirs: number | undefined, here: number, cut: boolean, large = false): number {
   const sum = (some: { added: number }[]): number => some.reduce((total, { added }) => total + added, 0);
   const grows = all.every(({ added }) => added > 0);
-  if (cut && !grows && all[all.length - 1].value === here && all.every(({ value, added }, i) => i === 0 || value - added === all[i - 1].value)) {
+  const alone = all[all.length - 1].value === here && all.every(({ value, added }, i) => i === 0 || value - added === all[i - 1].value);
+  if (!cut && !large && alone && all.length >= ALONE) {
+    let made = all.length - 1;
+    while (made > 0 && !all[made].made) made--;
+    if (all.slice(made).some(({ value }) => value === theirs)) return here - theirs;
+  }
+  if (cut && !grows && alone) {
     for (let i = all.length - 1; i >= 0; i--) if (all[i].value === theirs) return sum(all.slice(i + 1));
     if (theirs === all[0].value - all[0].added) return sum(all);
   }

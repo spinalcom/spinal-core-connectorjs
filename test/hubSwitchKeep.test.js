@@ -211,6 +211,39 @@ describe('each change through a change of writer', { skip, timeout: 900000 }, ()
       assert.deepEqual((await list()).sort((a, b) => a - b), expected.slice().sort((a, b) => a - b), `${how}, a remove`);
     }
   });
+  it('written by the hub without their receipt (it runs a request while it writes): a push, a remove and an add once each', async () => {
+    root.add_attr('solo', 0);
+    const [kept, dropped, gone] = [new Val(501), new Val(502), new Val(503)];
+    root.add_attr('pool', new Lst([kept, dropped, gone]));
+    root.list.push(gone);
+    await through(
+      'answered',
+      async () => {
+        for (let i = 0; i < 4; i++) {
+          root.solo.add(1);
+          flush();
+          assert.ok(await idle());
+        }
+        root.solo.add(5);
+        root.list.push(kept);
+        root.list.push(dropped);
+        root.list.remove(gone);
+      },
+      async () => {
+        // the receipt and the list of the ledger as they were before this request: they are for the next round
+        const [before, last] = conn._hub.ledger.sent.slice(-2);
+        assert.ok(last.receipt > 0 && before.marker > 0 && last.list > 0, JSON.stringify([before.marker, last.receipt, last.list]));
+        await pair.post(`C ${last.receipt} 0 C ${last.list} ${before.marker} `);
+        root.list.remove(dropped);
+      },
+      true
+    );
+    assert.equal(conn.getConnectionStatus().lastSwitch.lost, 1);
+    await both(root.solo, 9, 'the add');
+    const here = root.list.get();
+    assert.deepEqual([kept, dropped, gone].map((item) => here.filter((v) => v === item.get()).length), [1, 0, 0], `in the program: ${here}`);
+    assert.deepEqual(await list(), here, 'on the hub');
+  });
   it('models created in the last second, linked by an attribute: made again with their content', async () => {
     for (const how of ['lost', 'neither', 'unanswered']) {
       let made;

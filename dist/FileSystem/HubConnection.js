@@ -1983,7 +1983,9 @@ class HubConnection {
             if (lost.length === 0)
                 return plan;
             await look([].concat(...lost.map(idsOfCreated)));
-            if (parts.there.size === 0 && during.size === 0)
+            // (a request that made no model leaves nothing but the values: read too, lostOf)
+            const adds = lost.some(({ wrote }) => wrote.some(({ model, added }) => added !== undefined && isOnHub(model)));
+            if (parts.there.size === 0 && during.size === 0 && !adds)
                 return plan;
         }
         const addedTo = new Set();
@@ -2244,7 +2246,9 @@ class HubConnection {
                 model._added = (model._added || 0) + entry.added;
                 FileSystem_1.FileSystem._objects_to_send.set(model.model_id, model);
             }
-            else if (!entry.whole && entry.ops.length > 0 && model._merge_ops !== null && !hasPlaces(model._merge_ops)) {
+            else if (!entry.whole && entry.ops.length > 0 && model._merge_ops !== null && !hasPlaces(model._merge_ops) && !this.tracked.has(model)) {
+                // (one that is followed is compared: the hub may have written the list with a request whose receipt it lost. Made
+                // again, a push was there twice, and one taken out since cancelled the remove: the item stayed)
                 model._merge_ops = entry.ops.concat(model._merge_ops || []);
                 model._mb = undefined;
                 FileSystem_1.FileSystem._objects_to_send.set(model.model_id, model);
@@ -3214,6 +3218,7 @@ function setBase(tracked, base, baseFingerprint) {
     if (tracked.known === undefined && baseFingerprint !== tracked.baseFingerprint)
         tracked.known = [tracked.baseFingerprint];
     tracked.base = base;
+    tracked.unplaced = undefined;
     tracked.baseFingerprint = baseFingerprint;
     tracked.rebase = false;
     addKnown(tracked, baseFingerprint);
@@ -3231,7 +3236,15 @@ function isOwnState(tracked, theirs) {
     const own = tracked.own;
     const base = tracked.base.items.filter((item) => own.last(item) === undefined);
     const rest = theirs.items.filter((item) => own.last(item) === undefined);
-    return base.length === rest.length && base.every((item, i) => item === rest[i]);
+    if (base.length !== rest.length)
+        return false;
+    const { unplaced } = tracked;
+    if (unplaced === undefined)
+        return base.every((item, i) => item === rest[i]);
+    // (the ones folded in the base are there, wherever; the others in their order)
+    const there = new Set(rest);
+    const placed = rest.filter((item) => !unplaced.has(item));
+    return base.every((item) => there.has(item)) && base.filter((item) => !unplaced.has(item)).every((item, i) => item === placed[i]);
 }
 function addKnown(tracked, known) {
     const states = tracked.known;
@@ -3304,8 +3317,19 @@ function foldOwn(tracked, sure) {
     if (known.size === 0)
         return;
     const items = new Set(tracked.base.items);
-    known.forEach(({ out }, item) => (out ? items.delete(item) : items.add(item)));
+    const unplaced = tracked.unplaced || new Set();
+    known.forEach(({ out }, item) => {
+        if (out) {
+            items.delete(item);
+            unplaced.delete(item);
+        }
+        else {
+            items.add(item);
+            unplaced.add(item);
+        }
+    });
     tracked.base = { kind: 'items', items: Array.from(items) };
+    tracked.unplaced = unplaced.size > 0 ? unplaced : undefined;
     if (own.size() === 0)
         tracked.own = undefined;
 }
@@ -3447,6 +3471,8 @@ function isEmpty(model) {
 function brokenOff(sent, parts) {
     return sent.fresh && !parts.during.has(sent) && sent.created.some((model) => !parts.there.has(model._server_id));
 }
+// that many additions in a row on the value the one before left: nobody else adds to it
+const ALONE = 4;
 /**
  * What was added to a value and the hub does not have: by the receipts. Not by the value alone: with another program
  * that adds as much, it is one of here by chance. It tells for
@@ -3454,13 +3480,23 @@ function brokenOff(sent, parts) {
  *   value is below what it gave;
  * - a hub killed between two blocks (cut), before the values: it can have receipts without the value, what gave more
  *   than it has is not there. With additions below 0 too, only when nobody else adds: the value is the one after one of them.
+ * - a value only this program adds to, for ALONE additions at least: the very one after one of them. The hub writes a value
+ *   as it is when it comes to it, with a request it is running, whose receipt is for the next round.
  * Without that proof, after requests in several blocks (large): the hub can have been killed among the last models, the
  * list of the ledger there and the value not. It is then the very one of here before the additions that are missing.
  */
 function lostOf(all, theirs, here, cut, large = false) {
     const sum = (some) => some.reduce((total, { added }) => total + added, 0);
     const grows = all.every(({ added }) => added > 0);
-    if (cut && !grows && all[all.length - 1].value === here && all.every(({ value, added }, i) => i === 0 || value - added === all[i - 1].value)) {
+    const alone = all[all.length - 1].value === here && all.every(({ value, added }, i) => i === 0 || value - added === all[i - 1].value);
+    if (!cut && !large && alone && all.length >= ALONE) {
+        let made = all.length - 1;
+        while (made > 0 && !all[made].made)
+            made--;
+        if (all.slice(made).some(({ value }) => value === theirs))
+            return here - theirs;
+    }
+    if (cut && !grows && alone) {
         for (let i = all.length - 1; i >= 0; i--)
             if (all[i].value === theirs)
                 return sum(all.slice(i + 1));
