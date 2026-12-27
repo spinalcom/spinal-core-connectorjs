@@ -97,6 +97,14 @@ const SEVERAL_BLOCKS = 400;
 // the recent changes older than the replay window are forgotten at most every FORGET_INTERVAL ms
 const FORGET_INTERVAL = 1000;
 
+/** what a request added to a value: the value it gave here, whether the hub has its receipt, or some of its models only */
+interface Addition {
+  added: number;
+  value: number;
+  made: boolean;
+  inPart: boolean;
+}
+
 /** what became of the last requests on the hub that took over (readLedger) */
 interface Plan {
   fates: Map<Sent, Fate>;
@@ -2013,14 +2021,14 @@ export class HubConnection {
     let inPart = false;
     // what was added to a value, in order. Not compared whole: the value of here can be an older one for a moment, when
     // the long poll brings what an earlier request made
-    const additions = new Map<Model, { added: number; value: number; made: boolean }[]>();
-    const addsTo = (sent: Sent, isMade: boolean): Set<Model> => {
+    const additions = new Map<Model, Addition[]>();
+    const addsTo = (sent: Sent, isMade: boolean, isInPart = false): Set<Model> => {
       const values = new Set<Model>();
       for (const { model, added, value } of sent.wrote) {
         if (added === undefined) continue;
         values.add(model);
         const all = additions.get(model) || [];
-        all.push({ added, value, made: isMade });
+        all.push({ added, value, made: isMade, inPart: isInPart });
         additions.set(model, all);
       }
       return values;
@@ -2087,11 +2095,12 @@ export class HubConnection {
             })
           );
         }
+        let some = false;
         for (const model of sent.created) {
-          if (parts.there.has(model._server_id)) inPart = true;
+          if (parts.there.has(model._server_id)) some = inPart = true;
           else absent.push(model);
         }
-        const added = addsTo(sent, false);
+        const added = addsTo(sent, false, some);
         for (const model of sent.taken) if (!added.has(model)) written.set(model, { added: 0, ops: [], whole: true });
         continue;
       }
@@ -2110,7 +2119,7 @@ export class HubConnection {
     absent.forEach(createAgain);
     additions.forEach((all, model) => {
       if (known.has(model) || written.has(model) || !isOnHub(model)) return;
-      const lost = lostOf(all, parts.values.get(model._server_id));
+      const lost = lostOf(all, parts.values.get(model._server_id), (model as any).get() - ((model as any)._added || 0));
       if (lost !== 0) written.set(model, { added: lost, ops: [], whole: false });
     });
     // the ones it has since before what the same request put in them
@@ -3303,14 +3312,19 @@ function isEmpty(model: any): boolean {
 }
 
 /**
- * What was added to a value and the hub does not have, told by the value it has: the one after or before one of the
- * additions; another one (the other programs add too): by the receipts
+ * What was added to a value and the hub does not have. Nobody else adds to it: told by the value the hub has, the one
+ * after or before one of the additions. Other programs do: that value is one of here by chance as well, the receipts
+ * tell; the one of a request there in part without its receipt is taken as there unless the value is below it.
  */
-function lostOf(all: { added: number; value: number; made: boolean }[], theirs: number | undefined): number {
+function lostOf(all: Addition[], theirs: number | undefined, here: number): number {
   const sum = (some: { added: number }[]): number => some.reduce((total, { added }) => total + added, 0);
-  for (let i = all.length - 1; i >= 0; i--) if (all[i].value === theirs) return sum(all.slice(i + 1));
-  if (theirs === all[0].value - all[0].added) return sum(all);
-  return sum(all.filter(({ made }) => !made));
+  const alone = all[all.length - 1].value === here && all.every(({ value, added }, i) => i === 0 || value - added === all[i - 1].value);
+  if (alone) {
+    for (let i = all.length - 1; i >= 0; i--) if (all[i].value === theirs) return sum(all.slice(i + 1));
+    if (theirs === all[0].value - all[0].added) return sum(all);
+  }
+  const grows = all.every(({ added }) => added > 0);
+  return sum(all.filter(({ made, inPart, value }) => !made && !(inPart && grows && theirs >= value)));
 }
 
 /** a model the hub does not have: created again by what holds it. Gives the id it had, 0 a temporary one; undefined: no id */

@@ -1968,14 +1968,14 @@ class HubConnection {
         // what was added to a value, in order. Not compared whole: the value of here can be an older one for a moment, when
         // the long poll brings what an earlier request made
         const additions = new Map();
-        const addsTo = (sent, isMade) => {
+        const addsTo = (sent, isMade, isInPart = false) => {
             const values = new Set();
             for (const { model, added, value } of sent.wrote) {
                 if (added === undefined)
                     continue;
                 values.add(model);
                 const all = additions.get(model) || [];
-                all.push({ added, value, made: isMade });
+                all.push({ added, value, made: isMade, inPart: isInPart });
                 additions.set(model, all);
             }
             return values;
@@ -2049,13 +2049,14 @@ class HubConnection {
                             void FileSystem_1.FileSystem._tmp_id_to_real(tmp, ids[i]);
                     }));
                 }
+                let some = false;
                 for (const model of sent.created) {
                     if (parts.there.has(model._server_id))
-                        inPart = true;
+                        some = inPart = true;
                     else
                         absent.push(model);
                 }
-                const added = addsTo(sent, false);
+                const added = addsTo(sent, false, some);
                 for (const model of sent.taken)
                     if (!added.has(model))
                         written.set(model, { added: 0, ops: [], whole: true });
@@ -2082,7 +2083,7 @@ class HubConnection {
         additions.forEach((all, model) => {
             if (known.has(model) || written.has(model) || !isOnHub(model))
                 return;
-            const lost = lostOf(all, parts.values.get(model._server_id));
+            const lost = lostOf(all, parts.values.get(model._server_id), model.get() - (model._added || 0));
             if (lost !== 0)
                 written.set(model, { added: lost, ops: [], whole: false });
         });
@@ -3306,17 +3307,22 @@ function isEmpty(model) {
     return kind === 'value' && !model.get();
 }
 /**
- * What was added to a value and the hub does not have, told by the value it has: the one after or before one of the
- * additions; another one (the other programs add too): by the receipts
+ * What was added to a value and the hub does not have. Nobody else adds to it: told by the value the hub has, the one
+ * after or before one of the additions. Other programs do: that value is one of here by chance as well, the receipts
+ * tell; the one of a request there in part without its receipt is taken as there unless the value is below it.
  */
-function lostOf(all, theirs) {
+function lostOf(all, theirs, here) {
     const sum = (some) => some.reduce((total, { added }) => total + added, 0);
-    for (let i = all.length - 1; i >= 0; i--)
-        if (all[i].value === theirs)
-            return sum(all.slice(i + 1));
-    if (theirs === all[0].value - all[0].added)
-        return sum(all);
-    return sum(all.filter(({ made }) => !made));
+    const alone = all[all.length - 1].value === here && all.every(({ value, added }, i) => i === 0 || value - added === all[i - 1].value);
+    if (alone) {
+        for (let i = all.length - 1; i >= 0; i--)
+            if (all[i].value === theirs)
+                return sum(all.slice(i + 1));
+        if (theirs === all[0].value - all[0].added)
+            return sum(all);
+    }
+    const grows = all.every(({ added }) => added > 0);
+    return sum(all.filter(({ made, inPart, value }) => !made && !(inPart && grows && theirs >= value)));
 }
 /** a model the hub does not have: created again by what holds it. Gives the id it had, 0 a temporary one; undefined: no id */
 function uncreate(model) {

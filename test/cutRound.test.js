@@ -33,7 +33,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spawnSync } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const { spinalCore, FileSystem, Model, Lst } = require('..');
 const { Hub, skipBefore, sleep, until, freePort } = require('./realHub');
 
@@ -140,4 +140,39 @@ describe('a hub killed between two blocks of a round', { skip: skipBefore('4.8.0
       await comesBack({ v: 2, sum: 8, attrs: { first: 1, added: 5 }, list: count(0, 5 + items) });
     });
   }
+
+  it('another program adds to the same value, which ends by chance on one of here: what was lost is added, by the receipts', async () => {
+    const code = `const { spinalCore, FileSystem } = require(${JSON.stringify(path.join(__dirname, '..'))});
+      const conn = spinalCore.connect(${JSON.stringify(`http://168:${hub.password}@127.0.0.1:${hub.port}/`)});
+      spinalCore.load(conn, '/cut', (root) => {
+        process.stdin.on('data', (n) => { root.sum.add(Number(n)); FileSystem._have_model_changed_debounced.flush(); });
+        console.log('LOADED');
+      }, () => process.exit(3));`;
+    const other = spawn(process.execPath, ['-e', code], { stdio: ['pipe', 'pipe', 'ignore'] });
+    try {
+      let out = '';
+      other.stdout.on('data', (data) => (out += data));
+      assert.ok(await until(() => out.includes('LOADED'), 10000), 'the other program did not load');
+      // enough models for the hub to write them in several blocks
+      for (const id of count(5, 200)) root.list.push(new Model({ id, t: `t${id}` }));
+      root.sum.add(1);
+      flush();
+      assert.ok(await idle());
+      other.stdin.write('1');
+      assert.ok(await until(() => root.sum.get() === 3, 5000), `the sum: ${root.sum.get()}`);
+      // a request that never gets to the hub, and as much by the other program
+      gate.closed = true;
+      root.sum.add(3);
+      flush();
+      other.stdin.write('3');
+      await sleep(2500);
+      const ended = new Promise((resolve) => hub.proc.once('exit', resolve));
+      hub.proc.kill('SIGKILL');
+      await ended;
+      gate.closed = false;
+      await comesBack({ v: 1, sum: 9, attrs: { first: 1 }, list: count(0, 205) });
+    } finally {
+      other.kill('SIGKILL');
+    }
+  });
 });
