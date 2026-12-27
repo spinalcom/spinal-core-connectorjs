@@ -118,10 +118,6 @@ describe('the ledger of a connection', () => {
     for (const [what, all, theirs, cut, lost] of [
       ['the receipts tell', [add(1, 11, 'made'), add(2, 13, 'lost'), add(3, 16, 'lost')], 11, false, 5],
       ['the value of here by chance: another program added as much', [add(1, 11, 'made'), add(2, 13, 'lost')], 13, false, 2],
-      ['alone to add, the value written with a request whose receipt is not there', [add(1, 11, 'made'), add(2, 13, 'made'), add(3, 16, 'lost'), add(5, 21, 'lost')], 16, false, 5],
-      ['alone to add, all there but the receipts', [add(1, 11, 'made'), add(2, 13, 'made'), add(3, 16, 'lost'), add(5, 21, 'lost')], 21, false, 0],
-      ['alone to add, below 0 too, the first there', [add(1, 11, 'made'), add(2, 13, 'made'), add(-3, 10, 'lost'), add(5, 15, 'lost')], 10, false, 5],
-      ['not alone: the receipts', [add(1, 11, 'made'), add(2, 13, 'made'), add(3, 18, 'lost'), add(5, 23, 'lost')], 18, false, 8],
       ['there in part, the value has it', [add(1, 11, 'made'), add(2, 13, 'part')], 13, false, 0],
       ['there in part, with what another program added', [add(1, 11, 'made'), add(2, 13, 'part')], 15, false, 0],
       ['there in part, the value from before', [add(1, 11, 'made'), add(2, 13, 'part')], 11, false, 2],

@@ -575,8 +575,6 @@ export declare function brokenOff(sent: Pick<Sent, 'fresh' | 'created'>, parts: 
  *   value is below what it gave;
  * - a hub killed between two blocks (cut), before the values: it can have receipts without the value, what gave more
  *   than it has is not there. With additions below 0 too, only when nobody else adds: the value is the one after one of them.
- * - a value only this program adds to, for ALONE additions at least: the very one after one of them. The hub writes a value
- *   as it is when it comes to it, with a request it is running, whose receipt is for the next round.
  * Without that proof, after requests in several blocks (large): the hub can have been killed among the last models, the
  * list of the ledger there and the value not. It is then the very one of here before the additions that are missing.
  */

@@ -202,29 +202,27 @@ describe('each change through a change of writer', { skip, timeout: 900000 }, ()
       // taken out here, put back by another program (another model of the same value would not be the same item)
       const item = root.list[root.list.length - 1];
       const removed = await through(how, () => {
-        if (root.list.indexOf(item) < 0) return;
         root.list.remove(item);
-        expected.pop();
+        // (the hub had time to write it: put back, and taken out once more)
+        return () => root.list.push(item);
       }, how === 'unanswered' || how === 'answered' ? () => pair.post(`A ${root.list._server_id} ${item._server_id} `) : undefined);
       assert.ok(removed);
+      expected.pop();
       if (how === 'unanswered' || how === 'answered') expected.push(item.get());
       assert.deepEqual((await list()).sort((a, b) => a - b), expected.slice().sort((a, b) => a - b), `${how}, a remove`);
     }
   });
-  it('written by the hub without their receipt (it runs a request while it writes): a push, a remove and an add once each', async () => {
-    root.add_attr('solo', 0);
+  it('written by the hub without their receipt (it runs a request while it writes): a push and a remove once each', async () => {
     const [kept, dropped, gone] = [new Val(501), new Val(502), new Val(503)];
     root.add_attr('pool', new Lst([kept, dropped, gone]));
     root.list.push(gone);
     await through(
       'answered',
       async () => {
-        for (let i = 0; i < 4; i++) {
-          root.solo.add(1);
-          flush();
-          assert.ok(await idle());
-        }
-        root.solo.add(5);
+        // (a request before it, that the hub has with its receipt)
+        root.a.set(next++);
+        flush();
+        assert.ok(await idle());
         root.list.push(kept);
         root.list.push(dropped);
         root.list.remove(gone);
@@ -239,7 +237,6 @@ describe('each change through a change of writer', { skip, timeout: 900000 }, ()
       true
     );
     assert.equal(conn.getConnectionStatus().lastSwitch.lost, 1);
-    await both(root.solo, 9, 'the add');
     const here = root.list.get();
     assert.deepEqual([kept, dropped, gone].map((item) => here.filter((v) => v === item.get()).length), [1, 0, 0], `in the program: ${here}`);
     assert.deepEqual(await list(), here, 'on the hub');

@@ -1987,9 +1987,7 @@ class HubConnection {
             if (lost.length === 0)
                 return plan;
             await look([].concat(...lost.map(idsOfCreated)));
-            // (a request that made no model leaves nothing but the values: read too, lostOf)
-            const adds = lost.some(({ wrote }) => wrote.some(({ model, added }) => added !== undefined && isOnHub(model)));
-            if (parts.there.size === 0 && during.size === 0 && !adds)
+            if (parts.there.size === 0 && during.size === 0)
                 return plan;
         }
         const addedTo = new Set();
@@ -3475,8 +3473,6 @@ function isEmpty(model) {
 function brokenOff(sent, parts) {
     return sent.fresh && !parts.during.has(sent) && sent.created.some((model) => !parts.there.has(model._server_id));
 }
-// that many additions in a row on the value the one before left: nobody else adds to it
-const ALONE = 4;
 /**
  * What was added to a value and the hub does not have: by the receipts. Not by the value alone: with another program
  * that adds as much, it is one of here by chance. It tells for
@@ -3484,23 +3480,13 @@ const ALONE = 4;
  *   value is below what it gave;
  * - a hub killed between two blocks (cut), before the values: it can have receipts without the value, what gave more
  *   than it has is not there. With additions below 0 too, only when nobody else adds: the value is the one after one of them.
- * - a value only this program adds to, for ALONE additions at least: the very one after one of them. The hub writes a value
- *   as it is when it comes to it, with a request it is running, whose receipt is for the next round.
  * Without that proof, after requests in several blocks (large): the hub can have been killed among the last models, the
  * list of the ledger there and the value not. It is then the very one of here before the additions that are missing.
  */
 function lostOf(all, theirs, here, cut, large = false) {
     const sum = (some) => some.reduce((total, { added }) => total + added, 0);
     const grows = all.every(({ added }) => added > 0);
-    const alone = all[all.length - 1].value === here && all.every(({ value, added }, i) => i === 0 || value - added === all[i - 1].value);
-    if (!cut && !large && alone && all.length >= ALONE) {
-        let made = all.length - 1;
-        while (made > 0 && !all[made].made)
-            made--;
-        if (all.slice(made).some(({ value }) => value === theirs))
-            return here - theirs;
-    }
-    if (cut && !grows && alone) {
+    if (cut && !grows && all[all.length - 1].value === here && all.every(({ value, added }, i) => i === 0 || value - added === all[i - 1].value)) {
         for (let i = all.length - 1; i >= 0; i--)
             if (all[i].value === theirs)
                 return sum(all.slice(i + 1));
