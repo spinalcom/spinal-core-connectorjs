@@ -34,7 +34,7 @@ const { execFile } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spinalCore, FileSystem, Model, Ptr, HubRefusedError } = require('..');
+const { spinalCore, FileSystem, Model, Lst, Ptr, HubRefusedError } = require('..');
 const { HubPair, ask, skip } = require('./hubPair');
 const { sleep, until } = require('./realHub');
 
@@ -181,6 +181,33 @@ describe('an account with limited rights', { skip, timeout: 300000 }, () => {
     await sleep(500);
     assert.deepEqual(await admin(`const m = await load('/shared/a/mine'); const d = await new Promise((ok) => m.deep.load(ok)); return [m.value.get(), d.inside.get()];`), [23, 9]);
     await assert.rejects(within(conn.load('/shared/b'), 5000, 'load'), HubRefusedError);
+    from.start();
+  });
+
+  it('many models made by a limited account, the writer killed: there once (it is not given them by the new session)', async () => {
+    await pair.inStep();
+    conn = spinalCore.connect(pair.hubs.map(limited));
+    const mine = await new Promise((resolve, reject) => spinalCore.load(conn, '/shared/a/mine', resolve, reject));
+    if (mine.many) mine.rem_attr('many');
+    mine.add_attr('many', new Lst());
+    const still = () => until(() => !FileSystem.hasPendingChanges() && !FileSystem._sending_data, 10000);
+    assert.ok(await still());
+    for (let i = 0; i < 200; i++) mine.many.push(new Model({ id: i, t: `t${i}` }));
+    assert.ok(await still());
+    // still in the ledger, and old enough to be on every hub
+    await sleep(3200);
+    mine.value.set(30);
+    assert.ok(await still());
+    const before = conn.getConnectionStatus();
+    const { from } = await pair.killWriter();
+    assert.ok(await until(() => conn.getConnectionStatus().switches > before.switches, 15000));
+    assert.ok(await connected());
+    assert.ok(await still());
+    await sleep(500);
+    assert.equal(conn.getConnectionStatus().lastSwitch.created, 0, 'models created again');
+    const wanted = Array.from({ length: 200 }, (_v, i) => i);
+    assert.deepEqual(mine.many.get().map((item) => item.id), wanted);
+    assert.deepEqual(await admin(`const m = await load('/shared/a/mine'); return m.many.get().map((item) => item.id);`), wanted);
     from.start();
   });
 });

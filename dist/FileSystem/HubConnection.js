@@ -1867,6 +1867,9 @@ class HubConnection {
             told.readable = seen !== undefined && seen.values.has(id);
         }
         const plan = this.ledger.fates(told);
+        // (an account with limited rights is given none of the models an earlier session made: they would all look lost)
+        if (!told.readable)
+            return plan;
         this.idsOfUnanswered(plan, told.items);
         const parts = { there: new Set(), absent: new Set(), empty: new Set(), values: new Map() };
         const idsOfCreated = (sent) => (plan.ids.get(sent) || sent.created.map((model) => model._server_id)).filter((id) => id > 0 && id % 4 === 0);

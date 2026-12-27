@@ -1927,6 +1927,8 @@ export class HubConnection {
       told.readable = seen !== undefined && seen.values.has(id);
     }
     const plan: Plan = this.ledger.fates(told);
+    // (an account with limited rights is given none of the models an earlier session made: they would all look lost)
+    if (!told.readable) return plan;
     this.idsOfUnanswered(plan, told.items);
     const parts = { there: new Set<number>(), absent: new Set<number>(), empty: new Set<number>(), values: new Map<number, number>() };
     const idsOfCreated = (sent: Sent): number[] =>
