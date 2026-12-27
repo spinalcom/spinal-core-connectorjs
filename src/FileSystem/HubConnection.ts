@@ -1469,6 +1469,10 @@ export class HubConnection {
     // now. A hub that cannot be asked gets the state of here again, as before
     const askAgain = !FileSystem._objects_to_send.has(model.model_id);
     if (askAgain && !this.fs._hub_has('list-delta')) {
+      // the hub has these changes: nothing is sent. The whole list undid what the others changed in it since
+      if (state.kind === 'items' && FileSystem.merge_ops && this.fs._hub_has('list-ops') && this.tracked.get(model)?.base.kind === 'items') {
+        return this.putBack(model, state);
+      }
       if (state.kind === 'items' && fingerprintOf(model) !== fingerprint(state)) {
         // (written whole: the hub has the items, pushed once more they were twice in the list, 4.5.0 to 4.6.14)
         (model as any)._merge_ops = null;

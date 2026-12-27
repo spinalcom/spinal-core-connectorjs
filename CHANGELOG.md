@@ -44,6 +44,8 @@
   - with the hubs that take pushes but not the changes at an index (4.5.0 to 4.6.14), an item pushed while the models
     are loaded back, and answered, was twice in the list; and the request the hub did not answer was sent again with the
     whole list, over what the other programs had done in it since the restart;
+  - with the same hubs, an older state of a list that came after a push of this program was answered made it write the whole
+    list, over what the others had done in it;
   - an item pushed again after a restart, that the hub lost for good, took the others pushed with it away (the hub
     ignores a whole push that names a model it does not have);
   - a list only this program changes could come back in another order after a restart, when an item was put at an index
