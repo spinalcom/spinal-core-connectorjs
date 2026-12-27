@@ -577,5 +577,13 @@ describe('files of the Path models', { skip, timeout: 240000 }, () => {
 function filesWith(dir, data) {
   const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) =>
     e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]);
-  return walk(dir).filter((f) => fs.statSync(f).size === data.length && fs.readFileSync(f).equals(data));
+  return walk(dir).filter((f) => {
+    try {
+      return fs.statSync(f).size === data.length && fs.readFileSync(f).equals(data);
+    } catch (error) {
+      // (the hub renames dump.db.tmp meanwhile)
+      if (error.code === 'ENOENT') return false;
+      throw error;
+    }
+  });
 }
