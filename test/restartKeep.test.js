@@ -218,6 +218,62 @@ describe('changes around the restarts of a hub', { skip, timeout: 400000 }, () =
     assert.ok(lost > 0, 'never lost');
   });
 
+  it('an item moved, lost by a hub that comes back with a part of the push before it; another inserted long before: in order', { skip: skipBefore('4.6.0') }, async () => {
+    const before = FileSystem.replay_window;
+    FileSystem.replay_window = 3000;
+    try {
+      root.add_attr('places', new Lst([1, 2, 3, 4]));
+      root.add_attr('pool', new Lst([100]));
+      assert.ok(await idle());
+      // (in the window all along: its first changes are older than it, the hub has them for sure)
+      root.places.push(new Val(5));
+      root.places.insert(1, [root.pool[0]]);
+      for (let i = 6; i < 11; i++) {
+        await sleep(1000);
+        root.places.push(new Val(i));
+        flush();
+        assert.ok(await idle());
+      }
+      root.places.push(new Val(11));
+      root.places.push(new Val(12));
+      flush();
+      assert.ok(await idle());
+      await sleep(2500);
+      let wanted;
+      for (let turn = 0; ; turn++) {
+        const saved = root.places.get();
+        const moved = root.places[4];
+        root.places.splice(4, 1);
+        root.places.insert(0, [moved]);
+        flush();
+        await sleep(8);
+        assert.ok(await idle());
+        wanted = root.places.get();
+        await kill();
+        gate.closed = true;
+        await hub.start();
+        const there = await list(root.places);
+        if (there.join() === saved.join()) break;
+        // (a round of the hub ran before the kill: it has the move)
+        assert.ok(turn < 6, 'the move was never lost');
+        open();
+        assert.ok(await idle());
+        await sleep(2500);
+      }
+      await hub.change(`X ${root.places._server_id} ${root.places[12]._server_id} `);
+      const { sessionsOpened } = conn.getConnectionStatus();
+      open();
+      assert.ok(await until(() => conn.getConnectionStatus().sessionsOpened > sessionsOpened, 20000));
+      assert.ok(await idle());
+      await sleep(1000);
+      assert.ok(await idle());
+      assert.deepEqual(root.places.get(), wanted, 'in the program');
+      assert.deepEqual(await list(root.places), wanted, 'on the hub');
+    } finally {
+      FileSystem.replay_window = before;
+    }
+  });
+
   it('pushed, taken out and added just before the hub is killed, and again while it is away: all there', async () => {
     root.add_attr('pool', new Lst(Array.from({ length: 80 }, (_v, i) => 100 + i)));
     root.add_attr('events', new Lst([1, 2, 3]));

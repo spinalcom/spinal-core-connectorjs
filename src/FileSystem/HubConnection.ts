@@ -91,6 +91,8 @@ interface Tracked {
   // a list: what this program put in it and took out of it since the base (see noteOwn). The base may be the state
   // after some of it (another program changed the list since): it is kept beside
   own?: OwnChanges;
+  // items of the base this program put in the list: the base has them at its end, not where they are (foldOwn)
+  unplaced?: Set<Model>;
   // a change of another program came from the hub in the window: the known states may differ by more than the changes
   // made here
   foreign?: boolean;
@@ -2087,6 +2089,7 @@ function track(model: Model): Tracked {
 function setBase(tracked: Tracked, base: LocalState, baseFingerprint: Fingerprint): void {
   if (tracked.known === undefined && baseFingerprint !== tracked.baseFingerprint) tracked.known = [tracked.baseFingerprint];
   tracked.base = base;
+  tracked.unplaced = undefined;
   tracked.baseFingerprint = baseFingerprint;
   tracked.rebase = false;
   addKnown(tracked, baseFingerprint);
@@ -2105,7 +2108,13 @@ function isOwnState(tracked: Tracked, theirs: LocalState): boolean {
   const own = tracked.own;
   const base = tracked.base.items.filter((item) => own.last(item) === undefined);
   const rest = theirs.items.filter((item) => own.last(item) === undefined);
-  return base.length === rest.length && base.every((item, i) => item === rest[i]);
+  if (base.length !== rest.length) return false;
+  const { unplaced } = tracked;
+  if (unplaced === undefined) return base.every((item, i) => item === rest[i]);
+  // (the ones folded in the base are there, wherever; the others in their order)
+  const there = new Set(rest);
+  const placed = rest.filter((item) => !unplaced.has(item));
+  return base.every((item) => there.has(item)) && base.filter((item) => !unplaced.has(item)).every((item, i) => item === placed[i]);
 }
 
 function addKnown(tracked: Tracked, known: Fingerprint): void {
@@ -2198,8 +2207,18 @@ function foldOwn(tracked: Tracked, sure: (own: Own) => boolean): void {
   const known = own.take(sure);
   if (known.size === 0) return;
   const items = new Set(tracked.base.items);
-  known.forEach(({ out }, item) => (out ? items.delete(item) : items.add(item)));
+  const unplaced = tracked.unplaced || new Set<Model>();
+  known.forEach(({ out }, item) => {
+    if (out) {
+      items.delete(item);
+      unplaced.delete(item);
+    } else {
+      items.add(item);
+      unplaced.add(item);
+    }
+  });
   tracked.base = { kind: 'items', items: Array.from(items) };
+  tracked.unplaced = unplaced.size > 0 ? unplaced : undefined;
   if (own.size() === 0) tracked.own = undefined;
 }
 
