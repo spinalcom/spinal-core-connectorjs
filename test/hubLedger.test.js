@@ -276,6 +276,40 @@ describe('the ledger on a hub that collects its garbage', { skip: skipBefore('4.
     }
   });
 
+  it('what is known to be on the hub is forgotten as the program goes on', async (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'spinal-ledger-'));
+    const hub = new Hub(dir, await freePort(), await freePort());
+    const { receipts, replay_window } = FileSystem;
+    let conn;
+    t.after(async () => {
+      Object.assign(FileSystem, { receipts, replay_window });
+      if (conn) conn.close();
+      await hub.stop();
+      fs.rmSync(dir, { recursive: true, force: true });
+    });
+    await hub.start();
+    FileSystem.receipts = 'always';
+    FileSystem.replay_window = 1000;
+    conn = spinalCore.connect(`http://168:${hub.password}@127.0.0.1:${hub.port}/`);
+    const root = new Model({ v: 0 });
+    await new Promise((resolve, reject) => spinalCore.store(conn, root, '/ledger', resolve, reject));
+    const { ledger } = conn._hub;
+    let most = 0;
+    let requests = 0;
+    for (const end = Date.now() + 5000; Date.now() < end; requests++) {
+      root.v.add(1);
+      FileSystem._have_model_changed_debounced.flush();
+      FileSystem._send_data_to_hub_debounced.flush();
+      await sleep(20);
+      while (FileSystem.hasPendingChanges() || FileSystem._sending_data) await sleep(1);
+      const old = ledger.sent.filter((sent) => sent.answered && sent.at < Date.now() - 2500);
+      most = Math.max(most, old.length);
+    }
+    assert.ok(requests > 50, `${requests} requests`);
+    assert.equal(most, 0, 'requests answered long before that are still kept');
+    assert.ok(ledger.past > 0);
+  });
+
   it('the receipts that serve are there after several collections', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'spinal-ledger-'));
     const hub = new Hub(dir, await freePort(), await freePort());
