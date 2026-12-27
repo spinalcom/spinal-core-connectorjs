@@ -257,7 +257,9 @@ describe('a long poll or an opening request on a connection that died silently',
       let root;
       spinalCore.load(conn, '/__users__/admin/stuck-poll').then((r) => (root = r), () => {});
       assert.ok(await until(() => root !== undefined, 15000), 'the program loaded its model');
+      // (the changes leave by one of the connections to the hub, another one here: this one asks something else)
       root.value.set(root.value.get() + 10);
+      spinalCore.load(conn, '/__users__/admin').then(() => {}, () => {});
       await sleep(1500);
       assert.ok(configs.length >= 2, `${configs.length} POSTs`);
       assert.deepEqual(configs.filter((c) => typeof c.onUploadProgress === 'function').length, 0);

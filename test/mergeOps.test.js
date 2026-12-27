@@ -62,6 +62,46 @@ describe('merge ops, in the connector', () => {
     assert.equal(l._merge_ops, undefined);
   });
 
+  it('many items taken out and pushed at once: as one by one, in one signal, each push in its command, and without standing still', () => {
+    let seed = 7;
+    const rnd = (n) => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) >> 8) % n;
+    for (let round = 0; round < 50; round++) {
+      const items = Array.from({ length: rnd(12) }, (_none, i) => known(new Str(`i${i}`)));
+      const l = known(new Lst(items));
+      const same = known(new Lst(items));
+      l._merge_ops = same._merge_ops = undefined;
+      const removed = items.filter(() => rnd(2) === 0);
+      const added = Array.from({ length: rnd(5) + 1 }, (_none, i) => known(new Str(`a${i}`)));
+      let signals = 0;
+      const signal = l._signal_change;
+      l._signal_change = (...args) => (signals++, signal.apply(l, args));
+      l._take_and_push(removed, added);
+      for (const item of removed) same.remove_ref(item);
+      for (const item of added) same.push(item);
+      const state = (list) => [Array.from(list), list.length, list._merge_ops.map(({ op, item }) => [op, item])];
+      assert.deepEqual(state(l), state(same));
+      assert.equal(l[l.length], undefined);
+      assert.equal(signals, 1);
+      const parents = (item) => [].concat(item._par || []);
+      assert.ok(removed.every((item) => !parents(item).includes(l)) && added.every((item) => parents(item).includes(l)));
+      const text = (list) => written(list).sent.split(String(list._server_id)).join('L');
+      // (the hub ignores a whole push when it does not have one of its items, lost with its last seconds)
+      const alone = (sent) => sent.replace(/A L (\S+) /g, (_all, ids) => ids.split(',').map((id) => `A L ${id} `).join(''));
+      const sent = text(l);
+      assert.equal(sent, alone(text(same)));
+      assert.equal(sent, alone(sent));
+    }
+    // (one by one, each remove moves the rest of the list)
+    const items = Array.from({ length: 60000 }, () => known(new Val(1)));
+    const l = known(new Lst(items));
+    l._merge_ops = undefined;
+    const at = Date.now();
+    l._take_and_push(items.filter((_item, i) => i % 2), Array.from({ length: 30000 }, () => known(new Val(2))));
+    written(l);
+    assert.equal(l.length, 60000);
+    assert.ok(Date.now() - at < 3000, `${Date.now() - at} ms`);
+  });
+
   it('a new item pushed then removed is not sent; another change writes the whole list', () => {
     const l = known(new Lst([new Str('a')]));
     l._merge_ops = undefined;
