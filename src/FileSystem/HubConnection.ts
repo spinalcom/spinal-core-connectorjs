@@ -974,7 +974,13 @@ export class HubConnection {
     if (state.kind === 'items' && Array.isArray(ops) && ops.length > 0 && FileSystem._objects_to_send.has(model.model_id)) {
       // the pushes and removes that wait to be sent, on the list of the hub. Made again as changes, an item was twice
       // in the list of the hub
-      const items: Model[] = Array.from(model as ArrayLike<Model>);
+      let items: Model[] = Array.from(model as ArrayLike<Model>);
+      const known = this.tracked.get(model);
+      // (a state of before what was sent since: with it, the ones that wait aside)
+      if (known !== undefined && lacksSent(known, state.items, items)) {
+        const waiting = new Set(ops.filter((change: any) => change.op === 'A').map((change: any) => change.item));
+        items = mergeItems((known.base as { items: Model[] }).items, known.own, state.items.filter((item) => !waiting.has(item)), items);
+      }
       for (const { op, item, again } of ops) {
         const at = items.indexOf(item);
         if (op === 'A') {
@@ -2202,6 +2208,17 @@ function mergedList(tracked: Tracked, base: Model[], mine: { kind: 'items'; item
   if (known && tracked.foreign !== true) return mine;
   const items = mergeItems(base, tracked.own, mine.items, theirs);
   return known && sameItems(items, mine.items) ? mine : { kind: 'items', items };
+}
+
+/** a list of the hub without something this program sent since: an item it put in is not there, one it took out is */
+function lacksSent(tracked: Tracked, mine: Model[], theirs: Model[]): boolean {
+  if (tracked.base.kind !== 'items' || tracked.own === undefined) return false;
+  const { sent } = tracked.own;
+  if (sent.size === 0) return false;
+  const inMine = new Set(mine);
+  const inTheirs = new Set(theirs);
+  for (const [item, { out }] of sent) if (inTheirs.has(item) === out && inMine.has(item) !== out) return true;
+  return false;
 }
 
 /** the same items, whatever their order */

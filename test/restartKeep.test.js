@@ -393,6 +393,46 @@ describe('changes around the restarts of a hub', { skip, timeout: 400000 }, () =
     assert.deepEqual(root.places.get(), [2, 3, 100, 101, 102], 'in the program');
   });
 
+  it('an older state of a list comes while a push waits: what this program pushed since stays in its list', { skip: skipBefore('4.5.0') }, async () => {
+    root.add_attr('places', new Lst([1, 2, 3]));
+    root.add_attr('pool', new Lst([100, 101, 102]));
+    assert.ok(await idle());
+    await saved();
+    const [first, sent, waits] = root.pool;
+    await kill();
+    root.places.push(first);
+    gate.holdAnswers = true;
+    await hub.start();
+    const has = async (item) => {
+      for (let i = 0; i < 400; i++) {
+        release();
+        if (state() === 'resyncing' && !FileSystem.hasPendingChanges() && (await list(root.places)).includes(item.get())) return true;
+        await sleep(10);
+      }
+      return false;
+    };
+    assert.ok(await has(first));
+    root.places.push(sent);
+    flush();
+    assert.ok(await has(sent));
+    for (let i = 0; i < 10; i++) release(), await sleep(10);
+    assert.equal(state(), 'resyncing');
+    // it waits as the state of before the push comes with the long poll
+    root.places.push(waits);
+    open();
+    let missing = 0;
+    for (let i = 0; i < 500 && !(state() === 'connected' && !FileSystem.hasPendingChanges()); i++) {
+      if (!root.places.get().includes(101)) missing++;
+      await new Promise(setImmediate);
+    }
+    assert.equal(missing, 0, 'taken out of the list of the program for a while');
+    assert.ok(await idle());
+    await sleep(1000);
+    assert.ok(await idle());
+    assert.deepEqual(await list(root.places), [1, 2, 3, 100, 101, 102], 'on the hub');
+    assert.deepEqual(root.places.get(), [1, 2, 3, 100, 101, 102], 'in the program');
+  });
+
   it('changes made while the hub is away wait for its state: told as pending until they are on it', async () => {
     root.add_attr('pool', new Lst([new Val(2), new Val(3)]));
     assert.ok(await idle());
