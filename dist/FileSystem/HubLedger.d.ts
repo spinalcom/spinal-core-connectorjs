@@ -129,6 +129,8 @@ export declare class HubLedger {
     waiting(what: Pick<Sent, 'created' | 'bare' | 'taken' | 'wrote' | 'batch' | 'nodeOps' | 'commands' | 'partial'>): Sent;
     /** the hub refused the request: it did nothing, or it cannot be asked again */
     dropped(sent: Sent): void;
+    /** the requests of a connection to the same hub that closed: this one is asked about them */
+    adopt(other: HubLedger): void;
     /** the requests answered before that date are of no use anymore */
     forget(before: number): void;
     /** the last requests carried at least that many models */

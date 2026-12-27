@@ -28,6 +28,8 @@ export declare class ChangeOrder {
     sending(taken: Model[]): void;
     /** the same for a request another connection of the program to the same hub sends */
     alsoSending(taken: Model[]): void;
+    /** the answer of the request with these models will not come: the values kept aside for them are asked again */
+    notAnswered(taken: Model[]): void;
     /** the answer to a POST: the number of a change of this client */
     changeAnswered(id: number, order: number, model?: Model): void;
     /** a local change the hub has not answered yet: still queued, or in the request in flight */

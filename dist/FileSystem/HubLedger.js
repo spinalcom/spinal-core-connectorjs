@@ -190,6 +190,16 @@ class HubLedger {
                 this.coming.delete(tmp);
         });
     }
+    /** the requests of a connection to the same hub that closed: this one is asked about them */
+    adopt(other) {
+        if (other === this || other.sent.length === 0)
+            return;
+        for (const sent of other.sent)
+            if (this.sent.indexOf(sent) < 0)
+                this.sent.push(sent);
+        this.sent.sort((a, b) => a.at - b.at);
+        this.past = Math.max(this.past, other.past);
+    }
     /** the requests answered before that date are of no use anymore */
     forget(before) {
         let n = 0;
@@ -233,9 +243,11 @@ class HubLedger {
     cutShort(items, fates) {
         const last = items === undefined || items.length === 0 ? 0 : items[items.length - 1];
         let missing = false;
+        // (each connection has its list: the other ones say nothing of this one)
+        const list = this.asked();
         for (const sent of this.sent) {
             const fate = fates.get(sent);
-            if (fate === 'made' && sent.marker !== undefined && (missing || (sent.list !== undefined && sent.marker > last)))
+            if (fate === 'made' && sent.marker !== undefined && (missing || (sent.list !== undefined && sent.list === list && sent.marker > last)))
                 return true;
             if (fate === 'lost' && sent.answered)
                 missing = true;
@@ -252,10 +264,11 @@ class HubLedger {
             return out;
         const last = items[items.length - 1];
         let known = 0;
+        const list = this.asked();
         for (const sent of this.sent) {
             if (sent.answered)
                 known = Math.max(known, sent.marker || 0, ...sent.created.slice(-1).map((model) => model._server_id || 0));
-            if (sent.never || !sent.fresh || fates.get(sent) !== 'lost')
+            if (sent.never || !sent.fresh || sent.list !== list || fates.get(sent) !== 'lost')
                 continue;
             if (sent.answered ? sent.marker !== undefined && sent.marker <= last : last > known && items.length === sent.created.length + 1)
                 out.add(sent);
