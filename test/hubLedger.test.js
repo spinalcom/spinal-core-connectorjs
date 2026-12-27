@@ -246,10 +246,10 @@ describe('the ledger on a hub that collects its garbage', { skip: skipBefore('4.
       await idle();
       FileSystem.max_batch_size = 4000;
       conn._axiosInst.interceptors.request.use(async (config) => (config.method === 'post' ? sleep(150).then(() => config) : config));
-      const before = conn._hub.batches;
+      const before = conn._hub.constructor.batches;
       for (let n = 0; n < 4000; n++) root.list.push(new Model({ n }));
       await idle();
-      assert.ok(conn._hub.batches - before > 25, `${conn._hub.batches - before} requests`);
+      assert.ok(conn._hub.constructor.batches - before > 25, `${conn._hub.constructor.batches - before} requests`);
       assert.equal(root.list.length, 4000);
       // (a program of its own reads what the hub has)
       const read = `const { spinalCore } = require(${JSON.stringify(path.join(__dirname, '..'))});
