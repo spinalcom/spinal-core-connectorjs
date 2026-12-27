@@ -661,7 +661,7 @@ async function main(given) {
     }
     if (how === 'late') await sleep(rnd(700));
     const { sessionsOpened } = conn.getConnectionStatus();
-    const dense = rnd(4) === 0;
+    const dense = family.dense || rnd(4) === 0;
     const changing = async (steps, pause) => {
       for (; steps > 0; steps--) {
         step();
