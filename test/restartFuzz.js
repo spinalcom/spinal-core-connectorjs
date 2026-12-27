@@ -60,6 +60,7 @@ const FAMILIES = {
   blocks: { ops: 'big push insert remove move child sub a sum bigInsert'.split(' '), batch: 20000, most: 900 },
   nodes: { ops: 'kid kid kid unkid push insert a'.split(' '), nodes: true },
   others: { ops: 'a s sum sum spush spush sremove insert move child attr rem push'.split(' '), other: true },
+  crowd: { ops: 'big sum sum push spush sremove remove child a'.split(' '), batch: 20000, most: 900, other: true },
 };
 
 const canon = (x) => JSON.stringify(x, (k, v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort()) : v));
@@ -274,7 +275,12 @@ async function second() {
   };
   const steps = [
     () => root.b.set((did.b = ++n)),
-    () => (root[pooled ? 'sum2' : 'sum'].add(100), (did.sum += 100)),
+    // (as much as the program adds: the sum is one it had by chance)
+    () => {
+      const v = 1 + rnd(5);
+      root[pooled ? 'sum2' : 'sum'].add(v);
+      did.sum += v;
+    },
     () => {
       const item = pooled ? ready.pop() : new Model({ id: -++n, v: 0 });
       if (item === undefined) return;
