@@ -168,8 +168,10 @@ describe('each change through a change of writer', { skip, timeout: 900000 }, ()
     await both(root.a, next, 'a');
   });
   it('a value answered and lost, changed since by another program: the newer one stays', async () => {
-    await through('lost', () => root.a.set(++next), () => pair.post(`C ${root.a._server_id} 7 `));
-    await both(root.a, 7, 'a');
+    // (another value at each turn: put back to the one from before, it cannot be told from the change being lost)
+    let theirs = 6;
+    await through('lost', () => root.a.set(++next), () => pair.post(`C ${root.a._server_id} ${++theirs} `));
+    await both(root.a, theirs, 'a');
   });
   it('an add made and never answered: once; answered and lost, or neither: made again, on what the others added', async () => {
     let want = root.sum.get();
