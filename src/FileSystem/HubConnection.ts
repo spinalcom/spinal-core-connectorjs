@@ -35,6 +35,7 @@ import { FileSystem } from './FileSystem';
 import type { CommandWriter } from './HubCommands';
 import { readAnswer, type HubAnswer } from './HubAnswer';
 import { ChangeOrder } from './ChangeOrder';
+import { OwnChanges, type Own } from './OwnChanges';
 import { ResyncCheck } from './ResyncCheck';
 import { HUB_REFUSED } from './HubRefusedError';
 import { HubList, addressText, headerOf, notWriter, type HubAddress } from './HubList';
@@ -138,20 +139,12 @@ interface Tracked {
   // the fingerprint of the last state this program wrote to the hub (undefined: none written yet), and when (ms)
   written?: Fingerprint;
   writtenAt?: number;
-  // a list: what this program put in it and took out of it since the base, the oldest first (see noteOwn). The base
-  // may be the state after some of it (another program changed the list since): it is kept beside
-  own?: Own[];
+  // a list: what this program put in it and took out of it since the base (see noteOwn). The base may be the state
+  // after some of it (another program changed the list since): it is kept beside
+  own?: OwnChanges;
   // a change of another program came from the hub in the window: the known states may differ by more than the changes
   // made here
   foreign?: boolean;
-}
-/** an item this program put in a list, or took out of it */
-interface Own {
-  item: Model;
-  out: boolean;
-  /** when it was written in a request (ms), and which one (HubConnection.batches); 0: it waits */
-  written: number;
-  batch: number;
 }
 /** a model changed shortly before a restart: its state here, what add() added to it that never left */
 interface Held {
@@ -202,6 +195,8 @@ interface Unanswered {
   sent?: Sent;
   // the lists whose changes made on a version its text leaves out: written again, whole, if it is sent again
   lists?: any[];
+  // the request with changes it is (HubConnection.batches), 0: it carries none
+  number: number;
 }
 
 /**
@@ -972,6 +967,7 @@ export class HubConnection {
             tooLarge: false,
             nodeOps: changes && changes.nodeOps,
             sent: this.ledger.waiting(what),
+            number: what.batch,
           });
           FileSystem._send_data_to_hub_debounced();
           return;
@@ -1007,6 +1003,7 @@ export class HubConnection {
       taken: (resent ? resent.taken : []).concat(changes && changes.taken ? changes.taken : []),
       timeout: resent ? resent.timeout : FileSystem.send_timeout > 0 ? Math.max(FileSystem.send_timeout, this.sendTimeout) : 0,
       tooLarge: resent !== null && resent.tooLarge,
+      number: wrote ? this.batches : resent !== null ? resent.number : 0,
       request,
       loads,
       protectFrom,
@@ -1303,17 +1300,18 @@ export class HubConnection {
    * called by a list before it changes, for a change made here: what is put in it and taken out of it
    */
   noteOwn(list: Model, change: ListChange): void {
+    if (puttingBack) return;
     const tracked = this.tracked.get(list);
     if (tracked === undefined) return;
-    if (tracked.own === undefined) tracked.own = [];
+    if (tracked.own === undefined) tracked.own = new OwnChanges();
     const own = tracked.own;
     if (change.op === 'S') {
       for (let i = change.index; i < change.index + change.removed; i++) {
         const item = (list as any)[i];
-        if (item) own.push({ item, out: true, written: 0, batch: 0 });
+        if (item) own.note(item, true);
       }
-      for (const item of change.items) own.push({ item, out: false, written: 0, batch: 0 });
-    } else own.push({ item: change.item, out: change.op === 'X', written: 0, batch: 0 });
+      for (const item of change.items) own.note(item, false);
+    } else own.note(change.item, change.op === 'X');
   }
 
   /**
@@ -1335,7 +1333,7 @@ export class HubConnection {
       // still changed lately : kept, with its base
       if (this.recentChanges.has(model) || this.held.has(model)) {
         tracked.at = now;
-        if (tracked.own !== undefined && tracked.own.length > MAX_OWN) foldOwn(tracked, (own) => own.written > 0 && own.written < keepFrom);
+        if (tracked.own !== undefined && tracked.own.size() > MAX_OWN) foldOwn(tracked, (own) => own.at < keepFrom);
       } else this.tracked.delete(model);
     }
   }
@@ -1373,22 +1371,15 @@ export class HubConnection {
       const written = fingerprintOf(model);
       addKnown(tracked, written);
       tracked.written = written;
-      const now = (tracked.writtenAt = Date.now());
-      const own = tracked.own;
+      tracked.writtenAt = Date.now();
       // (the request being written: counted as it leaves, sendQueuedData)
-      for (let i = own === undefined ? -1 : own.length - 1; i >= 0 && own[i].written === 0; i--) {
-        own[i].written = now;
-        own[i].batch = this.batches + 1;
-      }
+      tracked.own?.leave(tracked.writtenAt, this.batches + 1);
     }
   }
 
   /** the hub refused the changes at an index of a list: they are written again, whole */
   onListRefused(list: Model): void {
-    const own = this.tracked.get(list)?.own;
-    for (let i = own === undefined ? -1 : own.length - 1; i >= 0 && (own[i].written === 0 || own[i].batch === this.batches); i--) {
-      own[i].written = own[i].batch = 0;
-    }
+    this.tracked.get(list)?.own?.lost(this.batches);
   }
 
   /** models changed shortly before a restart of the hub wait for its state */
@@ -1459,7 +1450,11 @@ export class HubConnection {
     // another program. The hub is asked for the model again (Z, any model the session follows): it has the change by
     // now. A hub that cannot be asked gets the state of here again, as before
     const askAgain = !FileSystem._objects_to_send.has(model.model_id);
-    if (askAgain && !this.fs._hub_has('list-delta')) return restoreState(model, state);
+    if (askAgain && !this.fs._hub_has('list-delta')) {
+      const own = this.tracked.get(model)?.own;
+      if (own !== undefined && state.kind === 'items') own.lostUnless(Array.from(model as ArrayLike<Model>));
+      return asPutBack(() => restoreState(model, state));
+    }
     const theirs = askAgain ? fingerprintOf(model) : undefined;
     this.putBack(model, state);
     if (askAgain && isOnHub(model) && theirs !== fingerprintOf(model)) this.fs.send(`Z ${model._server_id} `, true);
@@ -2150,6 +2145,7 @@ export class HubConnection {
         continue;
       }
       nodesLost.push(...sent.nodeOps);
+      for (const model of sent.taken) this.tracked.get(model)?.own?.lost(sent.batch);
       const some = parts !== undefined && (parts.during.has(sent) || (plan.ids.get(sent) || sent.created.map((model) => model._server_id)).some((id) => parts.there.has(id)));
       const added = parts !== undefined ? addsTo(sent, false, some && !brokenOff(sent, parts)) : undefined;
       if (parts !== undefined && (parts.compared || some)) {
@@ -2360,8 +2356,8 @@ export class HubConnection {
     // what this program put in a list or took out of it, that the hub has for sure (another program changed it since,
     // when the hub does not have it as it was left)
     const sure = only !== undefined
-      ? (own: Own): boolean => own.batch > 0 && own.batch <= madeBatch
-      : (own: Own): boolean => own.written > 0 && own.written < since;
+      ? (own: Own): boolean => own.batch <= madeBatch || own.at < this.droppedSessionAnsweredAt - SURELY_WRITTEN
+      : (own: Own): boolean => own.at < since;
     const hold = (model: any): void => {
       if (!isOnHub(model)) return;
       const waits = this.held.get(model);
@@ -2383,8 +2379,9 @@ export class HubConnection {
       // no local change since the hub sent its last one : the state of the hub
       if (tracked.rebase) rebase(tracked, model);
       if (tracked.own !== undefined) {
+        // (the request the hub did not answer goes again)
+        if (this.unanswered !== null) tracked.own.lost(this.unanswered.number);
         foldOwn(tracked, sure);
-        for (const own of tracked.own || []) own.written = own.batch = 0;
       }
       this.held.set(model, { state: snapshot(model), added: typeof model._added === 'number' ? model._added : 0 });
       this.dropWaiting(model);
@@ -2444,16 +2441,20 @@ export class HubConnection {
       // (changes of another program are in it: a second restart may bring back a state of before them, a known one)
       if (!known) tracked.foreign = true;
       setBase(tracked, theirs.kind === 'items' || theirs.kind === 'attributes' ? theirs : NO_BASE, theirFingerprint);
-      tracked.own = mine.kind === 'items' && theirs.kind === 'items' ? ownLeft(tracked.own, mine.items, theirs.items, this.batches) : undefined;
+      tracked.own = mine.kind === 'items' && theirs.kind === 'items' ? tracked.own?.compared(mine.items, theirs.items, this.batches) : undefined;
     }
     if (settled === undefined) {
       if (added !== 0) model.add(added);
       return;
     }
-    if (settled.kind === 'items' && this.sendDifference(model, settled.items, settled === mine ? settled.items : undefined, theirs)) return;
-    // written whole : the list operations of set_or_push would miss the items it replaces
-    if (settled.kind === 'items') (model as any)._merge_ops = null;
-    restoreState(model, settled);
+    // what is put back is no change of this program: what it did is noted already (own), the rest is what the others did
+    // or an item that only moved. Noted as its own, it was made again over them at the next restart
+    asPutBack(() => {
+      if (settled.kind === 'items' && this.sendDifference(model, settled.items, settled === mine ? settled.items : undefined, theirs)) return;
+      // written whole : the list operations of set_or_push would miss the items it replaces
+      if (settled.kind === 'items') (model as any)._merge_ops = null;
+      restoreState(model, settled);
+    });
   }
 
   /** what waits to be sent of a model is dropped: its whole state is compared with the one of the hub */
@@ -2525,6 +2526,7 @@ export class HubConnection {
       if (!isOnHub(model) || held.sent === true) return;
       // (whole: with what was changed before it was held)
       if (kindOf(model) === 'items') model._merge_ops = null;
+      this.tracked.get(model)?.own?.lost();
       FileSystem._objects_to_send.set(model.model_id, model);
       replayed++;
     });
@@ -3179,9 +3181,9 @@ function isKnown(tracked: Tracked, state: Fingerprint): boolean {
  */
 function isOwnState(tracked: Tracked, theirs: LocalState): boolean {
   if (theirs.kind !== 'items' || tracked.base.kind !== 'items' || tracked.own === undefined || tracked.foreign === true) return false;
-  const own = new Set(tracked.own.map(({ item }) => item));
-  const base = tracked.base.items.filter((item) => !own.has(item));
-  const rest = theirs.items.filter((item) => !own.has(item));
+  const own = tracked.own;
+  const base = tracked.base.items.filter((item) => own.last(item) === undefined);
+  const rest = theirs.items.filter((item) => own.last(item) === undefined);
   return base.length === rest.length && base.every((item, i) => item === rest[i]);
 }
 
@@ -3223,12 +3225,11 @@ function mergedList(tracked: Tracked, base: Model[], mine: { kind: 'items'; item
 /** a list of the hub without something this program sent since: an item it put in is not there, one it took out is */
 function lacksSent(tracked: Tracked, mine: Model[], theirs: Model[]): boolean {
   if (tracked.base.kind !== 'items' || tracked.own === undefined) return false;
-  const sent = new Map<Model, boolean>();
-  for (const { item, out, written } of tracked.own) if (written > 0) sent.set(item, out);
+  const { sent } = tracked.own;
   if (sent.size === 0) return false;
   const inMine = new Set(mine);
   const inTheirs = new Set(theirs);
-  for (const [item, out] of sent) if (inTheirs.has(item) === out && inMine.has(item) !== out) return true;
+  for (const [item, { out }] of sent) if (inTheirs.has(item) === out && inMine.has(item) !== out) return true;
   return false;
 }
 
@@ -3242,41 +3243,16 @@ function sameItems(a: Model[], b: Model[]): boolean {
 /** changes of a list by this program kept beside its base; past it, the ones the hub has for sure go in the base */
 const MAX_OWN = 1024;
 
-/**
- * what this program changed in a list, once compared with the one of the hub: what that one has counts as written now
- * (a second restart may lose it still), then what is sent again
- */
-function ownLeft(own: Own[] | undefined, mine: Model[], theirs: Model[], batch: number): Own[] | undefined {
-  if (own === undefined) return undefined;
-  const last = new Map<Model, boolean>();
-  for (const entry of own) last.set(entry.item, entry.out);
-  const inMine = new Set(mine);
-  const inTheirs = new Set(theirs);
-  const now = Date.now();
-  const there: Own[] = [];
-  const waiting: Own[] = [];
-  last.forEach((out, item) => {
-    if (inTheirs.has(item) !== out) there.push({ item, out, written: now, batch });
-    else if (inMine.has(item) !== out) waiting.push({ item, out, written: 0, batch: 0 });
-  });
-  // (the ones that wait are the last: onWritten)
-  const left = there.concat(waiting);
-  return left.length > 0 ? left : undefined;
-}
-
 /** what this program changed in a list that the hub has for sure (sure) goes in the base */
 function foldOwn(tracked: Tracked, sure: (own: Own) => boolean): void {
   const own = tracked.own;
-  if (own === undefined || tracked.base.kind !== 'items' || !own.some(sure)) return;
+  if (own === undefined || tracked.base.kind !== 'items') return;
+  const known = own.take(sure);
+  if (known.size === 0) return;
   const items = new Set(tracked.base.items);
-  const left: Own[] = [];
-  for (const entry of own) {
-    if (!sure(entry)) left.push(entry);
-    else if (entry.out) items.delete(entry.item);
-    else items.add(entry.item);
-  }
+  known.forEach(({ out }, item) => (out ? items.delete(item) : items.add(item)));
   tracked.base = { kind: 'items', items: Array.from(items) };
-  tracked.own = left.length > 0 ? left : undefined;
+  if (own.size() === 0) tracked.own = undefined;
 }
 
 /**
@@ -3284,13 +3260,11 @@ function foldOwn(tracked: Tracked, sure: (own: Own) => boolean): void {
  * base, with the ones it added, each after the item before it in its list. own: what this program put in the list and
  * took out of it that the hub may have lost, whatever the base says
  */
-function mergeItems(base: Model[], own: Own[] | undefined, mine: Model[], theirs: Model[]): Model[] {
+function mergeItems(base: Model[], own: OwnChanges | undefined, mine: Model[], theirs: Model[]): Model[] {
   const inBase = new Set(base);
   const inMine = new Set(mine);
   const inTheirs = new Set(theirs);
-  const out = new Map<Model, boolean>();
-  for (const entry of own || []) out.set(entry.item, entry.out);
-  const kept = theirs.filter((item) => inMine.has(item) || !(inBase.has(item) || out.get(item) === true));
+  const kept = theirs.filter((item) => inMine.has(item) || !(inBase.has(item) || own?.last(item) === true));
   const keptSet = new Set(kept);
   // the items added by this program, by the item they follow (null : at the start)
   const added = new Map<Model | null, Model[]>();
@@ -3301,7 +3275,7 @@ function mergeItems(base: Model[], own: Own[] | undefined, mine: Model[], theirs
       continue;
     }
     // removed by another program
-    if (inTheirs.has(item) || (inBase.has(item) && out.get(item) !== false)) continue;
+    if (inTheirs.has(item) || (inBase.has(item) && own?.last(item) !== false)) continue;
     const after = added.get(previous);
     if (after) after.push(item);
     else added.set(previous, [item]);
@@ -3465,6 +3439,21 @@ function isOnHub(model: Model): boolean {
   const sid = model._server_id;
   return typeof sid === 'number' && FileSystem._models.get(sid) === model;
 }
+
+/**
+ * runs fn, which puts a state back in a model (after a restart, over an answer of the hub): sent to the hub, and not
+ * noted as changes of the program (HubConnection.noteOwn)
+ */
+function asPutBack(fn: () => void): void {
+  const before = puttingBack;
+  puttingBack = true;
+  try {
+    fn();
+  } finally {
+    puttingBack = before;
+  }
+}
+let puttingBack = false;
 
 /**
  * Puts a local state back, with the sub models it held. Done with the changes

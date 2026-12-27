@@ -1736,6 +1736,7 @@ export class FileSystem {
         ? FileSystem._get_chan_data(resyncing ? Infinity : FileSystem.max_batch_size, writer, takers)
         : undefined;
     for (const inst of takers) changes = inst._write_waiting_shares(changes);
+    for (const { inst, taker } of others) if (inst._has_waiting_shares()) changes = inst._write_waiting_shares(changes, taker);
     const map_prom = [];
     for (const k in FileSystem._insts) {
       const inst = FileSystem._insts[k];
@@ -1751,7 +1752,7 @@ export class FileSystem {
     FileSystem._sending_data = false;
     // a closed connection takes nothing anymore : without the check, a change left at close() was tried again every
     // few ms for ever (and kept a Node process alive)
-    if (FileSystem._some_to_send() && !FileSystem._hubs_deferring() && FileSystem._hubs_open()) {
+    if ((FileSystem._some_to_send() || others.some(({ inst }) => inst._has_waiting_shares())) && !FileSystem._hubs_deferring() && FileSystem._hubs_open()) {
       this._send_chan();
     } else {
       SpinalEventEmitter.getInstance().emit(EventConnectorJS.SEND_RESPONSE_END);
