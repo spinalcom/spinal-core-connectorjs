@@ -96,6 +96,24 @@ describe('a hub killed between two blocks of a round', { skip: skipBefore('4.8.0
     assert.ok(read.list.every(({ id, t }) => t === `t${id}`), 'the texts, on the hub');
   }
 
+  /** another program, that adds to the sum what it is told on its input */
+  async function otherProgram() {
+    const code = `const { spinalCore, FileSystem } = require(${JSON.stringify(path.join(__dirname, '..'))});
+      const conn = spinalCore.connect(${JSON.stringify(`http://168:${hub.password}@127.0.0.1:${hub.port}/`)});
+      spinalCore.load(conn, '/cut', (root) => {
+        process.stdin.on('data', (n) => { root.sum.add(Number(n)); FileSystem._have_model_changed_debounced.flush(); });
+        console.log('LOADED');
+      }, () => process.exit(3));`;
+    const other = spawn(process.execPath, ['-e', code], { stdio: ['pipe', 'pipe', 'ignore'] });
+    let out = '';
+    other.stdout.on('data', (data) => (out += data));
+    if (!(await until(() => out.includes('LOADED'), 10000))) {
+      other.kill('SIGKILL');
+      assert.fail('the other program did not load');
+    }
+    return other;
+  }
+
   for (const answered of [true, false]) it(`a request made while the hub writes the one before, ${answered ? 'answered' : 'its answer lost'}: there without its receipt, once`, async () => {
     const file = path.join(dir, 'hold');
     fs.writeFileSync(file, String(root.list._server_id));
@@ -142,17 +160,8 @@ describe('a hub killed between two blocks of a round', { skip: skipBefore('4.8.0
   }
 
   it('another program adds to the same value, which ends by chance on one of here: what was lost is added, by the receipts', async () => {
-    const code = `const { spinalCore, FileSystem } = require(${JSON.stringify(path.join(__dirname, '..'))});
-      const conn = spinalCore.connect(${JSON.stringify(`http://168:${hub.password}@127.0.0.1:${hub.port}/`)});
-      spinalCore.load(conn, '/cut', (root) => {
-        process.stdin.on('data', (n) => { root.sum.add(Number(n)); FileSystem._have_model_changed_debounced.flush(); });
-        console.log('LOADED');
-      }, () => process.exit(3));`;
-    const other = spawn(process.execPath, ['-e', code], { stdio: ['pipe', 'pipe', 'ignore'] });
+    const other = await otherProgram();
     try {
-      let out = '';
-      other.stdout.on('data', (data) => (out += data));
-      assert.ok(await until(() => out.includes('LOADED'), 10000), 'the other program did not load');
       // enough models for the hub to write them in several blocks
       for (const id of count(5, 200)) root.list.push(new Model({ id, t: `t${id}` }));
       root.sum.add(1);
@@ -171,6 +180,36 @@ describe('a hub killed between two blocks of a round', { skip: skipBefore('4.8.0
       await ended;
       gate.closed = false;
       await comesBack({ v: 1, sum: 9, attrs: { first: 1 }, list: count(0, 205) });
+    } finally {
+      other.kill('SIGKILL');
+    }
+  });
+
+  it('another program adds to the same value, the receipt is there and what was added is not: added again', async () => {
+    const other = await otherProgram();
+    const file = path.join(dir, 'hold');
+    try {
+      root.sum.add(1);
+      flush();
+      assert.ok(await idle());
+      other.stdin.write('1');
+      assert.ok(await until(() => root.sum.get() === 3, 5000), `the sum: ${root.sum.get()}`);
+      await sleep(2500);
+      // several requests in one round (the one that has v): their receipts are anywhere in its blocks
+      fs.writeFileSync(file, String(root.v._server_id));
+      for (let i = 0; i < 8; i++) {
+        root.sum.add(1);
+        for (const id of count(5 + i * 100, 100)) root.list.push(new Model({ id, t: `t${id}` }));
+        if (i === 7) root.v.set(2);
+        flush();
+        assert.ok(await until(() => !FileSystem.hasPendingChanges() && !FileSystem._sending_data, 5000));
+      }
+      assert.ok(await until(() => said().includes('test: dump round held'), 15000), 'no round was held');
+      assert.ok(await idle());
+      fs.writeFileSync(`${file}.kill`, '3');
+      fs.unlinkSync(file);
+      assert.ok(await until(() => hub.proc.signalCode !== null, 15000), 'the hub was not killed');
+      await comesBack({ v: 2, sum: 11, attrs: { first: 1 }, list: count(0, 805) });
     } finally {
       other.kill('SIGKILL');
     }
