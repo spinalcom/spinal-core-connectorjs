@@ -29,8 +29,8 @@ import { type HubAnswer } from './HubAnswer';
  *
  * That list links the models it names, and the next request takes them out: the hub then frees them after two
  * collections, as it does what was linked once. A list too large for one request is written after the ones that make its
- * items: those models are put in a second list (hold) until what holds them is written, else the hub had freed them
- * when the list named them at last, and left them out of it.
+ * items: those models are put in lists of their own (holds, one per request, which serve again) until what holds them
+ * is written, else the hub had freed them when the list named them at last, and left them out of it.
  *
  * A round of more than 500 models (of all the programs together) is written in several blocks, the new models first:
  * killed in between, the hub has receipts and not the changes. The list is one of the changed models, written last: a
@@ -105,10 +105,10 @@ export declare class HubLedger {
     private free;
     private list;
     private listComing;
-    /** the list of the models made whose holder is not written yet, and whether it has some */
-    private hold;
+    /** the lists of the models made whose holder is not written yet, the ones that serve again, the one being made */
+    private holds;
+    private emptied;
     private holdComing;
-    private holding;
     private readonly coming;
     private readonly markers;
     private count;
@@ -116,7 +116,7 @@ export declare class HubLedger {
     reset(): void;
     /** the next request can be told of, answered or not */
     ready(): boolean;
-    /** the commands that make the lists ('' when they are there) */
+    /** the command that makes the list ('' when it is there) */
     supply(newTmp: () => number): string;
     /** the answer gives the id of a receipt or of the list: true, it is no model of the program */
     made(tmp: number, id: number): boolean;

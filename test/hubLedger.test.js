@@ -61,8 +61,8 @@ describe('the ledger of a connection', () => {
     nextId = 1000;
     Date.now = () => now;
     ledger = new HubLedger();
-    const list = Number(/^N (\d+) Lst /.exec(ledger.supply(newTmp))[1]);
-    ledger.made(list, 400);
+    ledger.supply(newTmp);
+    ledger.made(tmp + 1, 400);
   });
   afterEach(() => (Date.now = realNow));
 
@@ -144,8 +144,8 @@ describe('the ledger of a connection', () => {
   it('a request never answered, lost, after one whose list has the length of its own: lost, not made with other models', () => {
     for (const [before, created] of [[[500], []], [[500, 504, 508], [101, 105]], [[500, 504], [101]]]) {
       ledger = new HubLedger();
-      const list = Number(/^N (\d+) Lst /.exec(ledger.supply(newTmp))[1]);
-      ledger.made(list, 400);
+      ledger.supply(newTmp);
+      ledger.made(tmp + 1, 400);
       const first = send({});
       // this one takes the receipt of the first again: the list ends with a model of the program
       now += REUSE + 1000;
@@ -225,6 +225,9 @@ describe('the ledger on a hub that collects its garbage', { skip: skipBefore('4.
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'spinal-ledger-'));
     const hub = new Hub(dir, await freePort(), await freePort());
     const { receipts, max_batch_size } = FileSystem;
+    const { warn } = console;
+    const warned = [];
+    console.warn = (text) => warned.push(text);
     let conn;
     try {
       // a collection every second: what nothing holds is freed by the second one
@@ -257,9 +260,16 @@ describe('the ledger on a hub that collects its garbage', { skip: skipBefore('4.
       const other = require('child_process').spawnSync(process.execPath, ['-e', read], { env: { ...process.env, HUB: address }, encoding: 'utf8', timeout: 30000 });
       assert.match(other.stdout, /ITEMS 4000$/);
       const { ledger } = conn._hub;
-      assert.equal(ledger.holding, false, 'the models are still held by the ledger');
+      assert.deepEqual([ledger.holds, ledger.emptied.length > 10], [[], true], 'the ledger still holds the models');
+      // the next one uses the same lists, and the hub sends none of them back
+      const { length } = ledger.emptied;
+      for (let n = 0; n < 1000; n++) root.list.push(new Model({ n }));
+      await idle();
+      assert.equal(ledger.emptied.length, length);
+      assert.deepEqual(warned, []);
     } finally {
       Object.assign(FileSystem, { receipts, max_batch_size });
+      console.warn = warn;
       if (conn) conn.close();
       await hub.stop();
       fs.rmSync(dir, { recursive: true, force: true });

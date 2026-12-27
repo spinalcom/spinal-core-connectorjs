@@ -54,8 +54,8 @@ import { applyBinary, applyJson, type AnswerTarget, type HubAnswer } from './Hub
  *
  * That list links the models it names, and the next request takes them out: the hub then frees them after two
  * collections, as it does what was linked once. A list too large for one request is written after the ones that make its
- * items: those models are put in a second list (hold) until what holds them is written, else the hub had freed them
- * when the list named them at last, and left them out of it.
+ * items: those models are put in lists of their own (holds, one per request, which serve again) until what holds them
+ * is written, else the hub had freed them when the list named them at last, and left them out of it.
  *
  * A round of more than 500 models (of all the programs together) is written in several blocks, the new models first:
  * killed in between, the hub has receipts and not the changes. The list is one of the changed models, written last: a
@@ -131,10 +131,10 @@ export class HubLedger {
   private free: { id: number; at: number }[] = [];
   private list: number | undefined;
   private listComing: number | undefined;
-  /** the list of the models made whose holder is not written yet, and whether it has some */
-  private hold: number | undefined;
+  /** the lists of the models made whose holder is not written yet, the ones that serve again, the one being made */
+  private holds: number[] = [];
+  private emptied: number[] = [];
   private holdComing: number | undefined;
-  private holding = false;
   private readonly coming = new Map<number, Sent>();
   private readonly markers = new Map<number, Sent>();
   private count = Math.floor(Math.random() * 1e9) * 1000;
@@ -142,8 +142,9 @@ export class HubLedger {
   /** the ids belong to a session of a hub: a new one makes its own */
   reset(): void {
     this.free = [];
-    this.list = this.listComing = this.hold = this.holdComing = undefined;
-    this.holding = false;
+    this.list = this.listComing = this.holdComing = undefined;
+    this.holds = [];
+    this.emptied = [];
     this.coming.clear();
     this.markers.clear();
     this.sent = [];
@@ -154,12 +155,11 @@ export class HubLedger {
     return this.list !== undefined;
   }
 
-  /** the commands that make the lists ('' when they are there) */
+  /** the command that makes the list ('' when it is there) */
   supply(newTmp: () => number): string {
     if (this.list !== undefined) return '';
     this.listComing = newTmp();
-    this.holdComing = newTmp();
-    return `N ${this.listComing} Lst N ${this.holdComing} Lst `;
+    return `N ${this.listComing} Lst `;
   }
 
   /** the answer gives the id of a receipt or of the list: true, it is no model of the program */
@@ -171,7 +171,7 @@ export class HubLedger {
     }
     if (tmp === this.holdComing) {
       this.holdComing = undefined;
-      this.hold = id;
+      this.holds.push(id);
       return true;
     }
     const marked = this.markers.get(tmp);
@@ -198,12 +198,17 @@ export class HubLedger {
     const ids = what.created.map((model) => model._server_id);
     let text = '';
     // (after the commands of the request: what holds them has them by then)
-    if (this.hold !== undefined && what.partial && ids.length > 0) {
-      text = `A ${this.hold} ${ids.join(',')} `;
-      this.holding = true;
-    } else if (this.holding && !what.partial) {
-      text = `C ${this.hold}  `;
-      this.holding = false;
+    if (what.partial && ids.length > 0) {
+      let hold = this.emptied.pop();
+      if (hold !== undefined) this.holds.push(hold);
+      else {
+        hold = this.holdComing = newTmp();
+        text = `N ${hold} Lst `;
+      }
+      text += `C ${hold} ${ids.join(',')} `;
+    } else if (!what.partial && this.holds.length > 0) {
+      text = this.holds.map((hold) => `C ${hold}  `).join('');
+      this.emptied.push(...this.holds.splice(0));
     }
     let name: number;
     if (receipt === undefined) {
