@@ -100,6 +100,7 @@ describe('a connection leaves, the network fails', { skip, timeout: 600000 }, ()
     errors.length = lost.length = 0;
     opened = [];
     proxy.rule = () => undefined;
+    proxy.powerBy = undefined;
     saved = { told: FileSystem.onConnectionError, error: console.error, retry: FileSystem.login_retry_delay };
     const said = console.error;
     console.error = (...text) => (/LOST/.test(text[0]) ? lost.push(text[0]) : 0, said(...text));
@@ -365,6 +366,62 @@ describe('a connection leaves, the network fails', { skip, timeout: 600000 }, ()
     const { sum, v, list } = await same();
     assert.deepEqual([sum, v, list], [1, 5, [1, 2, 3, 7, 8]]);
   });
+
+  for (const given of [true, false]) {
+    it(`the state of the hub cannot be read (${given ? 'sessions given by the program' : 'the password changed'}): what another program wrote since stays`, async () => {
+      const open = async (who) => {
+        if (!given) return connect(who);
+        const [, sid] = (await hub.post(`U 168 ${hub.password} S 0 E `)).match(/_session_num = '([^']+)'/);
+        opened.push(proxy.name(spinalCore.connectWithSessionId(url(), sid), who));
+        return opened[opened.length - 1];
+      };
+      if (given) opened[0].close();
+      const a = given ? await open('a') : opened[0];
+      await load(a);
+      const b = await open('b');
+      await load(b);
+      assert.ok(await rest());
+      proxy.rule = ({ who, method, text }) =>
+        method !== 'POST' ? undefined : /^U /.test(text) ? { status: 401, body: '401 Unauthorized' } : who === 'a' && !text.includes('l 2147483647 0 E') ? 'reset' : undefined;
+      root.v.set(1);
+      root.w.set(1);
+      root.sum.add(1);
+      flush();
+      await sleep(300);
+      await hub.change(`C ${root.v._server_id} 99 `);
+      await sleep(500);
+      a.close();
+      const { sum, v, w } = await same();
+      assert.deepEqual([sum, v], [1, 99]);
+      assert.ok(w === 1 || lost.length === 1, `w ${w}, ${lost.length} LOST`);
+    });
+  }
+
+  for (const does of ['reset', 'cut']) {
+    it(`a hub that does not number the requests, the last one ${does === 'cut' ? 'ran, its answer lost' : 'is lost'}: nothing is lost, nothing twice`, async () => {
+      proxy.powerBy = 'SpinalHub v4.0.13';
+      opened[0].close();
+      let a = connect('c0');
+      await load(a);
+      for (let round = 1; round <= 6; round++) {
+        const b = connect(`c${round}`);
+        await load(b);
+        assert.ok(await rest());
+        proxy.rule = ({ who, method, size }) => (method === 'POST' && who === `c${round - 1}` && size > 40 ? does : undefined);
+        root.sum.add(1);
+        root.v.set(round);
+        root.list.push(10 + round);
+        flush();
+        await sleep(250);
+        a.close();
+        proxy.rule = () => undefined;
+        const { sum, v, list } = await same();
+        assert.deepEqual([sum, v, list], [round, round, [1, 2, 3, ...Array.from({ length: round }, (_, i) => 11 + i)]]);
+        a = b;
+      }
+      assert.deepEqual(lost, []);
+    });
+  }
 
   it('closed long ago, its request never came: what another program wrote since stays', async () => {
     const [a] = opened;

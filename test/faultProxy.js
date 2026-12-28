@@ -28,7 +28,8 @@ const http = require('http');
 const { sleep } = require('./realHub');
 
 /**
- * hub: a Hub started. proxy.rule({ who, method, size, text, number }) gives what becomes of a request: undefined, it passes;
+ * hub: a Hub started. proxy.powerBy: what the hub says it is, in place of what it is. proxy.rule({ who, method, size,
+ * text, number, headers }) gives what becomes of a request: undefined, it passes;
  * 'reset', the network loses it; 'cut', the hub runs it and its answer is lost; 'half', the start of its answer comes, then
  * nothing; 'hang', nothing comes; { status }, the proxy answers itself; { wait, then }, later
  */
@@ -40,7 +41,7 @@ async function faultProxy(hub) {
     req.on('error', () => undefined);
     req.on('end', async () => {
       const body = Buffer.concat(parts);
-      const one = { who: req.headers['x-conn'], method: req.method, size: body.length, text: body.toString('latin1'), number: req.headers['x-spinal-request'], at: Date.now() };
+      const one = { who: req.headers['x-conn'], method: req.method, size: body.length, text: body.toString('latin1'), number: req.headers['x-spinal-request'], headers: req.headers, at: Date.now() };
       if (req.method === 'POST') proxy.posts.push(one);
       let does = proxy.rule(one);
       while (does && does.wait !== undefined) {
@@ -56,7 +57,7 @@ async function faultProxy(hub) {
         answer.on('error', () => req.socket.destroy());
         answer.on('end', () => {
           if (does === 'cut') return req.socket.destroy();
-          res.writeHead(answer.statusCode, answer.headers);
+          res.writeHead(answer.statusCode, proxy.powerBy === undefined ? answer.headers : { ...answer.headers, powerby: proxy.powerBy });
           const data = Buffer.concat(out);
           if (does === 'half') return void res.write(data.subarray(0, data.length >> 1));
           res.end(data);

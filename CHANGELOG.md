@@ -65,7 +65,7 @@
 - What is kept of the changes of a list while the hub is away is one note per item, not one per change.
 - **Two connections of one program to one hub (same address): a push and an `add()` were done twice on the hub**, with no
   restart: each connection wrote the same request. A model created then stopped the program ("Cannot set properties of
-  undefined (setting '_server_id')"). One connection per hub writes the changes now, and all of them get the pushes. What the
+  undefined (setting '_server_id')"). One connection per hub writes the changes now (hubs that name `request-ids`), and all of them get the pushes. What the
   others ask (a load) leaves once these changes are answered: it sees them. Two
   addresses of one hub (`localhost` and `127.0.0.1`, a gateway) are still two hubs for the program.
 - **A connection closed, given up or refused while its last request was on its way, another one to the same hub staying
@@ -76,7 +76,11 @@
     question (hubs that name `request-ids`, 4.2.28 included): it gives the answer of the first run, or marks the number as
     used, and that request does not run later. The other connections wait for that answer only, 2 s at most;
   - what the hub does not have is compared with its state, then made again through a connection the hub answers. A value
-    another program changed since stays;
+    another program changed since stays. That state is read with the user and the password of the connection. When it cannot
+    be (a session given by the program, a password changed since), a value another program sent meanwhile stays, and what
+    cannot be told is given up with a line `LOST`;
+  - a hub that does not number the requests (4.0.13) cannot be asked: there each connection writes the changes, as whole
+    lists and values, and one that closes gives nothing to the others. As before;
   - these changes leave in requests of their own. Refused (413, 403), they are cut in two down to the model that is
     refused; without an answer, tried 8 times (about 30 s). Then they are given up, with one line `LOST` in the log, and the
     program takes the state of the hub back. The connection still open keeps what it could not send, tried every 30 s;
@@ -91,7 +95,10 @@
   whole lists and whole values**, over what the other programs had pushed, taken out and added since. In every version so
   far. Now:
   - a hub that names `request-ids` (4.2.28, 4.5.0 on) gets the same request again, with its number: it runs it once, as it
-    was;
+    was. For 4 min: the hub forgets its answer after 5, and would run it again. Past that, or when the clock of the machine
+    was changed, it goes as before, as whole lists and values: nothing is there twice, what other programs did in these
+    lists during the outage is lost, as before;
+  - with receipts, a new session is opened instead, and the receipt tells whether the hub ran it;
   - the older ones (4.0.13) get it again as before. Those hubs, and 4.2, are always sent whole lists: two programs that change one
     list at the same moment can undo each other, with or without a lost request. Only a hub from 4.5.0 on ends that.
 - Test: `test/lostRequest.test.js` (a real hub, a network that loses requests).
@@ -100,7 +107,7 @@
   be one the hub wrote before a change it has answered since: a child taken out was seen in its old parent for
   good. What is answered before that copy comes is made again on it now.
 - **Not covered when a connection closes**: when it cannot be told whether the hub ran the last request (its session is refused
-  too, no answer in 2 s, a hub that does not number the requests), an `add()` of it may count twice or not at all, and a new
+  too, no answer in 2 s), an `add()` of it may count twice or not at all, and a new
   model may be there twice. A request of an open connection that *hangs* (no answer, no error) still holds the
   others, as before. Two hubs in one program: a model has the id of the first hub that answered, its later changes do
   not reach the other one; as before, closed connection or not.

@@ -418,50 +418,6 @@ describe('a connection closes with a request on its way', { skip, timeout: 30000
     await check();
   });
 
-  it('a hub that does not number the requests: the answer is waited for', async () => {
-    for (const conn of [first, second]) {
-      const has = conn._hub_has;
-      conn._hub_has = function (feature) {
-        return feature !== 'request-ids' && has.call(this, feature);
-      };
-    }
-    const out = hold(first, 'out');
-    change();
-    flush();
-    assert.ok(await until(() => out.posts === 1, 5000));
-    first.close();
-    change();
-    await sleep(200);
-    out.open();
-    await check();
-  });
-
-  it('the answer of a hub that does not number the requests is lost: compared with what the hub has', async () => {
-    for (const conn of [first, second]) {
-      const has = conn._hub_has;
-      conn._hub_has = function (feature) {
-        return feature !== 'request-ids' && has.call(this, feature);
-      };
-    }
-    // (it cannot be told that the hub made a new model: none here)
-    const cut = cutAnswers(first, 1);
-    for (const n of [0, 1]) {
-      root.sum.add(10);
-      wanted.sum += 10;
-      root.v.set(100 + n);
-      wanted.v = 100 + n;
-      root.list.push(root.pool[n]);
-      root.list.remove_ref(root.pool[20 + n]);
-      wanted.list = wanted.list.filter((item) => item !== root.pool[20 + n]).concat(root.pool[n]);
-      flush();
-      if (n === 0) first.close();
-    }
-    await quiet();
-    assert.equal(cut.times, 1);
-    wanted.made.push(new Model({ n: new Val(0) }));
-    root.made.push(wanted.made[0]);
-    await check();
-  });
 
   it('it closes while its changes wait for the state of the hub', async () => {
     change();
