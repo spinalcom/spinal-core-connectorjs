@@ -1601,6 +1601,39 @@ describe('a change made here', () => {
     assert.equal(parent.nodeVersion(), 0);
   });
 
+  it('a new session: the first whole node can be one the hub wrote before a change it answered since', async () => {
+    // (an answer and the long poll do not arrive in the order written: a child moved away was seen in its old parent
+    // for good, and the next link to it was refused by the program itself)
+    for (const hubHas of ['before', 'after', 'request']) {
+      const fs = fakeFs('S1');
+      internals.setFs(fs);
+      const [k1, k2] = [hubNode(fs, 0), hubNode(fs, 0)];
+      const [c1, c2] = [k1._server_id, k2._server_id];
+      const parent = hubNode(fs, 0, { relations: [['r', [], [4000, c1], ['a', '']]] });
+      const p = parent._server_id;
+      fs.session = 'S2';
+      const out = parent.removeChildren('r', [k1]);
+      const into = parent.addChildren('r', [k2]);
+      const b = batch(fs);
+      fromHub(fs, answer(nodeAck(p, 0, 1), nodeAck(p, 0, 1)), true);
+      answered(fs, b.out);
+      await Promise.all([out, into]);
+      const kids = hubHas === 'before' ? [4000, 4004, c1] : hubHas === 'after' ? [4000, 4004, c2] : [4000, 4004];
+      const older = answer(whole(p, 0, { relations: [['r', [], kids, kids.map((id) => (id < 5000 ? `s${id}` : ''))]] }));
+      fromHub(fs, older, hubHas === 'request');
+      assert.deepEqual(parent.relation('r').children, hubHas === 'request' ? [4000, 4004] : [4000, 4004, c2], hubHas);
+      assert.equal(parent.nodeVersion(), 0);
+      assert.deepEqual(fs.asked, []);
+      if (hubHas !== 'before') continue;
+      const back = parent.addChildren('r', [k1]);
+      const b2 = batch(fs);
+      fromHub(fs, answer(nodeAck(p, 0, 1)), true);
+      answered(fs, b2.out);
+      await back;
+      assert.deepEqual(parent.relation('r').children, [4000, 4004, c2, c1]);
+    }
+  });
+
   it('C makes the relation the node does not have; D on a relation it does not have changes nothing', async () => {
     const fs = fakeFs();
     internals.setFs(fs);

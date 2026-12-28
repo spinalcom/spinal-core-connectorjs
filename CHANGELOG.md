@@ -96,6 +96,10 @@
   - with the hubs 4.2 a list is always written whole: two programs that change one list at the same moment can still undo
     each other, with or without a lost request.
 - Test: `test/lostRequest.test.js` (a real hub, a network that loses requests).
+- **A graph node moved from parent to parent around a restart of the hub could end with no parent**: `addChildren` was refused
+  by the program itself, "a child is already in the relation" (status 1). In a new session the first whole copy of a node can
+  be one the hub wrote before a change it has answered since: a child taken out was seen in its old parent for
+  good. What is answered before that copy comes is made again on it now.
 - **Not covered when a connection closes**: when it cannot be told whether the hub ran the last request (its session is refused
   too, no answer in 2 s, a hub that does not number the requests), an `add()` of it may count twice or not at all, and a new
   model may be there twice. A request of an open connection that *hangs* (no answer, no error) still holds the

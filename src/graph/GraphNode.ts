@@ -1328,16 +1328,14 @@ function flat(fs: any, effect: Effect, epoch: unknown): void {
     if (adds) g.flatAt = Date.now();
   }
   forget(g, effect);
-  if (g.e !== epoch) {
-    // not a node of this session yet: it comes whole when the session loads it
-    return unconfirm(node);
-  }
-  if (g.v !== undefined && g.v > 0) {
+  // not a node of this session yet: it comes whole when the session loads it, as it was before this change maybe
+  if (g.e !== epoch) unconfirm(node);
+  else if (g.v !== undefined && g.v > 0) {
     // changes of other programs made after this one (they are counted, this one was not) are in the node already:
     // not in the order of the hub
     return stale(node, fs);
   }
-  if (ask) return stale(node, fs);
+  if (ask && g.e === epoch) return stale(node, fs);
   const now = Date.now();
   if (g.v === undefined || now - g.asked < flatKeep()) {
     if (g.flats === null || g.flatsE !== epoch) {
@@ -1371,7 +1369,7 @@ function forgetFlats(): void {
     flatLog.shift();
     const g = first.node._gn;
     if (g.flats === null) continue;
-    if (g.flatsE === epoch && ((g.v === undefined && g.e === epoch) || now - g.asked < keep)) {
+    if (g.flatsE === epoch && (g.v === undefined || now - g.asked < keep)) {
       flatLog.push({ node: first.node, t: now });
     } else g.flats = null;
   }
