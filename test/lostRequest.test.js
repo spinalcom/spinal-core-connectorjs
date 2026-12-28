@@ -138,4 +138,56 @@ describe('a request lost by the network', { skip: skip || skipBefore('4.5.0'), t
       assert.deepEqual(has, { sum: 1, list: [1, 2, 3, 4, 5] });
     });
   }
+
+  it('past 4 min the hub still runs it: sent again at the pace of before, not every second', async () => {
+    FileSystem.stuck_request_timeout = 2000;
+    let sent = 0;
+    let runs = true;
+    proxy.rule = ({ method, number }) => {
+      if (method !== 'POST' || !number || !runs) return undefined;
+      Date.now = () => now() + 250000;
+      return sent++ === 0 ? 'cut' : { status: 503, headers: { 'x-spinal-error': 'request_running', 'retry-after': '1' } };
+    };
+    root.list.push(4);
+    root.sum.add(1);
+    await sleep(10000);
+    runs = false;
+    assert.ok(sent >= 3 && sent <= 7, `sent ${sent} times in 10 s`);
+    assert.ok(await rest());
+    assert.deepEqual(await read(), { sum: 1, list: [1, 2, 3, 4] });
+  });
+
+  it('past 4 min the hub still runs it, with receipts: waited for, not made again', { skip: skipBefore('4.8.0') }, async () => {
+    conn.close();
+    const { receipts } = FileSystem;
+    FileSystem.receipts = 'always';
+    try {
+      conn = proxy.name(spinalCore.connect(`http://168:${hub.password}@127.0.0.1:${proxy.port}/`), 'a');
+      root = await new Promise((resolve, reject) => spinalCore.load(conn, `/lost-${nth}`, resolve, reject));
+      root.list.push(4);
+      assert.ok(await rest());
+      FileSystem.stuck_request_timeout = 400;
+      let first;
+      let runs = true;
+      proxy.rule = ({ method, number }) => {
+        if (method !== 'POST' || !number || !runs) return undefined;
+        if (first === undefined) {
+          first = number;
+          setTimeout(() => (Date.now = () => now() + 250000), 200);
+          // (the hub ends it after 3 s: its changes and its receipt are there then)
+          setTimeout(() => (runs = false), 3100);
+          return { wait: 3000 };
+        }
+        return number === first ? { status: 503, headers: { 'x-spinal-error': 'request_running' } } : undefined;
+      };
+      root.list.push(5);
+      root.sum.add(1);
+      while (runs) await sleep(50);
+      assert.ok(await rest());
+      await sleep(500);
+      assert.deepEqual(await read(), { sum: 1, list: [1, 2, 3, 4, 5] });
+    } finally {
+      FileSystem.receipts = receipts;
+    }
+  });
 });

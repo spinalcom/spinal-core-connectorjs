@@ -74,7 +74,8 @@
   the session or the password refused). Now:
   - the request is not sent again. The hub is asked what became of it, with its number and nothing of the program in the
     question (hubs that name `request-ids`, 4.2.28 included): it gives the answer of the first run, or marks the number as
-    used, and that request does not run later. The other connections wait for that answer only, 2 s at most;
+    used, and that request does not run later. The other connections wait for that answer only, 2 s at most
+    (10 s when it closed and had created models: they would be there twice);
   - what the hub does not have is compared with its state, then made again through a connection the hub answers. A value
     another program changed since stays. That state is read with the user and the password of the connection. When it cannot
     be (a session given by the program, a password changed since), a value another program sent meanwhile stays, and what
@@ -97,8 +98,9 @@
   - a hub that names `request-ids` (4.2.28, 4.5.0 on) gets the same request again, with its number: it runs it once, as it
     was. For 4 min: the hub forgets its answer after 5, and would run it again. Past that, or when the clock of the machine
     was changed, it goes as before, as whole lists and values: nothing is there twice, what other programs did in these
-    lists during the outage is lost, as before;
-  - with receipts, a new session is opened instead, and the receipt tells whether the hub ran it;
+    lists during the outage is lost, as before. While the hub says that it still runs it, it goes every `stuck_request_timeout` (15 s)
+    only;
+  - with receipts, a new session is opened instead, once the hub does not run it anymore, and the receipt tells whether it ran;
   - the older ones (4.0.13) get it again as before. Those hubs, and 4.2, are always sent whole lists: two programs that change one
     list at the same moment can undo each other, with or without a lost request. Only a hub from 4.5.0 on ends that.
 - Test: `test/lostRequest.test.js` (a real hub, a network that loses requests).
