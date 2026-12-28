@@ -51,6 +51,10 @@ export interface IFsData {
   taken?: Model[];
   /** its number among the requests with changes of the program (HubConnection.batches), once it leaves */
   batch?: number;
+  /** what it adds to values (add()), the pushes and removes of lists */
+  ops?: Wrote[];
+  /** it carries what connections that closed left, and nothing else: tried that many times (HubConnection.leftTurn) */
+  left?: number;
   /** the models given a temporary id in this batch */
   registered?: Model[];
   /** new models whose data is written after, from the top: a deep graph overflowed the stack (see

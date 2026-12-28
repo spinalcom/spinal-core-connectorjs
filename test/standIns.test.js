@@ -98,4 +98,30 @@ describe('a reference of the hub to a model not in memory', () => {
     assert.ok(!FileSystem._stand_ins.has(unknown));
     assert.equal(FileSystem._objects[newId()], undefined, 'FSo[id] outside an answer: undefined as before');
   });
+
+  for (const how of ['the hub creates it', 'its id comes: a model of this program, told first by another connection']) {
+    it(`the model arrives (${how}): it takes the place of its stand-in in what holds it`, () => {
+      const [list, obj, unknown] = [newId(), newId(), newId()];
+      const ours = new Model({ n: 7 });
+      const tmp = 3;
+      if (how !== 'the hub creates it') {
+        ours._server_id = tmp;
+        FileSystem._tmp_objects[tmp] = ours;
+      }
+      applyJs(`_w(${list},"Lst");`, `_w(${obj},"Model");`, `var tmp = FSo[${list}];`, `tmp.set_or_push(0,FSo[${unknown}]);`, 'tmp.trim(1);',
+        `FSo[${obj}].set_attr({`, `"child":FSo[${unknown}],`, '});');
+      const lst = FileSystem._models.get(list);
+      const model = FileSystem._models.get(obj);
+      assert.ok(FileSystem._stand_ins.has(unknown));
+      FileSystem._objects_to_send.clear();
+      if (how === 'the hub creates it') applyJs(`_w(${unknown},"Model");`);
+      else void FileSystem._tmp_id_to_real(tmp, unknown);
+      const real = FileSystem._models.get(unknown);
+      if (how !== 'the hub creates it') assert.equal(real, ours);
+      assert.equal(lst[0], real);
+      assert.equal(model.child, real);
+      assert.ok(!FileSystem._stand_ins.has(unknown));
+      assert.ok(!FileSystem._objects_to_send.has(lst.model_id) && !FileSystem._objects_to_send.has(model.model_id), 'nothing is sent for it');
+    });
+  }
 });
