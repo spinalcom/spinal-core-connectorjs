@@ -62,10 +62,8 @@
   far. Now:
   - a hub that names `request-ids` (4.2.28, 4.5.0 on) gets the same request again, with its number: it runs it once, as it
     was;
-  - the older ones: the changes are compared with the state of the hub, as after a restart (`replay_window` 0, or several
-    hubs in the program: written whole, as before);
-  - with the hubs 4.2 a list is always written whole: two programs that change one list at the same moment can still undo
-    each other, with or without a lost request.
+  - the older ones (4.0.13) get it again as before. Those hubs, and 4.2, are always sent whole lists: two programs that change one
+    list at the same moment can undo each other, with or without a lost request. Only a hub from 4.5.0 on ends that.
 - Test: `test/lostRequest.test.js` (a real hub, a network that loses requests).
 - **Not covered when a connection closes**: when it cannot be told whether the hub ran the last request (its session is refused
   too, no answer in 2 s, a hub that does not number the requests), an `add()` of it may count twice or not at all, and a new

@@ -1657,13 +1657,6 @@ export class HubConnection {
       this.onHubAnswered();
       return;
     }
-    if (attempt.request === undefined && (kind === 'unreachable' || kind === 'http') && attempt.registered.length === 0 && carriesChanges(attempt) && FileSystem.replay_window > 0 && this.oneHub()) {
-      // a hub that does not number the requests: sent again, the lists and the values it writes whole went over what the
-      // other programs did since. Compared with the state of the hub (not with new models: the hub may have made them)
-      const left: Left = { by: this, attempt, asking: false };
-      lefts.add(left);
-      return void this.ask(left);
-    }
     if (kind === 'rejected') attempt.rejected = (attempt.rejected || 0) + 1;
     // the request is refused, not the session (the hub answers 401, once): what it changes leaves in requests of its
     // own from now on, whoever sends it. A new session for each try, and this connection wrote nothing else for ever

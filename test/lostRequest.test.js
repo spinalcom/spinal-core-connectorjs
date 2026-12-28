@@ -75,19 +75,11 @@ describe('a request lost by the network', { skip: skip || skipBefore('4.5.0'), t
   });
   afterEach(() => conn.close());
 
-  for (const [what, does, numbered] of [
-    ['the hub did not get it', 'reset', true],
-    ['the hub ran it', 'cut', true],
-    ['the hub did not get it, and does not number the requests', 'reset', false],
-    ['the hub ran it, and does not number the requests', 'cut', false],
+  for (const [what, does] of [
+    ['the hub did not get it', 'reset'],
+    ['the hub ran it', 'cut'],
   ]) {
     it(`${what}: what another program pushed and took out meanwhile stays`, async () => {
-      if (!numbered) {
-        const has = conn._hub_has;
-        conn._hub_has = function (feature) {
-          return feature !== 'request-ids' && has.call(this, feature);
-        };
-      }
       const [first] = root.list;
       let lost = 0;
       let other;
@@ -99,8 +91,7 @@ describe('a request lost by the network', { skip: skip || skipBefore('4.5.0'), t
         other = hub.change(`N 1 Val C 1 50 A ${root.list._server_id} 1 X ${root.list._server_id} ${first._server_id} `);
         return 'reset';
       };
-      if (numbered) root.list.push(4);
-      else root.list.remove_ref(root.list[1]);
+      root.list.push(4);
       root.sum.add(1);
       assert.ok(await until(() => lost > 1, 10000));
       await other;
@@ -108,7 +99,7 @@ describe('a request lost by the network', { skip: skip || skipBefore('4.5.0'), t
       await sleep(500);
       assert.ok(await rest());
       const has = await read();
-      assert.deepEqual(has.list.slice().sort((a, b) => a - b), numbered ? [2, 3, 4, 50] : [3, 50]);
+      assert.deepEqual(has.list.slice().sort((a, b) => a - b), [2, 3, 4, 50]);
       assert.equal(has.sum, 1);
       assert.deepEqual(root.list.get(), has.list, 'the program has the list of the hub');
     });
