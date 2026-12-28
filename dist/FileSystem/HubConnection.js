@@ -90,8 +90,8 @@ const MAX_HTTP_ERRORS = 3;
 const MAX_HTTP_ERRORS_MS = 5 * 60000;
 // a long outage logs once every LOG_INTERVAL ms
 const LOG_INTERVAL = 30000;
-// a new session refused within that long (ms) after it was opened: the next one waits, longer each time
-const REFUSED_AT_ONCE = 5000;
+// a new session refused within that long (ms) after it was opened, twice in a row: the next one waits, longer each time
+const REFUSED_AT_ONCE = 1000;
 // the recent changes older than the replay window are forgotten at most every FORGET_INTERVAL ms
 const FORGET_INTERVAL = 1000;
 // the states of a model kept by Tracked.known
@@ -136,9 +136,9 @@ class HubConnection {
         this.lastResync = null;
         // current wait between two attempts, 0 while the hub answers
         this.retryDelay = 0;
-        /** when the last new session was opened, and the wait before the next one when it was refused at once (0: none) */
+        /** when the last new session was opened, and how many in a row were refused at once */
         this.reopenedAt = -REFUSED_AT_ONCE;
-        this.reopenDelay = 0;
+        this.refusedAtOnce = 0;
         /** the wait after the last refusal of the credentials (0: none since the last session opened) */
         this.loginDelay = 0;
         // no data is sent before this date
@@ -1906,11 +1906,12 @@ class HubConnection {
         this.reopening = true;
         const generation = ++this.generation;
         this.setState('reconnecting');
-        // (the hub gives a session and what is sent with it is refused at once, by a proxy: new ones were opened without a wait)
-        const atOnce = steadyNow() - this.reopenedAt < REFUSED_AT_ONCE;
-        this.reopenDelay = atOnce ? Math.min(Math.max(500, FileSystem_1.FileSystem.reconnect_max_delay), this.reopenDelay * 2 || 500) : 0;
-        if (atOnce)
-            await (0, waitTimeout_1.waitTimeout)(this.reopenDelay * (0.8 + Math.random() * 0.4));
+        // (the hub gives a session and what is sent with it is refused at once, by a proxy: new ones were opened without a
+        // wait. Once only: a hub that restarts again)
+        this.refusedAtOnce = steadyNow() - this.reopenedAt < REFUSED_AT_ONCE ? this.refusedAtOnce + 1 : 0;
+        if (this.refusedAtOnce > 1) {
+            await (0, waitTimeout_1.waitTimeout)(Math.min(Math.max(500, FileSystem_1.FileSystem.reconnect_max_delay), 500 * 2 ** (this.refusedAtOnce - 2)) * (0.8 + Math.random() * 0.4));
+        }
         while (!this.closed) {
             try {
                 const answer = await this.request('post', '', `U ${this.userid} ${this.password} S ${this.fs._num_inst} E `, FileSystem_1.FileSystem.send_timeout, undefined, undefined, 
