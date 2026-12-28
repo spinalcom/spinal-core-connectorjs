@@ -91,10 +91,8 @@
   far. Now:
   - a hub that names `request-ids` (4.2.28, 4.5.0 on) gets the same request again, with its number: it runs it once, as it
     was;
-  - the older ones: the changes are compared with the state of the hub, as after a restart (`replay_window` 0, or several
-    hubs in the program: written whole, as before);
-  - with the hubs 4.2 a list is always written whole: two programs that change one list at the same moment can still undo
-    each other, with or without a lost request.
+  - the older ones (4.0.13) get it again as before. Those hubs, and 4.2, are always sent whole lists: two programs that change one
+    list at the same moment can undo each other, with or without a lost request. Only a hub from 4.5.0 on ends that.
 - Test: `test/lostRequest.test.js` (a real hub, a network that loses requests).
 - **A graph node moved from parent to parent around a restart of the hub could end with no parent**: `addChildren` was refused
   by the program itself, "a child is already in the relation" (status 1). In a new session the first whole copy of a node can
