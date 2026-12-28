@@ -252,6 +252,31 @@ describe('a connection leaves, the network fails', { skip, timeout: 600000 }, ()
     assert.equal(answered, 1);
   });
 
+  it('it stays open, its own way answers again after a request was lost: it knows it at once', async () => {
+    const [a] = opened;
+    const b = connect('b');
+    await load(b);
+    assert.ok(await rest());
+    let lost = 0;
+    let then;
+    // (what a sends is lost, but the question about its changes)
+    proxy.rule = ({ who, method, text }) => {
+      if (method !== 'POST') return undefined;
+      const question = text.includes('l 2147483647 0 E');
+      if (who === 'a' && question) return ((proxy.rule = () => void (then = then || a.getConnectionStatus().state)), undefined);
+      return question || who === 'a' ? (lost++, 'reset') : undefined;
+    };
+    root.sum.add(1);
+    flush();
+    assert.ok(await until(() => lost > 0, 3000));
+    root.v.set(5);
+    flush();
+    assert.ok(await until(() => then !== undefined, 4000));
+    assert.equal(then, 'connected', 'before the next answer of its long poll, up to 30 s later');
+    const { sum, v } = await same();
+    assert.deepEqual([sum, v], [1, 5]);
+  });
+
   it('nothing it sends is answered, the question neither: 2 s, then the others go on', async () => {
     const [a] = opened;
     const b = connect('b');
