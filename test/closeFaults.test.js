@@ -439,6 +439,25 @@ describe('a connection leaves, the network fails', { skip, timeout: 600000 }, ()
     assert.equal(answered, 1);
   });
 
+  it('a proxy that gives a session and refuses what is sent with it (403) for 5 s: a few new sessions, and nothing is lost', async () => {
+    const [a] = opened;
+    await hub.stop();
+    root.sum.add(1);
+    root.list.push(7);
+    flush();
+    let refuses = true;
+    proxy.rule = ({ method, text }) => (refuses && method === 'POST' && !/^U /.test(text) && text.length > 60 ? { status: 403 } : undefined);
+    const from = proxy.posts.length;
+    await hub.start();
+    await sleep(5000);
+    const sessions = proxy.posts.slice(from).filter(({ text }) => /^U /.test(text)).length;
+    refuses = false;
+    assert.ok(await until(() => a.getConnectionStatus().state === 'connected', 20000));
+    const { sum, list } = await same();
+    assert.deepEqual([sum, list], [1, [1, 2, 3, 7]]);
+    assert.ok(sessions < 20, `${sessions} sessions in 5 s`);
+  });
+
   it('it stays open, the answer of its request is lost: it asks about it itself first, not another connection', async () => {
     const b = connect('b');
     await load(b);
