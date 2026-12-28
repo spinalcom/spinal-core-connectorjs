@@ -85,7 +85,8 @@
     each try, for ever;
   - with no other connection open nothing waits; the next one opened to that hub, by the same program, goes on. A
     program that closes all its connections ends as before, and what it had not saved is lost as before;
-  - with a pair, a change of the hub that writes meanwhile: the receipts of the closed connection tell what is made again.
+  - with a pair, a change of the hub that writes meanwhile: the receipts of the closed connection tell what is made again. What
+    is made again counts as not saved (`hasPendingChanges()`) until the hub has it.
 - **A request lost by the network (a connection cut, an error page of a proxy), the hub not restarted, was sent again as
   whole lists and whole values**, over what the other programs had pushed, taken out and added since. In every version so
   far. Now:

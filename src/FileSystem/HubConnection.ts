@@ -2838,6 +2838,11 @@ export class HubConnection {
     this.rebaseOnMade(kept, known);
     // (the ones of the requests that cannot be told too, as after a restart)
     this.holdRecentChanges(known, madeBatch);
+    // (lost for sure: not saved until that comparison is done)
+    written.forEach((_, model) => {
+      const held = this.held.get(model);
+      if (held !== undefined) held.unsaved = true;
+    });
     if (FileSystem._graph !== undefined && (nodesMade.length > 0 || nodesLost.length > 0 || again.size > 0)) {
       FileSystem._graph.moved(fs, nodesMade, nodesLost, again);
     }

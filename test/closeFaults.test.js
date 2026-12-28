@@ -277,6 +277,32 @@ describe('a connection leaves, the network fails', { skip, timeout: 600000 }, ()
     assert.deepEqual([sum, v], [1, 5]);
   });
 
+  it('with receipts, a push the hub lost waits for the state of the list: not said to be saved before', async () => {
+    const before = FileSystem.receipts;
+    FileSystem.receipts = 'always';
+    try {
+      root.w.set(1);
+      const b = connect('b');
+      await load(b);
+      assert.ok(await rest());
+      // (the state of the hub comes late to b, by its long poll)
+      proxy.rule = ({ method, who }) => (who === 'b' && method === 'GET' ? { wait: 1500 } : method === 'POST' && who === 'a' ? { status: 413 } : undefined);
+      root.sum.add(1);
+      root.list.push(7);
+      flush();
+      await sleep(40);
+      root.v.set(5);
+      flush();
+      while (FileSystem.hasPendingChanges()) await sleep(2);
+      const { sum, v, list } = await read();
+      assert.deepEqual([sum, v, list], [1, 5, [1, 2, 3, 7]], 'what was said to be saved is on the hub');
+      proxy.rule = () => undefined;
+      await same();
+    } finally {
+      FileSystem.receipts = before;
+    }
+  });
+
   it('nothing it sends is answered, the question neither: 2 s, then the others go on', async () => {
     const [a] = opened;
     const b = connect('b');
