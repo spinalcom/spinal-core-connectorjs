@@ -12,6 +12,8 @@ export interface Addition {
     value: number;
     made: boolean;
     inPart: boolean;
+    /** the hub did not answer: it may have been killed while it ran that request */
+    running?: boolean;
 }
 /**
  * The life of the connection of a FileSystem to the hub : sending the queued
@@ -697,8 +699,9 @@ export declare function brokenOff(sent: Pick<Sent, 'fresh' | 'created'>, parts: 
  *   than it has is not there. With additions below 0 too, only when nobody else adds: the value is the one after one of them.
  * Without that proof, after requests in several blocks (large): the hub can have been killed among the last models, the
  * list of the ledger there and the value not. It is then the very one of here before the additions that are missing.
- * No receipt proves nothing when only this program adds (alone): the hub saves a value while it runs the request, the
- * receipt is for the next round. The very value one of them gave: it has the ones up to that one.
+ * No receipt proves nothing for the request the hub was running when only this program adds (alone): the hub saves a
+ * value meanwhile, the receipt is for the next round. The very value it gave: it is there, with the ones before. Not
+ * for the requests answered: another program that added as much since the restart was taken for them (fuzz, others).
  */
 export declare function lostOf(all: Addition[], theirs: number | undefined, here: number, cut: boolean, large?: boolean, alone?: boolean): number;
 /**

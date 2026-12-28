@@ -136,7 +136,7 @@ describe('the ledger of a connection', () => {
 
   it('what the hub lost of what was added to a value', () => {
     // value: what the program had after; what: made (its receipt there), lost, part (there without its receipt)
-    const add = (added, value, what) => ({ added, value, made: what === 'made', inPart: what === 'part' });
+    const add = (added, value, what) => ({ added, value, made: what === 'made', inPart: what === 'part', running: what === 'running' });
     const last = (all) => all[all.length - 1].value;
     for (const [what, all, theirs, cut, lost] of [
       ['the receipts tell', [add(1, 11, 'made'), add(2, 13, 'lost'), add(3, 16, 'lost')], 11, false, 5],
@@ -153,13 +153,14 @@ describe('the ledger of a connection', () => {
     ]) {
       assert.equal(lostOf(all, theirs, last(all), cut === true, cut === 'large'), lost, what);
     }
-    // nobody else adds: the hub may have saved the value and not the receipt
+    // nobody else adds: the hub may have saved the value of the request it was running, and not the receipt
     for (const [what, all, theirs, lost] of [
-      ['the value there, not its receipt', [add(1, 1, 'lost')], 1, 0],
-      ['the first two there', [add(1, 11, 'made'), add(2, 13, 'lost'), add(3, 16, 'lost'), add(-4, 12, 'lost')], 13, -1],
-      ['none there', [add(1, 11, 'made'), add(2, 13, 'lost')], 11, 2],
-      ['a value none of them gave', [add(1, 11, 'made'), add(2, 13, 'lost')], 14, 2],
-      ['another program added in between', [add(1, 11, 'made'), add(2, 23, 'lost')], 23, 2],
+      ['the value there, not its receipt', [add(1, 1, 'running')], 1, 0],
+      ['the value there, the receipt of the one before neither', [add(1, 11, 'made'), add(2, 13, 'lost'), add(3, 16, 'running')], 16, 0],
+      ['none there', [add(1, 11, 'made'), add(2, 13, 'running')], 11, 2],
+      ['a value it did not give', [add(1, 11, 'made'), add(2, 13, 'running')], 14, 2],
+      ['another program added in between', [add(1, 11, 'made'), add(2, 23, 'running')], 23, 2],
+      ['answered: the receipts tell', [add(1, 11, 'made'), add(2, 13, 'lost')], 13, 2],
     ]) {
       assert.equal(lostOf(all, theirs, last(all), false, false, true), lost, what);
     }

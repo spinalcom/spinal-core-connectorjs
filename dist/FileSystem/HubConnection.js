@@ -2767,9 +2767,9 @@ class HubConnection {
             if (lost.length === 0)
                 return plan;
             await look([].concat(...lost.map(idsOfCreated)));
-            // (nor without a model of theirs: the hub may have saved a value they added to, and been killed before their
-            // receipt. A value other programs changed lately tells nothing: lostOf)
-            const adds = lost.some(({ wrote }) => wrote.some(({ model, added }) => added !== undefined && this.addsAlone(model)));
+            // (nor without a model of theirs: killed while it ran the one it did not answer, the hub may have saved a value it
+            // added to and not its receipt. A value other programs changed lately tells nothing: lostOf)
+            const adds = lost.some(({ wrote, answered }) => !answered && wrote.some(({ model, added }) => added !== undefined && this.addsAlone(model)));
             if (parts.there.size === 0 && during.size === 0 && !adds)
                 return plan;
         }
@@ -2857,7 +2857,7 @@ class HubConnection {
                     continue;
                 values.add(model);
                 const all = additions.get(model) || [];
-                all.push({ added, value, made: isMade, inPart: isInPart });
+                all.push({ added, value, made: isMade, inPart: isInPart, running: !sent.answered });
                 additions.set(model, all);
             }
             return values;
@@ -4335,8 +4335,9 @@ function brokenOff(sent, parts) {
  *   than it has is not there. With additions below 0 too, only when nobody else adds: the value is the one after one of them.
  * Without that proof, after requests in several blocks (large): the hub can have been killed among the last models, the
  * list of the ledger there and the value not. It is then the very one of here before the additions that are missing.
- * No receipt proves nothing when only this program adds (alone): the hub saves a value while it runs the request, the
- * receipt is for the next round. The very value one of them gave: it has the ones up to that one.
+ * No receipt proves nothing for the request the hub was running when only this program adds (alone): the hub saves a
+ * value meanwhile, the receipt is for the next round. The very value it gave: it is there, with the ones before. Not
+ * for the requests answered: another program that added as much since the restart was taken for them (fuzz, others).
  */
 function lostOf(all, theirs, here, cut, large = false, alone = false) {
     const sum = (some) => some.reduce((total, { added }) => total + added, 0);
@@ -4351,7 +4352,7 @@ function lostOf(all, theirs, here, cut, large = false, alone = false) {
     }
     if (alone && !cut && follows) {
         for (let i = all.length - 1; i >= 0 && !all[i].made; i--)
-            if (all[i].value === theirs)
+            if (all[i].running && all[i].value === theirs)
                 return sum(all.slice(i + 1));
     }
     const before = large && grows ? all.findIndex(({ added, value }) => theirs === value - added) : -1;
