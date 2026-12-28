@@ -347,6 +347,14 @@ export declare class HubConnection {
      * with theirs (settle)
      */
     onHubModels(ids: number[]): void;
+    /**
+     * The models with changes another connection of the program to this hub still has to send, or asks the hub about: these
+     * changes belong to the program. The state a load through this connection gives (all are loaded back in the new session,
+     * after a restart of the hub) is one without them, it is not applied: put over the models it was taken for the state of
+     * here, and the changes were lost. What the hub has comes with their answer, or is compared with them (takeChanges).
+     * textPush: a push of a hub that does not number them, a load or a change of another program
+     */
+    changedElsewhere(textPush: boolean): Set<Model> | undefined;
     /** keep: the models that stay as they are, whatever the answer says */
     private applyResponse;
     /** an answer of the hub put its state over a model changed here since: the local change comes back */

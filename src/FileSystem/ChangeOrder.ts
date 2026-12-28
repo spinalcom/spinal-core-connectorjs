@@ -71,7 +71,7 @@ class Recent {
 }
 
 /** stands for a model whose values are dropped */
-const DROPPED = { set(): void {}, set_attr(): void {}, set_or_push(): void {}, trim(): void {} };
+export const DROPPED = { set(): void {}, set_attr(): void {}, set_or_push(): void {}, trim(): void {} };
 
 /**
  * The order of the changes of a hub (SpinalHub 4.4.0, binary and JSON answers, docs/feature-answer-protocol.md of

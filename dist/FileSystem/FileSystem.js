@@ -33,6 +33,7 @@ const NewAlertMsg_1 = require("../Utils/DomHelper/NewAlertMsg");
 const connectorVersion_1 = require("../Utils/connectorVersion");
 const Directory_1 = require("./Models/Directory");
 const HubConnection_1 = require("./HubConnection");
+const ChangeOrder_1 = require("./ChangeOrder");
 const ModelTable_1 = require("./ModelTable");
 const PathTransfer_1 = require("./PathTransfer");
 const HubAnswer_1 = require("./HubAnswer");
@@ -693,6 +694,10 @@ class FileSystem {
             console.log('chan ->', FileSystem._describe_answer(responseText));
         this._eval_hub_answer(responseText, true, afterEval, true);
     }
+    /** an answer in JavaScript without the values it gives these models (they stay what other models refer to) */
+    static _without(answer, kept) {
+        return answer.replace(/^((?:var )?tmp ?= ?)?FSo\[(\d+)\](?=[.;])/gm, (text, tmp, id) => kept.has(FileSystem._models.get(Number(id))) ? `${tmp || ''}FileSystem._dropped` : text);
+    }
     static _describe_answer(answer) {
         if (answer === null || typeof answer === 'string')
             return answer;
@@ -706,16 +711,18 @@ class FileSystem {
      * @memberof FileSystem
      */
     _eval_hub_answer(responseText, withCallbacks, afterEval, fromPush = false) {
-        var _a, _b;
+        var _a, _b, _d, _e;
         if (!responseText)
             return;
         // the order of the changes (SpinalHub 4.4.0): a push older than a local change not answered yet is kept aside
         const order = this._hub ? this._hub.order : undefined;
+        // the models that keep their state: with changes another connection to the hub still has to send
+        const kept = (_b = (_a = this._hub) === null || _a === void 0 ? void 0 : _a.changedElsewhere) === null || _b === void 0 ? void 0 : _b.call(_a, fromPush && typeof responseText === 'string');
         const _c = []; // callbacks
         const created = [];
         const fresh = []; // the models this answer creates
         // the models it sends, for the connection settling the changes held through a restart of the hub
-        const sent = this._hub && ((_b = (_a = this._hub).isHolding) === null || _b === void 0 ? void 0 : _b.call(_a)) ? [] : undefined;
+        const sent = this._hub && ((_e = (_d = this._hub).isHolding) === null || _e === void 0 ? void 0 : _e.call(_d)) ? [] : undefined;
         const _w = (sid, className) => {
             if (sent !== undefined)
                 sent.push(sid);
@@ -743,6 +750,8 @@ class FileSystem {
         FileSystem._hubs_watch = FileSystem._any_hub_watches();
         try {
             if (typeof responseText === 'string') {
+                if (kept !== undefined)
+                    responseText = FileSystem._without(responseText, kept);
                 // FSo[id] of a model not in memory: a stand-in (see _stand_in)
                 FileSystem._models.missing = FileSystem._stand_in;
                 // a statement of the hub that throws (a model whose set throws, a method a model of another kind lacks) no
@@ -820,8 +829,11 @@ class FileSystem {
                             (_b = (_a = this._hub).notePushed) === null || _b === void 0 ? void 0 : _b.call(_a, id);
                         if (order === undefined)
                             return;
-                        if (fromPush)
+                        if (fromPush) {
                             order.pushed(id, n, FileSystem._models.get(id));
+                            // (a change, not a load: the order tells)
+                            kept === null || kept === void 0 ? void 0 : kept.delete(FileSystem._models.get(id));
+                        }
                         else {
                             const model = FileSystem._models.get(id);
                             order.changeAnswered(id, n, model);
@@ -830,6 +842,8 @@ class FileSystem {
                     },
                     values: (id) => {
                         const m = FileSystem._models.get(id);
+                        if (kept !== undefined && kept.has(m))
+                            return ChangeOrder_1.DROPPED;
                         return order === undefined ? m : order.values(id, m);
                     },
                 };
@@ -1984,6 +1998,7 @@ FileSystem.CONNECTOR = `spinal-core-connectorjs/${(0, connectorVersion_1.connect
  */
 FileSystem._callback_wait_timeout = 30000;
 FileSystem._sends_after_task = false;
+FileSystem._dropped = ChangeOrder_1.DROPPED;
 FileSystem._send_after_push_planned = false;
 /**
  * to be redefined to change the handling of a connection that gave up :

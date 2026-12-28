@@ -23,7 +23,7 @@
  * <http://resources.spinalcom.com/licenses.pdf>.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.ChangeOrder = void 0;
+exports.ChangeOrder = exports.DROPPED = void 0;
 /** stands for a model whose values are kept aside: it records what the answer does to it */
 class Recorder {
     constructor() {
@@ -70,7 +70,7 @@ class Recent {
     }
 }
 /** stands for a model whose values are dropped */
-const DROPPED = { set() { }, set_attr() { }, set_or_push() { }, trim() { } };
+exports.DROPPED = { set() { }, set_attr() { }, set_or_push() { }, trim() { } };
 /**
  * The order of the changes of a hub (SpinalHub 4.4.0, binary and JSON answers, docs/feature-answer-protocol.md of
  * SpinalHub, "Order of the changes"). The hub numbers each change of the client in the answer to its POST, and each
@@ -175,9 +175,9 @@ class ChangeOrder {
         if (decision === undefined)
             return model;
         if (decision === 'drop')
-            return DROPPED;
+            return exports.DROPPED;
         const held = this.held.get(id);
-        return held === undefined ? DROPPED : held.recorder;
+        return held === undefined ? exports.DROPPED : held.recorder;
     }
     /** the push applied: its decisions end with it */
     endPush() {

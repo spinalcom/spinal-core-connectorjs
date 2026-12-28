@@ -1531,6 +1531,25 @@ export class HubConnection {
     if (FileSystem._objects_to_send.size > 0) FileSystem._send_data_to_hub_debounced();
   }
 
+  /**
+   * The models with changes another connection of the program to this hub still has to send, or asks the hub about: these
+   * changes belong to the program. The state a load through this connection gives (all are loaded back in the new session,
+   * after a restart of the hub) is one without them, it is not applied: put over the models it was taken for the state of
+   * here, and the changes were lost. What the hub has comes with their answer, or is compared with them (takeChanges).
+   * textPush: a push of a hub that does not number them, a load or a change of another program
+   */
+  changedElsewhere(textPush: boolean): Set<Model> | undefined {
+    if (textPush && !this.resyncing) return undefined;
+    const attempts = this.leftHere().map((left) => left.attempt);
+    for (const other of this.sameHubConnections()) {
+      const attempt = other.unanswered || (this.resyncing || !isOpenSession(other.fs._session_num) ? other.sending : null);
+      if (attempt) attempts.push(attempt);
+    }
+    if (attempts.length === 0) return undefined;
+    // (held here: the state of the hub is what they wait for, settle)
+    return new Set(attempts.flatMap(({ taken }) => taken.filter((model) => !this.held.has(model))));
+  }
+
   /** keep: the models that stay as they are, whatever the answer says */
   private applyResponse(responseText: HubAnswer, protectFrom?: number, keep: Model[] = []): void {
     // the models changed locally after the batch left : the answer brings

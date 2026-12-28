@@ -3,6 +3,9 @@
 ## Not released (opt/restart-fix-beta, opt/stale-beta)
 
 - **Changes lost by a hub that is killed (or loses its power), and not sent again by the program:**
+  - with several connections to the hub: the changes of a request on its way for more than 10 s as the hub was killed. The
+    connection that opened its session first loaded the models back, and the state of the hub was put over changes that
+    another one still had to send;
   - a value changed while the models are loaded back after a restart, answered, then lost by a second restart: the
     state of the hub was put over it in the program too;
   - an attribute replaced twice, the second time while the hub is away, when an attribute was taken out too: the hub

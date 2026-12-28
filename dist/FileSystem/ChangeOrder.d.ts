@@ -1,6 +1,13 @@
 import type { Model } from '../Models/Model';
 /** the calls of an answer on a model, kept to be made later */
 type Call = [method: string, args: any[]];
+/** stands for a model whose values are dropped */
+export declare const DROPPED: {
+    set(): void;
+    set_attr(): void;
+    set_or_push(): void;
+    trim(): void;
+};
 /**
  * The order of the changes of a hub (SpinalHub 4.4.0, binary and JSON answers, docs/feature-answer-protocol.md of
  * SpinalHub, "Order of the changes"). The hub numbers each change of the client in the answer to its POST, and each
