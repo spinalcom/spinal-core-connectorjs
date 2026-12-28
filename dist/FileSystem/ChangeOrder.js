@@ -23,7 +23,7 @@
  * <http://resources.spinalcom.com/licenses.pdf>.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.ChangeOrder = void 0;
+exports.ChangeOrder = exports.DROPPED = void 0;
 /** stands for a model whose values are kept aside: it records what the answer does to it */
 class Recorder {
     /** order: the number of the value recorded; before: the value held so far, which this one replaces */
@@ -110,7 +110,7 @@ class Recent {
     }
 }
 /** stands for a model whose values are dropped */
-const DROPPED = {
+exports.DROPPED = {
     set() { },
     set_attr() { },
     set_or_push() { },
@@ -222,9 +222,9 @@ class ChangeOrder {
         if (decision === undefined)
             return model;
         if (decision === 'drop')
-            return DROPPED;
+            return exports.DROPPED;
         const held = this.held.get(id);
-        return held === undefined ? DROPPED : held.recorder;
+        return held === undefined ? exports.DROPPED : held.recorder;
     }
     /** the push applied: its decisions end with it */
     endPush() {

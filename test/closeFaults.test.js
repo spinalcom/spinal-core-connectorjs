@@ -33,7 +33,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spinalCore, FileSystem, Model, Lst } = require('..');
-const { Hub, skip, sleep, until, freePort } = require('./realHub');
+const { Hub, skip, skipBefore, sleep, until, freePort } = require('./realHub');
 const { faultProxy } = require('./faultProxy');
 
 /** the others wait 2 s at most for what became of a request, and load back what a closed connection loaded */
@@ -240,6 +240,91 @@ describe('a connection leaves, the network fails', { skip, timeout: 600000 }, ()
       }
     });
   }
+
+  for (const [what, other] of [
+    ['another change is made then', true],
+    ['the first one answers after', false],
+  ]) {
+    it(`a request on its way as the hub restarts, the other connection opens its session first, ${what}: nothing is lost`, async () => {
+      const b = connect('b');
+      await load(b);
+      assert.ok(await rest());
+      // (its request waits on its way until the hub stops, from then on it does not reach it at all)
+      let stops = false;
+      let passes = false;
+      const window = FileSystem.replay_window;
+      try {
+        FileSystem.replay_window = 300;
+        const waits = { wait: 50, get then() { return stops ? 'reset' : waits; } };
+        proxy.rule = ({ method, who }) => {
+          if (who !== 'a' || passes) return undefined;
+          return stops ? { status: 502 } : method === 'POST' ? waits : undefined;
+        };
+        root.sum.add(1);
+        root.v.set(5);
+        root.list.push(7);
+        flush();
+        await sleep(1000);
+        // (the hub answers b, as at the end of a long poll: these changes are older than what it looks at again after
+        // the restart)
+        assert.equal(await b._hub.sessionKnown(b._session_num), true);
+        stops = true;
+        await hub.stop();
+        await hub.start();
+        const opened = () => b.getConnectionStatus().sessionsOpened === 2 && b.getConnectionStatus().state === 'connected';
+        assert.ok(await until(opened, 20000));
+        assert.deepEqual([root.sum.get(), root.v.get(), root.list.get()], [1, 5, [1, 2, 3, 7]], 'the program keeps its changes');
+        if (other) root.w.set(3);
+        flush();
+        await sleep(1000);
+        passes = true;
+        const { sum, v, w, list } = await same();
+        assert.deepEqual([sum, v, w, list, lost], [1, 5, other ? 3 : 0, [1, 2, 3, 7], []]);
+      } finally {
+        stops = true;
+        FileSystem.replay_window = window;
+      }
+    });
+  }
+
+  for (const closes of [false, true]) it(`receipts, a hub killed just after its answer, the connection that sent the changes ${closes ? 'closes without a new session' : 'opens its session last'}: they are made again, once`, { skip: skipBefore('4.7.1') }, async () => {
+    const receipts = FileSystem.receipts;
+    FileSystem.receipts = 'always';
+    let passes = false;
+    try {
+      // (new sessions, that keep them)
+      const [first] = opened;
+      const own = connect('own');
+      await load(own);
+      first.close();
+      for (const who of ['b', 'c']) await load(connect(who));
+      root.w.set(1);
+      assert.ok(await rest());
+      await sleep(3000);   // (written by the hub)
+      root.sum.add(1);
+      root.v.set(5);
+      root.list.push(7);
+      assert.ok(await rest());
+      proxy.rule = ({ who }) => (who === 'own' && !passes ? { status: 502 } : undefined);
+      const { proc } = hub;
+      const gone = new Promise((resolve) => proc.once('exit', resolve));
+      proc.kill('SIGKILL');
+      await gone;
+      await sleep(1200);
+      await hub.start();
+      assert.ok(await until(() => opened.slice(2).every((conn) => conn.getConnectionStatus().sessionsOpened >= 2 && conn.getConnectionStatus().state === 'connected'), 20000));
+      await sleep(1000);
+      if (closes) own.close();
+      passes = true;
+      // (what was answered is read, or compared, with the new session)
+      assert.ok(await until(() => (closes ? opened.slice(2).some((conn) => conn.getConnectionStatus().sessionsOpened >= 3) : own.getConnectionStatus().sessionsOpened >= 2), 20000));
+      assert.ok(await until(() => opened.slice(closes ? 2 : 1).every((conn) => conn.getConnectionStatus().state === 'connected'), 20000));
+      const { sum, v, w, list } = await same();
+      assert.deepEqual([sum, v, w, list, lost], [1, 5, 1, [1, 2, 3, 7], []]);
+    } finally {
+      FileSystem.receipts = receipts;
+    }
+  });
 
   const open = { 'a page of a proxy (502)': { status: 502 }, 'refused as too large (413)': { status: 413 }, 'a 400 of a proxy': { status: 400 }, 'reset each time': 'reset' };
   for (const [what, fault] of Object.entries(open)) {

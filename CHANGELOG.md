@@ -26,6 +26,12 @@
   (`rights-enforced`; `FileSystem.several_accounts`, `'refuse'` by default), an account with limited rights gets its models back after a
   restart (by the paths it loaded, then by what holds them).
 - **Fixed, around the restart of one hub too**:
+  - with several connections to the hub: the changes of a request on its way for more than 10 s as the hub was killed. The
+    connection that opened its session first loaded the models back, and the state of the hub was put over changes that
+    another one still had to send;
+  - the same with receipts (`FileSystem.receipts = 'always'`, or a pair of hubs): what a request answered just before had
+    changed, when the connection that sent it came back after another one, or closed. With three connections, what it had
+    added to a value could be added twice;
   - an item pushed while the models are loaded back was twice in the list, and a value changed by `add()` was written
     whole, over what the others had added;
   - a value changed while the request that creates its model was on its way, changed again and lost with the hub, was

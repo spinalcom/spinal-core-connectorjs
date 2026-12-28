@@ -791,8 +791,12 @@ class HubConnection {
     /** what this connection knew goes to another one, which follows the models in memory from now on */
     passOn() {
         const next = this.successor(true);
+        // (it did not come back: the hub may have restarted, a new session reads what became of the answered ones, readLedger)
+        const reads = next !== undefined && this.deferring && this.ledger.sent.length > 0 && !next.reopening && next.searching === null;
         if (next !== undefined)
             next.takeOver(this);
+        if (reads)
+            next.loseSession();
         // (open, its session follows its models)
         if (this.closed || this.state === 'refused')
             HubConnection.handOver(this);
@@ -2010,6 +2014,30 @@ class HubConnection {
         if (FileSystem_1.FileSystem._objects_to_send.size > 0)
             FileSystem_1.FileSystem._send_data_to_hub_debounced();
     }
+    /**
+     * The models with changes another connection of the program to this hub still has to send, or asks the hub about: these
+     * changes belong to the program. The state a load through this connection gives (all are loaded back in the new session,
+     * after a restart of the hub) is one without them, it is not applied: put over the models it was taken for the state of
+     * here, and the changes were lost. What the hub has comes with their answer, or is compared with them (takeChanges).
+     * textPush: a push of a hub that does not number them, a load or a change of another program
+     */
+    changedElsewhere(textPush) {
+        if (textPush && !this.resyncing)
+            return undefined;
+        const attempts = this.leftHere().map((left) => left.attempt);
+        for (const other of this.sameHubConnections()) {
+            const attempt = other.unanswered || (this.resyncing || !isOpenSession(other.fs._session_num) ? other.sending : null);
+            if (attempt)
+                attempts.push(attempt);
+            // (what its receipts tell of: answered, it makes again what the hub lost of it)
+            if (this.resyncing)
+                attempts.push(...other.ledger.sent);
+        }
+        if (attempts.length === 0)
+            return undefined;
+        // (held here: the state of the hub is what they wait for, settle)
+        return new Set(attempts.flatMap(({ taken }) => taken.filter((model) => !this.held.has(model))));
+    }
     /** keep: the models that stay as they are, whatever the answer says */
     applyResponse(responseText, protectFrom, keep = []) {
         // the models changed locally after the batch left : the answer brings
@@ -2772,6 +2800,10 @@ class HubConnection {
      */
     recover(plan) {
         var _a, _b;
+        // (what a connection left is asked about by each one that opens its session: the first one told goes on with it)
+        this.ledger.sent = this.ledger.sent.filter((sent) => !sent.recovered);
+        for (const sent of this.ledger.sent)
+            sent.recovered = true;
         const fs = this.fs;
         const count = { made: 0, lost: 0, unknown: 0 };
         const nodesMade = [];

@@ -1004,6 +1004,9 @@ export declare class FileSystem {
     send_data_eval(responseText: HubAnswer, afterEval?: () => void): void;
     /** a push of the hub; it may carry the data and the callbacks of loads (load_channel) */
     private make_channel_eval;
+    /** an answer in JavaScript without the values it gives these models (they stay what other models refer to) */
+    private static _without;
+    private static readonly _dropped;
     private static _describe_answer;
     /**
      * apply an answer of the hub : its operations (binary or JSON, SpinalHub 4.4.0), or the javascript of the older

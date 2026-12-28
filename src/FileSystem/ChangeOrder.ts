@@ -112,7 +112,7 @@ class Recent {
 }
 
 /** stands for a model whose values are dropped */
-const DROPPED = {
+export const DROPPED = {
   set(): void {},
   set_attr(): void {},
   set_or_push(): void {},

@@ -57,6 +57,7 @@ import {
   type NodeParent,
   type NodeRelation,
 } from './HubAnswer';
+import { DROPPED } from './ChangeOrder';
 import { CommandWriter, type RequestFormat } from './HubCommands';
 import type { Wrote } from './HubLedger';
 
@@ -1819,6 +1820,14 @@ export class FileSystem {
     this._eval_hub_answer(responseText, true, afterEval, true);
   }
 
+  /** an answer in JavaScript without the values it gives these models (they stay what other models refer to) */
+  private static _without(answer: string, kept: Set<Model>): string {
+    return answer.replace(/^((?:var )?tmp ?= ?)?FSo\[(\d+)\](?=[.;])/gm, (text, tmp, id) =>
+      kept.has(FileSystem._models.get(Number(id))) ? `${tmp || ''}FileSystem._dropped` : text
+    );
+  }
+  private static readonly _dropped = DROPPED;
+
   private static _describe_answer(answer: HubAnswer): any {
     if (answer === null || typeof answer === 'string') return answer;
     return answer.format === 'json' ? JSON.stringify(answer.data) : `[binary answer, ${answer.data.length} bytes]`;
@@ -1840,6 +1849,8 @@ export class FileSystem {
     if (!responseText) return;
     // the order of the changes (SpinalHub 4.4.0): a push older than a local change not answered yet is kept aside
     const order = this._hub ? this._hub.order : undefined;
+    // the models that keep their state: with changes another connection to the hub still has to send
+    const kept = this._hub?.changedElsewhere?.(fromPush && typeof responseText === 'string');
     const _c: [nbCb: number, servId: number, error: boolean][] = []; // callbacks
     const created: { cb: SpinalLoadCallBack<Model>; _obj: Model }[] = [];
     const fresh: Model[] = []; // the models this answer creates
@@ -1882,6 +1893,7 @@ export class FileSystem {
     FileSystem._hubs_watch = FileSystem._any_hub_watches();
     try {
       if (typeof responseText === 'string') {
+        if (kept !== undefined) responseText = FileSystem._without(responseText, kept);
         // FSo[id] of a model not in memory: a stand-in (see _stand_in)
         FileSystem._models.missing = FileSystem._stand_in;
         // a statement of the hub that throws (a model whose set throws, a method a model of another kind lacks) no
@@ -1949,7 +1961,11 @@ export class FileSystem {
           seq: (id, n) => {
             if (fromPush && this._hub) this._hub.notePushed?.(id);
             if (order === undefined) return;
-            if (fromPush) order.pushed(id, n, FileSystem._models.get(id));
+            if (fromPush) {
+              order.pushed(id, n, FileSystem._models.get(id));
+              // (a change, not a load: the order tells)
+              kept?.delete(FileSystem._models.get(id));
+            }
             else {
               const model = FileSystem._models.get(id);
               order.changeAnswered(id, n, model);
@@ -1958,6 +1974,7 @@ export class FileSystem {
           },
           values: (id) => {
             const m = FileSystem._models.get(id);
+            if (kept !== undefined && kept.has(m)) return DROPPED;
             return order === undefined ? m : order.values(id, m);
           },
           listEpoch: () => epoch,

@@ -76,6 +76,8 @@ export interface Sent {
     /** the ones of created that had nothing then: empty on the hub is what was written */
     bare: Set<Model>;
     taken: Model[];
+    /** a connection went on with what the hub that took over lost of it (HubConnection.recover) */
+    recovered?: boolean;
     wrote: Wrote[];
     /** the request with changes it is, counted by the connection (HubConnection.batches) */
     batch: number;
