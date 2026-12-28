@@ -857,7 +857,9 @@ class HubConnection {
             if (next === undefined)
                 break;
             const question = {};
-            const timer = setTimeout(() => { var _a; return (_a = question.controller) === null || _a === void 0 ? void 0 : _a.abort(); }, Math.min(ASK_LIMIT - CHECK_LIMIT, limit - Date.now()));
+            // (no answer by its own way: time is left for the other one, the hub may still run that request)
+            const most = i === 0 && this.successor() !== undefined ? ASK_LIMIT - 2 * CHECK_LIMIT : ASK_LIMIT - CHECK_LIMIT;
+            const timer = setTimeout(() => { var _a; return (_a = question.controller) === null || _a === void 0 ? void 0 : _a.abort(); }, Math.min(most, limit - Date.now()));
             try {
                 // (by the way of this one first, whose requests are followed here, then of the one that goes on: a proxy may stop
                 // one of them. The other one first: with a hub that answers in text, changes were lost at ordinary network faults)
