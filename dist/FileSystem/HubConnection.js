@@ -822,7 +822,9 @@ class HubConnection {
                 // (by the way of this one, or of the one that goes on: a proxy may stop one of them)
                 const by = i % 2 === 0 ? this : next;
                 const answer = await by.request('post', '', `s ${attempt.request.session} l ${NEVER_RAN} 0 E `, 0, undefined, attempt.request.number, 0, true, question);
-                return this.toldOf(left, answer);
+                this.toldOf(left, answer);
+                // (it answers this one again: no wait for the next answer of its long poll, up to 30 s)
+                return by.closed ? undefined : by.onHubAnswered();
             }
             catch (error) {
                 const kind = classify(error);
