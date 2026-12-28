@@ -68,7 +68,7 @@ const lefts = new Set<Left>();
 /** the others wait for that question so long at most (ms), the check that the hub answers them included */
 const ASK_LIMIT = 2000;
 const CHECK_LIMIT = 500;
-/** ... or while the hub says that it runs the request: they would wait for it in the hub too */
+/** ... or, for the models a connection that closed created: they would be there twice */
 const RUNNING_LIMIT = 10000;
 /** its answer is on its way most of the time: not asked before */
 const ASK_AFTER = 100;
@@ -200,6 +200,8 @@ interface Unanswered {
   steadyAt?: number;
   // the hub still runs it: not sent again before (steadyNow)
   notBefore?: number;
+  // the hub said that it runs it: another connection does not take this one for a failing one before (steadyNow)
+  runsUntil?: number;
   controller?: AbortController;
   // what it adds to values, the pushes and removes of lists
   ops?: Wrote[];
@@ -501,7 +503,8 @@ export class HubConnection {
    * another one is there. The rules:
    * 1. here is the only place where it gives away what it holds, nothing waits for it after
    * 2. its last request is never sent again: the hub is asked what became of it (ask)
-   * 3. the other connections wait for that question only, ASK_LIMIT at most (RUNNING_LIMIT when it closed and created models, waitsForClosed)
+   * 3. the other connections wait for that question only, ASK_LIMIT at most (RUNNING_LIMIT when it closed and created models; as
+   *    long as the hub says that it runs the request, waitsForClosed)
    * 4. what the hub does not have is compared with its state as after a restart, never written over what others changed
    * 5. a connection the hub answers goes on after it (successor); with none, nobody waits: the first that is one does
    * 6. what it left leaves in requests of its own (apart): refused, it is given up and stops nobody
@@ -568,7 +571,7 @@ export class HubConnection {
     return lefts.size === 0 ? [] : Array.from(lefts).filter((left) => left.by.sameHub(this));
   }
 
-  /** the hub is asked about a request a connection to it left: the others wait (ask ends in ASK_LIMIT or RUNNING_LIMIT) */
+  /** the hub is asked about a request a connection to it left: the others wait (ask ends in ASK_LIMIT or RUNNING_LIMIT, or with that request) */
   waitsForClosed(): boolean {
     let waits = false;
     for (const left of this.leftHere()) {
@@ -608,14 +611,15 @@ export class HubConnection {
       const timer = setTimeout(() => question.controller?.abort(), Math.min(ASK_LIMIT - CHECK_LIMIT, limit - Date.now()));
       try {
         // (by the way of this one, or of the one that goes on: a proxy may stop one of them)
-        const by = i % 2 === 0 ? this : next;
+        const by = i % 2 === 0 ? this : (this.healthy() ? undefined : this.successor()) ?? next;
         const answer = await by.request('post', '', `s ${attempt.request.session} l ${NEVER_RAN} 0 E `, 0, undefined, attempt.request.number, 0, true, question);
         this.toldOf(left, answer);
         // (it answers this one again: no wait for the next answer of its long poll, up to 30 s)
         return by.closed ? undefined : by.onHubAnswered();
       } catch (error) {
         const kind = classify(error);
-        if (isRequestRunning(error)) limit = Math.min(startedAt + RUNNING_LIMIT, Date.now() + ASK_LIMIT);
+        // (it ends, or the hub does: made again meanwhile, its changes would be there twice. Time for a try by each way)
+        if (isRequestRunning(error)) limit = Math.max(limit, Date.now() + 2 * ASK_LIMIT);
         else if (kind !== 'unreachable' && kind !== 'http') break;
       } finally {
         clearTimeout(timer);
@@ -1192,6 +1196,7 @@ export class HubConnection {
   /**
    * changes another connection to this hub sent wait to be sent again: the next ones go after them (_changes_takers). Not
    * for more than ASK_LIMIT when the hub answers this one: the other leaves them after CHECK_LIMIT, open as it is
+   * (later when the hub said that it runs them, runsUntil)
    */
   waitsForOther(): boolean {
     if (this.unnumbered()) return false;
@@ -1201,9 +1206,10 @@ export class HubConnection {
       const attempt = other.unanswered;
       if (attempt.watched) continue;
       attempt.watched = true;
-      void pause(Math.max(0, (attempt.at || Date.now()) + CHECK_LIMIT - Date.now())).then(() => {
+      void pause(Math.max(0, (attempt.at || Date.now()) + CHECK_LIMIT - Date.now(), (attempt.runsUntil ?? 0) - steadyNow())).then(() => {
         attempt.watched = false;
         if (other.unanswered !== attempt || other.closed) return;
+        if (steadyNow() < (attempt.runsUntil ?? 0)) return FileSystem._send_data_to_hub_debounced();
         if (!other.reopening && !other.resyncing && other.successor() !== undefined) other.stepBack();
         FileSystem._send_data_to_hub_debounced();
       });
@@ -1744,6 +1750,7 @@ export class HubConnection {
       // the hub still runs the first copy of this numbered batch: asked again once it is done
       // (nothing holds a first copy anymore: at the pace of the copies, postWithCopies)
       if (isOld(attempt)) attempt.notBefore = steadyNow() + FileSystem.stuck_request_timeout;
+      attempt.runsUntil = Math.max(steadyNow(), attempt.notBefore ?? 0) + ASK_LIMIT;
       this.retryDelay = 0;
       this.backOff(retryAfter(error));
       return;
@@ -2535,6 +2542,8 @@ export class HubConnection {
       let done = false;
       let firstMovedAt = Date.now();
       let copy: { controller: AbortController; movedAt: number } | null = null;
+      // the hub said so of the last copy
+      let runs = false;
       const finish = (end: () => void): void => {
         if (done) return;
         done = true;
@@ -2545,6 +2554,7 @@ export class HubConnection {
         const controller = new AbortController();
         const current = { controller, movedAt: Date.now() };
         copy = current;
+        runs = false;
         this.inFlight.add(controller);
         post(controller.signal, () => (current.movedAt = Date.now()))
           .then(
@@ -2559,6 +2569,7 @@ export class HubConnection {
               if (isRequestRunning(error)) {
                 // the hub runs the first copy: it is alive, waited again
                 firstMovedAt = Date.now();
+                runs = true;
                 return;
               }
               const kind = classify(error);
@@ -2593,6 +2604,7 @@ export class HubConnection {
           if (now - firstMovedAt < stuckAfter) return;
           if (attempt?.writer === undefined || !isOld(attempt)) return sendCopy();
           // no copy of it anymore: it goes again in text (sendQueuedData)
+          if (runs) attempt.runsUntil = steadyNow() + ASK_LIMIT;
           finish(() => {
             first.abort();
             reject(new Error('no answer'));

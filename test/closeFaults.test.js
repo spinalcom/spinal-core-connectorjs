@@ -200,6 +200,47 @@ describe('a connection leaves, the network fails', { skip, timeout: 600000 }, ()
     assert.deepEqual([sum, list, lost], [1, [1, 2, 3, 7], []]);
   });
 
+  for (const [what, closes] of [
+    ['it closed', true],
+    ['it stays open, past 4 min', false],
+  ]) {
+    it(`the hub runs its last request for 13 s and says it, ${what}: made once`, async () => {
+      const [a] = opened;
+      const b = connect('b');
+      await load(b);
+      assert.ok(await rest());
+      const { now } = Date;
+      const stuck = FileSystem.stuck_request_timeout;
+      let first;
+      let runs = true;
+      proxy.rule = ({ method, number }) => {
+        if (method !== 'POST' || !number || !runs) return undefined;
+        if (first !== undefined) return number === first ? { status: 503, headers: { 'x-spinal-error': 'request_running' } } : undefined;
+        first = number;
+        setTimeout(() => (runs = false), 13100);
+        return { wait: 13000 };
+      };
+      try {
+        FileSystem.stuck_request_timeout = 400;
+        root.sum.add(1);
+        root.list.push(7);
+        flush();
+        while (first === undefined) await sleep(5);
+        if (closes) a.close();
+        else Date.now = () => now() + 250000;
+        await sleep(500);
+        root.v.set(5);
+        flush();
+        while (runs) await sleep(50);
+        const { sum, v, list } = await same();
+        assert.deepEqual([sum, v, list, lost], [1, 5, [1, 2, 3, 7], []]);
+      } finally {
+        Date.now = now;
+        FileSystem.stuck_request_timeout = stuck;
+      }
+    });
+  }
+
   const open = { 'a page of a proxy (502)': { status: 502 }, 'refused as too large (413)': { status: 413 }, 'a 400 of a proxy': { status: 400 }, 'reset each time': 'reset' };
   for (const [what, fault] of Object.entries(open)) {
     it(`it stays open, and nothing it sends passes (${what}): the other one goes on in its place`, async () => {
