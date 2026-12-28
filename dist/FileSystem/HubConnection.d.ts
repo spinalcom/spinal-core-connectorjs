@@ -166,7 +166,7 @@ export declare class HubConnection {
      * another one is there. The rules:
      * 1. here is the only place where it gives away what it holds, nothing waits for it after
      * 2. its last request is never sent again: the hub is asked what became of it (ask)
-     * 3. the other connections wait for that question only, ASK_LIMIT at most (waitsForClosed)
+     * 3. the other connections wait for that question only, ASK_LIMIT at most (RUNNING_LIMIT when it closed and created models, waitsForClosed)
      * 4. what the hub does not have is compared with its state as after a restart, never written over what others changed
      * 5. a connection the hub answers goes on after it (successor); with none, nobody waits: the first that is one does
      * 6. what it left leaves in requests of its own (apart): refused, it is given up and stops nobody
@@ -185,7 +185,7 @@ export declare class HubConnection {
     private passOn;
     /** the requests connections to this hub left, that nobody knows the end of */
     private leftHere;
-    /** the hub is asked about a request a connection to it left: the others wait (ask ends in ASK_LIMIT) */
+    /** the hub is asked about a request a connection to it left: the others wait (ask ends in ASK_LIMIT or RUNNING_LIMIT) */
     waitsForClosed(): boolean;
     /** a session is open: what connections to this hub left goes on. true: the hub is asked, the models are loaded back after */
     private takeLeft;

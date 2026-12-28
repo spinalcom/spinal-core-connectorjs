@@ -180,6 +180,26 @@ describe('a connection leaves, the network fails', { skip, timeout: 600000 }, ()
     });
   }
 
+  it('its last request made a new item, ran, its answer is lost, the question about it refused for 3 s: made once', async () => {
+    const [a] = opened;
+    const b = connect('b');
+    await load(b);
+    assert.ok(await rest());
+    let cut = 0;
+    proxy.rule = ({ method, who, text }) => {
+      if (method !== 'POST') return undefined;
+      if (who === 'a' && cut === 0) return (cut = Date.now()), 'cut';
+      return text.includes('l 2147483647 0 E') && Date.now() - cut < 3000 ? { status: 502 } : undefined;
+    };
+    root.sum.add(1);
+    root.list.push(7);
+    flush();
+    while (cut === 0) await sleep(5);
+    a.close();
+    const { sum, list } = await same();
+    assert.deepEqual([sum, list, lost], [1, [1, 2, 3, 7], []]);
+  });
+
   const open = { 'a page of a proxy (502)': { status: 502 }, 'refused as too large (413)': { status: 413 }, 'a 400 of a proxy': { status: 400 }, 'reset each time': 'reset' };
   for (const [what, fault] of Object.entries(open)) {
     it(`it stays open, and nothing it sends passes (${what}): the other one goes on in its place`, async () => {

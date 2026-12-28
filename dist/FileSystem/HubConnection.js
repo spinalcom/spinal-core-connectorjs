@@ -374,7 +374,7 @@ class HubConnection {
      * another one is there. The rules:
      * 1. here is the only place where it gives away what it holds, nothing waits for it after
      * 2. its last request is never sent again: the hub is asked what became of it (ask)
-     * 3. the other connections wait for that question only, ASK_LIMIT at most (waitsForClosed)
+     * 3. the other connections wait for that question only, ASK_LIMIT at most (RUNNING_LIMIT when it closed and created models, waitsForClosed)
      * 4. what the hub does not have is compared with its state as after a restart, never written over what others changed
      * 5. a connection the hub answers goes on after it (successor); with none, nobody waits: the first that is one does
      * 6. what it left leaves in requests of its own (apart): refused, it is given up and stops nobody
@@ -448,7 +448,7 @@ class HubConnection {
     leftHere() {
         return lefts.size === 0 ? [] : Array.from(lefts).filter((left) => left.by.sameHub(this));
     }
-    /** the hub is asked about a request a connection to it left: the others wait (ask ends in ASK_LIMIT) */
+    /** the hub is asked about a request a connection to it left: the others wait (ask ends in ASK_LIMIT or RUNNING_LIMIT) */
     waitsForClosed() {
         let waits = false;
         for (const left of this.leftHere()) {
@@ -476,7 +476,8 @@ class HubConnection {
         const { attempt } = left;
         const startedAt = Date.now();
         const numbered = attempt.request !== undefined;
-        let limit = startedAt + ASK_LIMIT - CHECK_LIMIT;
+        // (closed, what it created would be there twice if nobody can tell: asked for longer)
+        let limit = startedAt + (this.closed && attempt.registered.length > 0 ? RUNNING_LIMIT : ASK_LIMIT) - CHECK_LIMIT;
         left.asking = true;
         // (it waited, and never left)
         if (attempt.at === undefined)
@@ -490,7 +491,7 @@ class HubConnection {
             if (next === undefined)
                 break;
             const question = {};
-            const timer = setTimeout(() => { var _a; return (_a = question.controller) === null || _a === void 0 ? void 0 : _a.abort(); }, limit - Date.now());
+            const timer = setTimeout(() => { var _a; return (_a = question.controller) === null || _a === void 0 ? void 0 : _a.abort(); }, Math.min(ASK_LIMIT - CHECK_LIMIT, limit - Date.now()));
             try {
                 // (by the way of this one, or of the one that goes on: a proxy may stop one of them)
                 const by = i % 2 === 0 ? this : next;
@@ -890,7 +891,7 @@ class HubConnection {
      * @memberof HubConnection
      */
     async sendQueuedData(changes) {
-        var _a, _b, _c;
+        var _a, _b, _c, _d, _e, _f;
         const fs = this.fs;
         if (this.closed)
             return;
@@ -913,12 +914,15 @@ class HubConnection {
         if (isOpenSession(fs._session_num) && this.waitsForClosed())
             return;
         // the hub did not answer the last attempt, the data waits for the next one
+        const wait = ((_b = (_a = this.unanswered) === null || _a === void 0 ? void 0 : _a.request) === null || _b === void 0 ? void 0 : _b.session) === fs._session_num ? ((_c = this.unanswered.notBefore) !== null && _c !== void 0 ? _c : 0) - steadyNow() : 0;
+        if (wait > 0)
+            this.retryAt = Math.max(this.retryAt, Date.now() + wait);
         if (Date.now() < this.retryAt)
             return this.scheduleRetry();
         // the hub may have forgotten that it ran it: its pushes and its add() would be made twice. In text, with whole lists
         // and values, nothing is (the same number: a hub that knows it still answers it)
         const waits = this.unanswered;
-        if ((waits === null || waits === void 0 ? void 0 : waits.writer) !== undefined && ((_a = waits.request) === null || _a === void 0 ? void 0 : _a.session) === fs._session_num && isOld(waits)) {
+        if ((waits === null || waits === void 0 ? void 0 : waits.writer) !== undefined && ((_d = waits.request) === null || _d === void 0 ? void 0 : _d.session) === fs._session_num && isOld(waits)) {
             this.unansweredInText();
         }
         // while resyncing, the hub answers the loads with the state of the models
@@ -941,7 +945,7 @@ class HubConnection {
         // (no change is written meanwhile, acceptsChanges) ; the changes go before the commands queued with send(),
         // a load sees the changes made before it
         // (its commands as they were are for the session it was sent in)
-        if (((_b = this.unanswered) === null || _b === void 0 ? void 0 : _b.writer) !== undefined && ((_c = this.unanswered.request) === null || _c === void 0 ? void 0 : _c.session) !== session) {
+        if (((_e = this.unanswered) === null || _e === void 0 ? void 0 : _e.writer) !== undefined && ((_f = this.unanswered.request) === null || _f === void 0 ? void 0 : _f.session) !== session) {
             this.unansweredInText();
             this.leaveOutLists();
         }
@@ -1747,6 +1751,9 @@ class HubConnection {
         this.keepUnanswered(attempt);
         if (isRequestRunning(error)) {
             // the hub still runs the first copy of this numbered batch: asked again once it is done
+            // (nothing holds a first copy anymore: at the pace of the copies, postWithCopies)
+            if (isOld(attempt))
+                attempt.notBefore = steadyNow() + FileSystem_1.FileSystem.stuck_request_timeout;
             this.retryDelay = 0;
             this.backOff(retryAfter(error));
             return;

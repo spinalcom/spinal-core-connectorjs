@@ -138,4 +138,22 @@ describe('a request lost by the network', { skip: skip || skipBefore('4.5.0'), t
       assert.deepEqual(has, { sum: 1, list: [1, 2, 3, 4, 5] });
     });
   }
+
+  it('past 4 min the hub still runs it: sent again at the pace of before, not every second', async () => {
+    FileSystem.stuck_request_timeout = 2000;
+    let sent = 0;
+    let runs = true;
+    proxy.rule = ({ method, number }) => {
+      if (method !== 'POST' || !number || !runs) return undefined;
+      Date.now = () => now() + 250000;
+      return sent++ === 0 ? 'cut' : { status: 503, headers: { 'x-spinal-error': 'request_running', 'retry-after': '1' } };
+    };
+    root.list.push(4);
+    root.sum.add(1);
+    await sleep(10000);
+    runs = false;
+    assert.ok(sent >= 3 && sent <= 7, `sent ${sent} times in 10 s`);
+    assert.ok(await rest());
+    assert.deepEqual(await read(), { sum: 1, list: [1, 2, 3, 4] });
+  });
 });
