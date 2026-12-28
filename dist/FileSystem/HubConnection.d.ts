@@ -284,8 +284,7 @@ export declare class HubConnection {
     close(): void;
     /**
      * This connection goes: closed, given up; or its credentials are refused, or its requests fail (waitsForOther), while
-     * another one is there. The rules (they
-     * were found one fault at a time, P/ha-c1.md of 2026-12-28 has them all):
+     * another one is there. The rules:
      * 1. here is the only place where it gives away what it holds, nothing waits for it after
      * 2. its last request is never sent again: the hub is asked what became of it (ask)
      * 3. the other connections wait for that question only, ASK_LIMIT at most (waitsForClosed)
