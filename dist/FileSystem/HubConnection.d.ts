@@ -45,8 +45,6 @@ export declare class HubConnection {
     private unanswered;
     /** the request with changes on its way */
     private sending;
-    /** closed: its last request is being sent again (finish) */
-    private finishing;
     private sendTimeout;
     private sessionWaiters;
     private generation;
@@ -80,6 +78,8 @@ export declare class HubConnection {
      * the same hub, which followed some of them, closed
      */
     private loadBackWanted;
+    /** the models whose changes were given up: they take the state of the hub back (readHeld) */
+    private readonly toRead;
     /**
      * this connection may have made the hub follow models for its session: it sent a command other than the opening of
      * a session (U, S) through FileSystem.send, changed or created models, or loaded models back. Only such a connection
@@ -99,6 +99,8 @@ export declare class HubConnection {
     private settled;
     private pendingLoads;
     private deferring;
+    /** open, its requests fail and another connection sends in its place (waitsForOther), until the hub answers one */
+    private steppedBack;
     private deferred;
     /**
      * the loads of the program a hub answered, whose data did not come: it comes by the long poll of the session
@@ -160,38 +162,69 @@ export declare class HubConnection {
     /** no request leaves anymore and the long poll never resolves */
     close(): void;
     /**
-     * This connection is closed. What it sent and the hub did not answer is not lost (review of 2026-12-27, F1: since one
-     * connection writes for all those of a program to a hub, no other one had sent it):
-     * - its last request goes on, or is sent again as it was, with its number: the hub answers with the answer of the
-     *   first run if it ran it, else runs it now (finish). The other connections to this hub wait for that answer
-     * - when it cannot be told so (its session is gone, a hub that does not number the requests), the changes of that
-     *   request go through another connection, compared with the state of the hub (giveBack)
-     * - the changes that wait for the state of the hub wait for it through another connection (takeOver)
-     * With no other connection to this hub, nothing leaves and nothing is waited for: the next one made to it, if there
-     * is one, does this (takeClosed).
+     * This connection goes: closed, given up; or its credentials are refused, or its requests fail (waitsForOther), while
+     * another one is there. The rules (they
+     * were found one fault at a time, P/ha-c1.md of 2026-12-28 has them all):
+     * 1. here is the only place where it gives away what it holds, nothing waits for it after
+     * 2. its last request is never sent again: the hub is asked what became of it (ask)
+     * 3. the other connections wait for that question only, ASK_LIMIT at most (waitsForClosed)
+     * 4. what the hub does not have is compared with its state as after a restart, never written over what others changed
+     * 5. a connection the hub answers goes on after it (successor); with none, nobody waits: the first that is one does
+     * 6. what it left leaves in requests of its own (apart): refused, it is given up and stops nobody
      */
     private leave;
-    /** what this closed connection knew goes to another one, which follows the models in memory from now on */
+    /** the hub answers it: it can go on after another one */
+    healthy(): boolean;
+    /** the connection that goes on after this one: one the hub answers; waiting: else one that waits for the hub */
+    private successor;
+    /** what this connection knew goes to another one, which follows the models in memory from now on */
     private passOn;
-    /** the last changes of a closed connection to this hub are not answered yet */
+    /** the requests connections to this hub left, that nobody knows the end of */
+    private leftHere;
+    /** the hub is asked about a request a connection to it left: the others wait (ask ends in ASK_LIMIT) */
     waitsForClosed(): boolean;
+    /** a session is open: what connections to this hub left goes on. true: the hub is asked, the models are loaded back after */
+    private takeLeft;
     /**
-     * a session is open: what closed connections to this hub left goes on. true: a last request is on its way, the models
-     * in memory are loaded back after it (the ones it makes have no id yet)
+     * What became of a request this connection sent: its number again with a load of no model. The hub gives the answer of
+     * the first run (its changes are there, once); or the one of this load: it never ran, and the number is used, so it
+     * will not when it arrives late. Nothing of the program is in the question: no proxy has a reason to refuse it
      */
-    private takeClosed;
-    /** closed: its last request is sent again as it was until the hub answers it, while another connection is open */
-    private finish;
-    /** closed: the hub answered its last request */
-    private finished;
+    private ask;
+    /** who goes on with a request: this connection when it is still there (it sent what another one left) */
+    private nextFor;
+    /** nobody goes on for now: nobody waits (waitsForClosed asks again) */
+    private waitLeft;
+    /** the hub answered a request that was left, or the question about it (or that request, which came after the question) */
+    private toldOf;
+    /** the hub does not have a request that was left (lost), or it cannot be told (unknown) */
+    private decided;
     /**
-     * closed: what its last request changed goes through another connection. The hub may have run it: the state it has
-     * tells it, for all but a model the request made (made again: the hub keeps the first one, that nothing holds, unless
+     * What a request that was left changed goes on through another connection. The hub may have run it (unknown): the state it
+     * has tells it, for all but a model the request made (made again: the hub keeps the first one, that nothing holds, unless
      * it did put it in what holds it). restarted: that connection compares all it did lately with the hub (reopenSession)
      */
     private giveBack;
-    /** the changes of a request of a closed connection, to be compared with the state of the hub, or written again */
+    /** what connections left is compared with the state of the hub (a connection loading its models back does it at the end) */
+    private compareAgain;
+    /**
+     * The state the hub has of the models that wait for it. A session is given the state of a model once: this one follows
+     * them already, they are read in a session of their own, that asks nothing else (the hub forgets it)
+     */
+    private readHeld;
+    /** the changes of a request that was left, to be compared with the state of the hub, or written again */
     private takeChanges;
+    /** what another connection left cannot be sent: said once, the program takes the state of the hub back */
+    private giveUpLeft;
+    /**
+     * The models of the next request: only those connections left (has), when it is their turn, so many at most; or all the others
+     */
+    static leftTurn(): {
+        now: boolean;
+        most: number;
+        tries: number;
+        has: (model: Model) => boolean;
+    } | undefined;
     /** what a closed connection knew of the models in memory: their states before the last changes, what waits for the hub */
     private takeOver;
     /** the models in memory are all of this hub: they can be loaded back through this connection */
@@ -224,6 +257,8 @@ export declare class HubConnection {
      * @memberof HubConnection
      */
     sendQueuedData(changes?: IFsData): Promise<void>;
+    /** the requests of other connections that are not answered: an older state may come through this one meanwhile */
+    private sendingElsewhere;
     /** the request that carried these models is answered: the values of the pushes kept aside for them are applied, or dropped */
     private answeredHere;
     /** both talk to the same hub */
@@ -234,8 +269,13 @@ export declare class HubConnection {
     tellAnswered(id: number, order: number, model?: Model): void;
     /** changes it sent wait to be sent again */
     carriesUnanswered(): boolean;
-    /** changes another connection to this hub sent wait to be sent again: the next ones go after them (_changes_takers) */
+    /**
+     * changes another connection to this hub sent wait to be sent again: the next ones go after them (_changes_takers). Not
+     * for more than ASK_LIMIT when the hub answers this one: the other leaves them after CHECK_LIMIT, open as it is
+     */
     waitsForOther(): boolean;
+    /** open, but its requests fail: another one goes on with them, and writes until the hub answers a request of this one */
+    private stepBack;
     /**
      * Resolves with the next push of the hub, retrying for as long as needed.
      * @return {*}  {Promise<string>}
@@ -296,6 +336,7 @@ export declare class HubConnection {
      * with theirs (settle)
      */
     onHubModels(ids: number[]): void;
+    /** keep: the models that stay as they are, whatever the answer says */
     private applyResponse;
     /** an answer of the hub put its state over a model changed here since: the local change comes back */
     private restoreLocal;
@@ -305,6 +346,8 @@ export declare class HubConnection {
     private protectLocal;
     private changedSince;
     private onSendFailed;
+    /** a request that waits as it was: in text for a new session, as the others */
+    private unansweredInText;
     /** the batch waits in front of what is queued */
     private keepUnanswered;
     /**
@@ -319,6 +362,8 @@ export declare class HubConnection {
     private onHubAnswered;
     private onSessionRejected;
     private reopenSession;
+    /** a new session: the ones of the connections that left are gone too */
+    private takeLeftHere;
     /**
      * A restarting hub drops the changes it received during its last seconds,
      * although it acknowledged them ; and the other programs may have changed

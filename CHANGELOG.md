@@ -40,18 +40,35 @@
   undefined (setting '_server_id')"). One connection per hub writes the changes now, and all of them get the pushes. What the
   others ask (a load) leaves once these changes are answered: it sees them. Two
   addresses of one hub (`localhost` and `127.0.0.1`, a gateway) are still two hubs for the program.
-- **A connection closed or given up while its last request was on its way, another one to the same hub staying open: the
-  changes of that request were lost** (the counter, the pushes, the new models and their files). They reach the hub once:
-  - the request is sent again as it was, in its own session and with its number, until it is answered: a hub that ran it
-    gives its answer again (hubs that name `request-ids`, 4.2.28 included). The other connections wait for that, then go
-    on with what the closed one knew;
-  - its session is refused, or the hub does not number the requests: the changes are compared with the state of the hub
-    and made again by the other connection. Such a hub that ran the request without its answer coming back may have a new
-    model twice, one of them held by nothing;
-  - with no other connection open nothing is sent; the next one opened to that hub, by the same program, sends it. A
-    program that closes all its connections ends as before, and what it had not saved is lost as before;
+- **A connection closed, given up or refused while its last request was on its way, another one to the same hub staying
+  open: the changes of that request were lost** (the counter, the pushes, the new models and their files), or stopped the
+  other connections for ever when that request could not pass (too large for a proxy, forbidden, an error page, no answer,
+  the session or the password refused). Now:
+  - the request is not sent again. The hub is asked what became of it, with its number and nothing of the program in the
+    question (hubs that name `request-ids`, 4.2.28 included): it gives the answer of the first run, or marks the number as
+    used, and that request does not run later. The other connections wait for that answer only, 2 s at most;
+  - what the hub does not have is compared with its state, then made again through a connection the hub answers. A value
+    another program changed since stays;
+  - these changes leave in requests of their own. Refused (413, 403), they are cut in two down to the model that is
+    refused; without an answer, tried 8 times (about 30 s). Then they are given up, with one line `LOST` in the log, and the
+    program takes the state of the hub back. The connection still open keeps what it could not send, tried every 30 s;
+  - **an open connection whose requests fail** steps back after 0.5 s: another one to the same hub writes in its place, until
+    the hub answers it again. A request refused in session after session (401, 403) no longer opens a new session for
+    each try, for ever;
+  - with no other connection open nothing waits; the next one opened to that hub, by the same program, goes on. A
+    program that closes all its connections ends as before, and what it had not saved is lost as before.
+- **Not covered when a connection closes**: when it cannot be told whether the hub ran the last request (its session is refused
+  too, no answer in 2 s, a hub that does not number the requests), an `add()` of it may count twice or not at all, and a new
+  model may be there twice. A request of an open connection that *hangs* (no answer, no error) still holds the
+  others, as before. Two hubs in one program: a model has the id of the first hub that answered, its later changes do
+  not reach the other one; as before, closed connection or not. A list or a value several programs change, loaded through a
+  connection just opened as a change of it is on its way through another one, or just after one closed: the older state can
+  be shown, or an `add()` of the other programs written over. As before, less often; the alpha line asks the hub again.
 - What waited for the state of the hub in the closed connection (`add()`, pushes, after a restart) goes on in the other one.
-- Tests: `test/closeOnTheWay.test.js` (a real hub).
+- An answer that names a model of this program before the program knows its id (told first by another connection): the
+  place is held by a stand-in, and the model takes it back wherever it is as soon as its id comes. The list kept the
+  stand-in until its next change.
+- Tests: `test/closeOnTheWay.test.js` and `test/closeFaults.test.js` (a real hub, a network that fails).
 - Tests: `test/twoConnections.test.js` (a real hub).
 - **A new connection (or the one left open) follows the models a closed connection loaded.** The models are kept in
   one table for the program, by server id. After `close()` (or a connection that gave up) and a new

@@ -449,6 +449,21 @@ export class FileSystem {
     }
     return model;
   }
+  /** the model a stand-in stands for is here (created by the hub, or its id came): it takes its place in what holds it */
+  static _stand_in_ends(server_id: number, model: Model): void {
+    const stand = FileSystem._stand_ins.get(server_id);
+    if (stand === undefined) return;
+    FileSystem._stand_ins.delete(server_id);
+    FileSystem._apply_from_hub(() => {
+      for (const parent of Array.from(stand._parents) as any[]) {
+        const names: string[] = typeof parent.length === 'number' ? Object.keys(Array.from(parent)) : Array.from(parent._attribute_names || []);
+        // (no change of the list: what waits to be pushed stays)
+        const ops = parent._merge_ops;
+        for (const name of names) if (parent[name] === stand) parent.mod_attr(name, model);
+        if (ops !== undefined || parent._merge_ops !== undefined) parent._merge_ops = ops;
+      }
+    });
+  }
   /**
    * _server_id -> object : FileSystem._models seen as an object, for the
    * programs and the answers of the hub. Object.keys and for...in on it can't
@@ -1356,9 +1371,9 @@ export class FileSystem {
       }
       const _obj = FileSystem._create_model_by_name(className);
       if (sid != null && _obj != null) {
-        FileSystem._stand_ins.delete(sid);
         _obj._server_id = sid;
         FileSystem._models.set(sid, _obj);
+        FileSystem._stand_in_ends(sid, _obj);
         fresh.push(_obj);
         for (const [type, cb] of FileSystem._type_callbacks) {
           const mod_R: typeof Model =
@@ -1729,13 +1744,10 @@ export class FileSystem {
     }
   }
 
-  /** the first connection not closed (one that gave up is still among the instances), to the hub of fs when it is given */
+  /** a connection not closed (one that gave up is still among the instances), to the hub of fs when it is given; the hub answers it, if there is one */
   static _open_inst(fs?: FileSystem): FileSystem | undefined {
-    for (const k in FileSystem._insts) {
-      const inst = FileSystem._insts[k];
-      if (inst._hub && !inst._hub.isClosed() && (fs === undefined || inst._hub.sameHub?.(fs._hub))) return inst;
-    }
-    return undefined;
+    const open = Object.values(FileSystem._insts).filter(({ _hub }) => _hub && !_hub.isClosed() && (fs === undefined || _hub.sameHub?.(fs._hub)));
+    return open.find(({ _hub }) => _hub.healthy?.()) || open[0];
   }
 
   /**
@@ -1890,6 +1902,7 @@ export class FileSystem {
     FileSystem._models.set(res, tmp);
     tmp._server_id = res;
     delete FileSystem._tmp_objects[tmp_id];
+    FileSystem._stand_in_ends(res, tmp);
 
     const ptr = FileSystem._ptr_to_update[tmp_id];
     if (ptr != null) {
@@ -2013,7 +2026,7 @@ export class FileSystem {
     return false;
   }
 
-  /** every connection waits for the last answer to one that closed, which plans the next request (HubConnection.finish) */
+  /** every connection waits for what became of the last request of one that closed, which plans the next one (HubConnection.ask) */
   private static _hubs_wait(): boolean {
     return FileSystem._open_hubs().every((hub) => hub.isClosed() || hub.waitsForClosed?.() === true);
   }
@@ -2045,7 +2058,7 @@ export class FileSystem {
    */
   /** what a batch holds so far (see _out_rollback) */
   private static _out_mark(out: IFsData): any {
-    return { cre: out.cre.length, mod: out.mod.length, registered: out.registered.length, later: out.later.length, w: out.w !== undefined ? out.w.mark() : undefined, };
+    return { cre: out.cre.length, mod: out.mod.length, registered: out.registered.length, later: out.later.length, w: out.w !== undefined ? out.w.mark() : undefined, ops: out.ops !== undefined ? out.ops.length : 0 };
   }
 
   /** takes back what was written in a batch since mark: its new models forget their temporary id */
@@ -2061,6 +2074,7 @@ export class FileSystem {
       model._server_id = undefined;
     }
     out.later.length = mark.later;
+    if (out.ops !== undefined) out.ops.length = mark.ops;
     out.deferred.length = 0;
     out.depth = 0;
     if (out.w !== undefined && mark.w !== undefined) out.w.rollback(mark.w);
@@ -2073,21 +2087,27 @@ export class FileSystem {
   }
 
   /** a changed model a connection keeps until the hub gave its state (HubConnection.waitsForHub) */
-  private static _waits_for_hub(model: Model): boolean {
+  static _waits_for_hub(model: Model): boolean {
     for (const k in FileSystem._insts) if (FileSystem._insts[k]._hub?.waitsForHub?.(model)) return true;
     return false;
   }
 
   /** changed models can leave now (the ones that wait for the state of the hub leave once it came) */
   private static _some_to_send(): boolean {
-    for (const model of FileSystem._objects_to_send.values()) if (!FileSystem._waits_for_hub(model)) return true;
+    // (what connections left waits for its turn, which plans its request)
+    const left = HubConnection.leftTurn();
+    if (left !== undefined && left.now) return true;
+    for (const model of FileSystem._objects_to_send.values()) if (!FileSystem._waits_for_hub(model) && !(left !== undefined && left.has(model))) return true;
     return false;
   }
 
   private static _get_chan_data(budget: number, writer?: CommandWriter): IFsData {
     const out: IFsData = { cre: '', mod: '', budget, later: [], taken: [], registered: [], w: writer, deferred: [], depth: 0 };
     let nb_model = 0;
+    const left = HubConnection.leftTurn();
     for (const [id, model] of FileSystem._objects_to_send) {
+      if (left !== undefined && left.has(model) !== left.now) continue;
+      if (left !== undefined && left.now && nb_model >= left.most) break;
       if (nb_model >= FileSystem.send_model_limit || FileSystem._written_size(out) >= budget) break;
       if (FileSystem._waits_for_hub(model)) continue;
       nb_model++;
@@ -2118,6 +2138,7 @@ export class FileSystem {
         );
       }
     }
+    if (left !== undefined && left.now) out.left = left.tries;
     // after the loop, which would take them again
     for (const model of out.later) FileSystem._objects_to_send.set(model.model_id, model);
     return out;

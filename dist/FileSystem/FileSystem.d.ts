@@ -390,6 +390,8 @@ export declare class FileSystem {
      */
     static _stand_ins: Map<number, Model>;
     static _stand_in(server_id: number): Model;
+    /** the model a stand-in stands for is here (created by the hub, or its id came): it takes its place in what holds it */
+    static _stand_in_ends(server_id: number, model: Model): void;
     /**
      * _server_id -> object : FileSystem._models seen as an object, for the
      * programs and the answers of the hub. Object.keys and for...in on it can't
@@ -859,7 +861,7 @@ export declare class FileSystem {
      * @memberof FileSystem
      */
     static get_inst(): FileSystem;
-    /** the first connection not closed (one that gave up is still among the instances), to the hub of fs when it is given */
+    /** a connection not closed (one that gave up is still among the instances), to the hub of fs when it is given; the hub answers it, if there is one */
     static _open_inst(fs?: FileSystem): FileSystem | undefined;
     /**
      * calls callback for every model of the hub in memory, with its server id.
@@ -956,7 +958,7 @@ export declare class FileSystem {
      * @memberof FileSystem
      */
     private static _hubs_open;
-    /** every connection waits for the last answer to one that closed, which plans the next request (HubConnection.finish) */
+    /** every connection waits for what became of the last request of one that closed, which plans the next one (HubConnection.ask) */
     private static _hubs_wait;
     /**
      * true when the connection of every instance waits for the hub
@@ -981,7 +983,7 @@ export declare class FileSystem {
     /** called by a list before a change made here, after before_change: see HubConnection.noteOwn */
     static _list_change(list: Model, change: ListChange): void;
     /** a changed model a connection keeps until the hub gave its state (HubConnection.waitsForHub) */
-    private static _waits_for_hub;
+    static _waits_for_hub(model: Model): boolean;
     /** changed models can leave now (the ones that wait for the state of the hub leave once it came) */
     private static _some_to_send;
     private static _get_chan_data;

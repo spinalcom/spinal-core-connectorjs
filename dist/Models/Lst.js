@@ -814,6 +814,7 @@ class Lst extends Model_1.Model {
                 }
             }
             merged.forEach((group, i) => w.listOp(group.op, this._server_id, group.items.map((item) => item._server_id), i === 0 ? res : null));
+            (out.ops || (out.ops = [])).push({ model: this, ops });
         }
         else if (w)
             w.list(this._server_id, res);

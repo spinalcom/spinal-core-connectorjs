@@ -826,6 +826,7 @@ export class Lst<T extends Model = any> extends Model {
         }
       }
       merged.forEach((group, i) => w.listOp(group.op, this._server_id, group.items.map((item) => item._server_id), i === 0 ? res : null));
+      (out.ops || (out.ops = [])).push({ model: this, ops });
     } else if (w) w.list(this._server_id, res);
     else out.mod += `C ${this._server_id} ${res.join(',')} `;
     this._merge_ops = undefined;

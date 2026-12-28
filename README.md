@@ -56,6 +56,11 @@ session of a program. The connection keeps going instead of giving up
   this change (2026-12-24, after 2.7.10) they stayed as they were when the
   connection closed. A program that used several hubs (another url) loads
   nothing back on its own: load the models again through an open connection.
+  Its last changes, if the hub had not answered them, go on through the other
+  connection: at most 2 s are spent asking the hub what it has of them. What the
+  hub does not take is given up after about 30 s, with one line `LOST` in the
+  log. Wait for `FileSystem.hasPendingChanges()` to be false before `close()`
+  to be sure that everything is saved.
 
 The `[hub]` lines of the logs follow it, and `getConnectionStatus()` gives its
 state (`connecting`, `connected`, `disconnected`, `reconnecting`, `resyncing`,
