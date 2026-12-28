@@ -86,6 +86,16 @@
   - with no other connection open nothing waits; the next one opened to that hub, by the same program, goes on. A
     program that closes all its connections ends as before, and what it had not saved is lost as before;
   - with a pair, a change of the hub that writes meanwhile: the receipts of the closed connection tell what is made again.
+- **A request lost by the network (a connection cut, an error page of a proxy), the hub not restarted, was sent again as
+  whole lists and whole values**, over what the other programs had pushed, taken out and added since. In every version so
+  far. Now:
+  - a hub that names `request-ids` (4.2.28, 4.5.0 on) gets the same request again, with its number: it runs it once, as it
+    was;
+  - the older ones: the changes are compared with the state of the hub, as after a restart (`replay_window` 0, or several
+    hubs in the program: written whole, as before);
+  - with the hubs 4.2 a list is always written whole: two programs that change one list at the same moment can still undo
+    each other, with or without a lost request.
+- Test: `test/lostRequest.test.js` (a real hub, a network that loses requests).
 - **Not covered when a connection closes**: when it cannot be told whether the hub ran the last request (its session is refused
   too, no answer in 2 s, a hub that does not number the requests), an `add()` of it may count twice or not at all, and a new
   model may be there twice. A request of an open connection that *hangs* (no answer, no error) still holds the

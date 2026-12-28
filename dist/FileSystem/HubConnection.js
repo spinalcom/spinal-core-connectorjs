@@ -2069,10 +2069,11 @@ class HubConnection {
         // (a 400 of a proxy on the way of this one: the way of another one is tried before the changes are dropped, stepBack)
         if (kind === 'malformed' && (0, HubList_1.headerOf)(error.response, 'powerby') === undefined && !opening && this.successor() !== undefined)
             kind = 'http';
-        // a request with a receipt goes again as it was to the same hub, which knows its number, or is dropped once another
-        // one took over (recover). Its text would write whole the lists and the values it changed by a push or an add()
-        const again = kind === 'unreachable' || kind === 'http' || kind === 'rejected';
-        if (attempt.writer && !(again && attempt.sent !== undefined)) {
+        // a request with a number goes again as it was to the same hub, which knows it; one with a receipt too, or it is
+        // dropped once another one took over (recover). Its text would write whole the lists and the values it changed by a
+        // push or an add(), over what the other programs did in them since
+        const again = kind === 'unreachable' || kind === 'http' || kind === 'rejected' || (kind === 'too_large' && attempt.sent === undefined);
+        if (attempt.writer && !(again && (attempt.sent !== undefined || attempt.request !== undefined))) {
             // sent again in text, as every batch the hub did not take
             this.noteHubOf(error === null || error === void 0 ? void 0 : error.response);
             let text = '';
@@ -2165,6 +2166,13 @@ class HubConnection {
             }
             this.onHubAnswered();
             return;
+        }
+        if (attempt.request === undefined && (kind === 'unreachable' || kind === 'http') && attempt.registered.length === 0 && carriesChanges(attempt) && FileSystem_1.FileSystem.replay_window > 0 && this.oneHub()) {
+            // a hub that does not number the requests: sent again, the lists and the values it writes whole went over what the
+            // other programs did since. Compared with the state of the hub (not with new models: the hub may have made them)
+            const left = { by: this, attempt, asking: false };
+            lefts.add(left);
+            return void this.ask(left);
         }
         if (kind === 'rejected')
             attempt.rejected = (attempt.rejected || 0) + 1;
