@@ -136,6 +136,8 @@ describe('a connection leaves, the network fails', { skip, timeout: 600000 }, ()
         root.big.set(`POISON${'y'.repeat(2000)}`);
         flush();
         await sleep(400);
+        // (closed while it opens a new session, what waits is sent by the other one, as its own: kept, not given up)
+        await until(() => a.getConnectionStatus().state !== 'reconnecting', 5000);
         a.close();
         if (!there) b = connect('b');
         const took = await load(b);
