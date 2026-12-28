@@ -287,6 +287,44 @@ describe('a connection leaves, the network fails', { skip, timeout: 600000 }, ()
     });
   }
 
+  for (const both of [false, true]) it(`receipts, a hub killed while it runs a request, ${both ? 'two connections' : 'one connection'}: an add() it had saved is not made again`, { skip: skipBefore('4.8.0') }, async () => {
+    const receipts = FileSystem.receipts;
+    const hold = path.join(dir, 'hold');
+    FileSystem.receipts = 'always';
+    try {
+      await hub.stop();
+      // (its test hook: a request that made a model waits before its next change while the file is there)
+      await hub.start({ SPINAL_TEST_REQUEST_HOLD: hold });
+      const [first] = opened;
+      const own = connect('own');
+      await load(own);
+      first.close();
+      if (both) await load(connect('b'));
+      root.w.set(1);
+      assert.ok(await rest());
+      await sleep(3000);
+      fs.writeFileSync(hold, '1');
+      root.sum.add(1);
+      root.v.set(5);
+      root.list.push(7);
+      flush();
+      await sleep(2500);
+      const { proc } = hub;
+      const gone = new Promise((resolve) => proc.once('exit', resolve));
+      proc.kill('SIGKILL');
+      await gone;
+      fs.unlinkSync(hold);
+      await sleep(1200);
+      await hub.start();
+      assert.ok(await until(() => opened.slice(1).every((conn) => conn.getConnectionStatus().sessionsOpened >= 2 && conn.getConnectionStatus().state === 'connected'), 20000));
+      const { sum, v, w, list } = await same();
+      assert.deepEqual([sum, v, w, list, lost], [1, 5, 1, [1, 2, 3, 7], []]);
+    } finally {
+      fs.rmSync(hold, { force: true });
+      FileSystem.receipts = receipts;
+    }
+  });
+
   for (const closes of [false, true]) it(`receipts, a hub killed just after its answer, the connection that sent the changes ${closes ? 'closes without a new session' : 'opens its session last'}: they are made again, once`, { skip: skipBefore('4.7.1') }, async () => {
     const receipts = FileSystem.receipts;
     FileSystem.receipts = 'always';
@@ -399,6 +437,30 @@ describe('a connection leaves, the network fails', { skip, timeout: 600000 }, ()
     assert.ok(await until(() => answered > 0, 40000), 'the load is answered');
     assert.equal((await same()).sum, 1);
     assert.equal(answered, 1);
+  });
+
+  it('it stays open, the answer of its request is lost: it asks about it itself first, not another connection', async () => {
+    const b = connect('b');
+    await load(b);
+    assert.ok(await rest());
+    let n = 0;
+    const asked = [];
+    proxy.rule = ({ who, method, text }) => {
+      if (method !== 'POST') return undefined;
+      if (text.includes('l 2147483647 0 E')) asked.push(who);
+      else if (who === 'a') return n++ < 3 ? 'cut' : undefined;
+      return undefined;
+    };
+    root.sum.add(1);
+    root.list.push(7);
+    flush();
+    assert.ok(await until(() => n > 0, 3000));
+    root.v.set(5);
+    flush();
+    const { sum, v, list } = await same();
+    assert.deepEqual([sum, v, list], [1, 5, [1, 2, 3, 7]]);
+    // (the other one asked first: with a hub that answers in text, 14 runs of 16 with random faults lost a change)
+    if (asked.length > 0) assert.equal(asked[0], 'a');
   });
 
   it('it stays open, its own way answers again after a request was lost: it knows it at once', async () => {

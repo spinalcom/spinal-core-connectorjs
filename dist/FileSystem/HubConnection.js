@@ -113,6 +113,8 @@ const SURELY_WRITTEN = 60000;
 // the hub writes its changes in blocks of 500 models, the new models (the receipts too) before the changed ones: from
 // that many in the last requests on, it may have been killed between two blocks, with receipts of changes it lost
 const SEVERAL_BLOCKS = 400;
+// a new session refused within that long (ms) after it was opened: the next one waits, longer each time
+const REFUSED_AT_ONCE = 5000;
 // the recent changes older than the replay window are forgotten at most every FORGET_INTERVAL ms
 const FORGET_INTERVAL = 1000;
 // the states of a model kept by Tracked.known
@@ -178,6 +180,9 @@ class HubConnection {
         this.sessionTerm = 0;
         // current wait between two attempts, 0 while the hub answers
         this.retryDelay = 0;
+        /** when the last new session was opened, and the wait before the next one when it was refused at once (0: none) */
+        this.reopenedAt = -REFUSED_AT_ONCE;
+        this.reopenDelay = 0;
         /** the wait after the last refusal of the credentials (0: none since the last session opened) */
         this.loginDelay = 0;
         // no data is sent before this date
@@ -845,7 +850,7 @@ class HubConnection {
             return this.decided(left, 'lost');
         while (this.sending === attempt && lefts.has(left) && Date.now() < (numbered ? startedAt + ASK_AFTER : limit))
             await pause(10);
-        for (let wait = 50, i = this.closed ? 0 : 1; numbered && Date.now() < limit; wait *= 2, i++) {
+        for (let wait = 50, i = 0; numbered && Date.now() < limit; wait *= 2, i++) {
             if (!lefts.has(left))
                 return;
             const next = this.nextFor(left, true);
@@ -854,7 +859,8 @@ class HubConnection {
             const question = {};
             const timer = setTimeout(() => { var _a; return (_a = question.controller) === null || _a === void 0 ? void 0 : _a.abort(); }, Math.min(ASK_LIMIT - CHECK_LIMIT, limit - Date.now()));
             try {
-                // (by the way of this one, or of the one that goes on: a proxy may stop one of them)
+                // (by the way of this one first, whose requests are followed here, then of the one that goes on: a proxy may stop
+                // one of them. The other one first: with a hub that answers in text, changes were lost at ordinary network faults)
                 const by = i % 2 === 0 ? this : (_a = (this.healthy() ? undefined : this.successor())) !== null && _a !== void 0 ? _a : next;
                 const answer = await by.request('post', '', `s ${attempt.request.session} l ${NEVER_RAN} 0 E `, 0, undefined, attempt.request.number, 0, true, question);
                 this.toldOf(left, answer);
@@ -2578,6 +2584,11 @@ class HubConnection {
         const generation = ++this.generation;
         this.setState('reconnecting');
         let recovered = false;
+        // (the hub gives a session and what is sent with it is refused at once, by a proxy: new ones were opened without a wait)
+        const atOnce = steadyNow() - this.reopenedAt < REFUSED_AT_ONCE;
+        this.reopenDelay = atOnce ? Math.min(Math.max(500, FileSystem_1.FileSystem.reconnect_max_delay), this.reopenDelay * 2 || 500) : 0;
+        if (atOnce)
+            await (0, waitTimeout_1.waitTimeout)(this.reopenDelay * (0.8 + Math.random() * 0.4));
         while (!this.closed) {
             if (this.searching !== null)
                 await this.searching;
@@ -2592,6 +2603,7 @@ class HubConnection {
                 this.onHubAnswered();
                 this.fs.send_data_eval(answer);
                 if (isOpenSession(this.fs._session_num)) {
+                    this.reopenedAt = steadyNow();
                     this.order.reset();
                     this.sendingElsewhere();
                     // a session lost while the models were loaded back: its changes wait to be sent, or are held for the state
@@ -2752,7 +2764,10 @@ class HubConnection {
             if (lost.length === 0)
                 return plan;
             await look([].concat(...lost.map(idsOfCreated)));
-            if (parts.there.size === 0 && during.size === 0)
+            // (nor without a model of theirs: the hub may have saved a value they added to, and been killed before their
+            // receipt. A value other programs changed lately tells nothing: lostOf)
+            const adds = lost.some(({ wrote }) => wrote.some(({ model, added }) => added !== undefined && this.addsAlone(model)));
+            if (parts.there.size === 0 && during.size === 0 && !adds)
                 return plan;
         }
         const addedTo = new Set();
@@ -2764,6 +2779,11 @@ class HubConnection {
         Object.assign(parts, { cut, during, compared });
         plan.parts = parts;
         return plan;
+    }
+    /** no change of another program came lately for a value this one adds to */
+    addsAlone(model) {
+        const tracked = this.tracked.get(model);
+        return isOnHub(model) && tracked !== undefined && tracked.foreign !== true;
     }
     /**
      * The request never answered has no receipt there, the list may name what it created all the same: ids this program
@@ -2952,7 +2972,7 @@ class HubConnection {
         additions.forEach((all, model) => {
             if (known.has(model) || written.has(model) || !isOnHub(model))
                 return;
-            const lost = lostOf(all, parts.values.get(model._server_id), model.get() - (model._added || 0), cut, parts !== undefined && parts.compared);
+            const lost = lostOf(all, parts.values.get(model._server_id), model.get() - (model._added || 0), cut, parts !== undefined && parts.compared, this.addsAlone(model));
             if (lost !== 0)
                 written.set(model, { added: lost, ops: [], whole: false });
         });
@@ -4312,16 +4332,24 @@ function brokenOff(sent, parts) {
  *   than it has is not there. With additions below 0 too, only when nobody else adds: the value is the one after one of them.
  * Without that proof, after requests in several blocks (large): the hub can have been killed among the last models, the
  * list of the ledger there and the value not. It is then the very one of here before the additions that are missing.
+ * No receipt proves nothing when only this program adds (alone): the hub saves a value while it runs the request, the
+ * receipt is for the next round. The very value one of them gave: it has the ones up to that one.
  */
-function lostOf(all, theirs, here, cut, large = false) {
+function lostOf(all, theirs, here, cut, large = false, alone = false) {
     const sum = (some) => some.reduce((total, { added }) => total + added, 0);
     const grows = all.every(({ added }) => added > 0);
-    if (cut && !grows && all[all.length - 1].value === here && all.every(({ value, added }, i) => i === 0 || value - added === all[i - 1].value)) {
+    const follows = all[all.length - 1].value === here && all.every(({ value, added }, i) => i === 0 || value - added === all[i - 1].value);
+    if (cut && !grows && follows) {
         for (let i = all.length - 1; i >= 0; i--)
             if (all[i].value === theirs)
                 return sum(all.slice(i + 1));
         if (theirs === all[0].value - all[0].added)
             return sum(all);
+    }
+    if (alone && !cut && follows) {
+        for (let i = all.length - 1; i >= 0 && !all[i].made; i--)
+            if (all[i].value === theirs)
+                return sum(all.slice(i + 1));
     }
     const before = large && grows ? all.findIndex(({ added, value }) => theirs === value - added) : -1;
     return sum(all.filter(({ made, inPart, value }, i) => (made ? grows && theirs < value && (cut || (before >= 0 && i >= before)) : !(inPart && !cut && (grows ? theirs >= value : theirs === value)))));

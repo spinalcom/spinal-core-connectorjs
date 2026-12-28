@@ -74,6 +74,9 @@ export declare class HubConnection {
     private oldSession;
     private sessionTerm;
     private retryDelay;
+    /** when the last new session was opened, and the wait before the next one when it was refused at once (0: none) */
+    private reopenedAt;
+    private reopenDelay;
     /** the wait after the last refusal of the credentials (0: none since the last session opened) */
     private loginDelay;
     private retryAt;
@@ -546,6 +549,8 @@ export declare class HubConnection {
      * not applied yet. Undefined: it cannot be told (answers in JavaScript). Rejects when that hub is lost too
      */
     private readLedger;
+    /** no change of another program came lately for a value this one adds to */
+    private addsAlone;
     /**
      * The request never answered has no receipt there, the list may name what it created all the same: ids this program
      * was never given, or it is the list of an earlier request
@@ -692,8 +697,10 @@ export declare function brokenOff(sent: Pick<Sent, 'fresh' | 'created'>, parts: 
  *   than it has is not there. With additions below 0 too, only when nobody else adds: the value is the one after one of them.
  * Without that proof, after requests in several blocks (large): the hub can have been killed among the last models, the
  * list of the ledger there and the value not. It is then the very one of here before the additions that are missing.
+ * No receipt proves nothing when only this program adds (alone): the hub saves a value while it runs the request, the
+ * receipt is for the next round. The very value one of them gave: it has the ones up to that one.
  */
-export declare function lostOf(all: Addition[], theirs: number | undefined, here: number, cut: boolean, large?: boolean): number;
+export declare function lostOf(all: Addition[], theirs: number | undefined, here: number, cut: boolean, large?: boolean, alone?: boolean): number;
 /**
  * the body of an error answer as text. With a binary or JSON answer asked (responseType arraybuffer) it comes as
  * bytes: a Buffer in Node, whose String() is its text, but an ArrayBuffer in a browser, whose String() is

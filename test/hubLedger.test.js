@@ -153,6 +153,16 @@ describe('the ledger of a connection', () => {
     ]) {
       assert.equal(lostOf(all, theirs, last(all), cut === true, cut === 'large'), lost, what);
     }
+    // nobody else adds: the hub may have saved the value and not the receipt
+    for (const [what, all, theirs, lost] of [
+      ['the value there, not its receipt', [add(1, 1, 'lost')], 1, 0],
+      ['the first two there', [add(1, 11, 'made'), add(2, 13, 'lost'), add(3, 16, 'lost'), add(-4, 12, 'lost')], 13, -1],
+      ['none there', [add(1, 11, 'made'), add(2, 13, 'lost')], 11, 2],
+      ['a value none of them gave', [add(1, 11, 'made'), add(2, 13, 'lost')], 14, 2],
+      ['another program added in between', [add(1, 11, 'made'), add(2, 23, 'lost')], 23, 2],
+    ]) {
+      assert.equal(lostOf(all, theirs, last(all), false, false, true), lost, what);
+    }
   });
 
   it('a part of the new models of a request there: what it added is there when the list names it only', () => {

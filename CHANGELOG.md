@@ -26,6 +26,8 @@
   (`rights-enforced`; `FileSystem.several_accounts`, `'refuse'` by default), an account with limited rights gets its models back after a
   restart (by the paths it loaded, then by what holds them).
 - **Fixed, around the restart of one hub too**:
+  - a proxy that gives a session and refuses at once (403) what is sent with it: the connection opened new sessions about
+    120 times a second for as long as it lasted. It waits between them, as for a hub that does not answer;
   - with several connections to the hub: the changes of a request on its way for more than 10 s as the hub was killed. The
     connection that opened its session first loaded the models back, and the state of the hub was put over changes that
     another one still had to send;
@@ -61,7 +63,8 @@
     of another program;
   - with receipts, a request the hub had written without its receipt (it writes while it runs the requests) was made again
     when it created no model: an item was twice in a list, one taken out came back. The lists are compared with the state
-    of the hub. An `add()` in such a request still counts twice;
+    of the hub. An `add()` in such a request is not made again either when only this program
+    adds to the value; with other programs, it still counts twice;
   - a value changed by a program that changes or creates more than 10,000 other models meanwhile could go back to an older
     one in that program, until its next change (a push of the hub that came after the answer; hubs from 4.4.0 on).
 - **One hub without receipts, as before**: a new model made in the last second before a kill is not made again (what was
