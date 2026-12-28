@@ -169,6 +169,8 @@ describe('batches of changes', { skip, timeout: 180000 }, () => {
       () =>
         !Object.keys(FileSystem._tmp_objects).length &&
         !conn._data_to_send.length &&
+        // (a request sent again as it was is not in _data_to_send)
+        !conn._hub.hasUnsavedChanges() &&
         !FileSystem._objects_to_send.size &&
         !FileSystem._sending_data,
       30000

@@ -1580,7 +1580,10 @@ export class HubConnection {
     let kind = classify(error);
     // (a 400 of a proxy on the way of this one: the way of another one is tried before the changes are dropped, stepBack)
     if (kind === 'malformed' && error.response.headers?.powerby === undefined && !opening && this.successor() !== undefined) kind = 'http';
-    if (attempt.writer) {
+    // a request with a number goes again as it was to the same hub, which knows it. Its text
+    // would write whole the lists and the values it changed by a push or an add(), over what the other programs did in them since
+    const again = kind === 'unreachable' || kind === 'http' || kind === 'rejected' || kind === 'too_large';
+    if (attempt.writer && !(again && attempt.request !== undefined)) {
       // sent again in text, as every batch the hub did not take
       this.noteHubVersion(error?.response?.headers?.powerby);
       let text = '';
@@ -1652,6 +1655,13 @@ export class HubConnection {
       }
       this.onHubAnswered();
       return;
+    }
+    if (attempt.request === undefined && (kind === 'unreachable' || kind === 'http') && attempt.registered.length === 0 && carriesChanges(attempt) && FileSystem.replay_window > 0 && this.oneHub()) {
+      // a hub that does not number the requests: sent again, the lists and the values it writes whole went over what the
+      // other programs did since. Compared with the state of the hub (not with new models: the hub may have made them)
+      const left: Left = { by: this, attempt, asking: false };
+      lefts.add(left);
+      return void this.ask(left);
     }
     if (kind === 'rejected') attempt.rejected = (attempt.rejected || 0) + 1;
     // the request is refused, not the session (the hub answers 401, once): what it changes leaves in requests of its

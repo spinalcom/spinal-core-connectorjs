@@ -1575,7 +1575,10 @@ class HubConnection {
         // (a 400 of a proxy on the way of this one: the way of another one is tried before the changes are dropped, stepBack)
         if (kind === 'malformed' && ((_a = error.response.headers) === null || _a === void 0 ? void 0 : _a.powerby) === undefined && !opening && this.successor() !== undefined)
             kind = 'http';
-        if (attempt.writer) {
+        // a request with a number goes again as it was to the same hub, which knows it. Its text
+        // would write whole the lists and the values it changed by a push or an add(), over what the other programs did in them since
+        const again = kind === 'unreachable' || kind === 'http' || kind === 'rejected' || kind === 'too_large';
+        if (attempt.writer && !(again && attempt.request !== undefined)) {
             // sent again in text, as every batch the hub did not take
             this.noteHubVersion((_c = (_b = error === null || error === void 0 ? void 0 : error.response) === null || _b === void 0 ? void 0 : _b.headers) === null || _c === void 0 ? void 0 : _c.powerby);
             let text = '';
@@ -1653,6 +1656,13 @@ class HubConnection {
             }
             this.onHubAnswered();
             return;
+        }
+        if (attempt.request === undefined && (kind === 'unreachable' || kind === 'http') && attempt.registered.length === 0 && carriesChanges(attempt) && FileSystem_1.FileSystem.replay_window > 0 && this.oneHub()) {
+            // a hub that does not number the requests: sent again, the lists and the values it writes whole went over what the
+            // other programs did since. Compared with the state of the hub (not with new models: the hub may have made them)
+            const left = { by: this, attempt, asking: false };
+            lefts.add(left);
+            return void this.ask(left);
         }
         if (kind === 'rejected')
             attempt.rejected = (attempt.rejected || 0) + 1;
