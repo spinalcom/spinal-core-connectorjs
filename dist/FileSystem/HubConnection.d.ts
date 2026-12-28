@@ -35,6 +35,9 @@ export declare class HubConnection {
     private lastResync;
     private readonly hubUrl;
     private retryDelay;
+    /** when the last new session was opened, and the wait before the next one when it was refused at once (0: none) */
+    private reopenedAt;
+    private reopenDelay;
     /** the wait after the last refusal of the credentials (0: none since the last session opened) */
     private loginDelay;
     private retryAt;

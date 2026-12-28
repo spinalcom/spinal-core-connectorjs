@@ -90,6 +90,8 @@ const MAX_HTTP_ERRORS = 3;
 const MAX_HTTP_ERRORS_MS = 5 * 60000;
 // a long outage logs once every LOG_INTERVAL ms
 const LOG_INTERVAL = 30000;
+// a new session refused within that long (ms) after it was opened: the next one waits, longer each time
+const REFUSED_AT_ONCE = 5000;
 // the recent changes older than the replay window are forgotten at most every FORGET_INTERVAL ms
 const FORGET_INTERVAL = 1000;
 // the states of a model kept by Tracked.known
@@ -134,6 +136,9 @@ class HubConnection {
         this.lastResync = null;
         // current wait between two attempts, 0 while the hub answers
         this.retryDelay = 0;
+        /** when the last new session was opened, and the wait before the next one when it was refused at once (0: none) */
+        this.reopenedAt = -REFUSED_AT_ONCE;
+        this.reopenDelay = 0;
         /** the wait after the last refusal of the credentials (0: none since the last session opened) */
         this.loginDelay = 0;
         // no data is sent before this date
@@ -486,7 +491,7 @@ class HubConnection {
             return this.decided(left, 'lost');
         while (this.sending === attempt && lefts.has(left) && Date.now() < (numbered ? startedAt + ASK_AFTER : limit))
             await pause(10);
-        for (let wait = 50, i = this.closed ? 0 : 1; numbered && Date.now() < limit; wait *= 2, i++) {
+        for (let wait = 50, i = 0; numbered && Date.now() < limit; wait *= 2, i++) {
             if (!lefts.has(left))
                 return;
             const next = this.nextFor(left, true);
@@ -495,7 +500,8 @@ class HubConnection {
             const question = {};
             const timer = setTimeout(() => { var _a; return (_a = question.controller) === null || _a === void 0 ? void 0 : _a.abort(); }, Math.min(ASK_LIMIT - CHECK_LIMIT, limit - Date.now()));
             try {
-                // (by the way of this one, or of the one that goes on: a proxy may stop one of them)
+                // (by the way of this one first, whose requests are followed here, then of the one that goes on: a proxy may stop
+                // one of them. The other one first: with a hub that answers in text, changes were lost at ordinary network faults)
                 const by = i % 2 === 0 ? this : (_a = (this.healthy() ? undefined : this.successor())) !== null && _a !== void 0 ? _a : next;
                 const answer = await by.request('post', '', `s ${attempt.request.session} l ${NEVER_RAN} 0 E `, 0, undefined, attempt.request.number, 0, true, question);
                 this.toldOf(left, answer);
@@ -1900,6 +1906,11 @@ class HubConnection {
         this.reopening = true;
         const generation = ++this.generation;
         this.setState('reconnecting');
+        // (the hub gives a session and what is sent with it is refused at once, by a proxy: new ones were opened without a wait)
+        const atOnce = steadyNow() - this.reopenedAt < REFUSED_AT_ONCE;
+        this.reopenDelay = atOnce ? Math.min(Math.max(500, FileSystem_1.FileSystem.reconnect_max_delay), this.reopenDelay * 2 || 500) : 0;
+        if (atOnce)
+            await (0, waitTimeout_1.waitTimeout)(this.reopenDelay * (0.8 + Math.random() * 0.4));
         while (!this.closed) {
             try {
                 const answer = await this.request('post', '', `U ${this.userid} ${this.password} S ${this.fs._num_inst} E `, FileSystem_1.FileSystem.send_timeout, undefined, undefined, 
@@ -1908,6 +1919,7 @@ class HubConnection {
                 this.onHubAnswered();
                 this.fs.send_data_eval(answer);
                 if (isOpenSession(this.fs._session_num)) {
+                    this.reopenedAt = steadyNow();
                     this.order.reset();
                     this.sendingElsewhere();
                     // (the ones of a resync this restart cut short: they protect a change from the answers of the session that is

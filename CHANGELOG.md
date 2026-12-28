@@ -3,6 +3,8 @@
 ## Not released (opt/restart-fix-beta, opt/stale-beta)
 
 - **Changes lost by a hub that is killed (or loses its power), and not sent again by the program:**
+  - a proxy that gives a session and refuses at once (403) what is sent with it: the connection opened new sessions about
+    120 times a second for as long as it lasted. It waits between them, as for a hub that does not answer;
   - with several connections to the hub: the changes of a request on its way for more than 10 s as the hub was killed. The
     connection that opened its session first loaded the models back, and the state of the hub was put over changes that
     another one still had to send;

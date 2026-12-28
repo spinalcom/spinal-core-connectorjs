@@ -362,6 +362,30 @@ describe('a connection leaves, the network fails', { skip, timeout: 600000 }, ()
     assert.equal(answered, 1);
   });
 
+  it('it stays open, the answer of its request is lost: it asks about it itself first, not another connection', async () => {
+    const b = connect('b');
+    await load(b);
+    assert.ok(await rest());
+    let n = 0;
+    const asked = [];
+    proxy.rule = ({ who, method, text }) => {
+      if (method !== 'POST') return undefined;
+      if (text.includes('l 2147483647 0 E')) asked.push(who);
+      else if (who === 'a') return n++ < 3 ? 'cut' : undefined;
+      return undefined;
+    };
+    root.sum.add(1);
+    root.list.push(7);
+    flush();
+    assert.ok(await until(() => n > 0, 3000));
+    root.v.set(5);
+    flush();
+    const { sum, v, list } = await same();
+    assert.deepEqual([sum, v, list], [1, 5, [1, 2, 3, 7]]);
+    // (the other one asked first: with a hub that answers in text, 14 runs of 16 with random faults lost a change)
+    if (asked.length > 0) assert.equal(asked[0], 'a');
+  });
+
   it('it stays open, its own way answers again after a request was lost: it knows it at once', async () => {
     const [a] = opened;
     const b = connect('b');
