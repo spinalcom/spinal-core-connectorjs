@@ -573,10 +573,11 @@ class FileSystem {
      * The connections that write the changes of the next request: one per hub. The models in memory are one table for
      * the program: with two connections to one hub, each wrote the same request, and the hub did it twice (a push, an
      * add(), the creation of a model). One that waits to send its changes again keeps the turn: the ones of the others
-     * would come before. others: the ones that could have, with the one that writes in their place
+     * would come before. On a hub that does not number the requests they all write (HubConnection.unnumbered).
+     * others: the ones that could have, with the one that writes in their place
      */
     static _changes_takers() {
-        var _a;
+        var _a, _b;
         const takers = [];
         const others = [];
         for (const k in FileSystem._insts) {
@@ -584,7 +585,7 @@ class FileSystem {
             const hub = inst._hub;
             if (!hub || !hub.acceptsChanges() || ((_a = hub.waitsForOther) === null || _a === void 0 ? void 0 : _a.call(hub)))
                 continue;
-            const taker = takers.find(({ _hub }) => { var _a; return (_a = _hub.sameHub) === null || _a === void 0 ? void 0 : _a.call(_hub, hub); });
+            const taker = ((_b = hub.unnumbered) === null || _b === void 0 ? void 0 : _b.call(hub)) ? undefined : takers.find(({ _hub }) => { var _a; return (_a = _hub.sameHub) === null || _a === void 0 ? void 0 : _a.call(_hub, hub); });
             if (taker === undefined)
                 takers.push(inst);
             else
@@ -643,7 +644,7 @@ class FileSystem {
                 writers.push({ hub: inst._hub, sent });
         }
         for (const inst of after) {
-            const before = writers.filter(({ hub }) => { var _a; return (_a = hub.sameHub) === null || _a === void 0 ? void 0 : _a.call(hub, inst._hub); }).map(({ sent }) => sent);
+            const before = writers.filter(({ hub }) => { var _a, _b; return ((_a = hub.sameHub) === null || _a === void 0 ? void 0 : _a.call(hub, inst._hub)) && !((_b = hub.unnumbered) === null || _b === void 0 ? void 0 : _b.call(hub)); }).map(({ sent }) => sent);
             map_prom.push(before.length > 0 ? Promise.all(before).then(() => inst._send_data_to_hub_instance()) : inst._send_data_to_hub_instance());
         }
         try {

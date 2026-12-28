@@ -114,10 +114,21 @@ export class ChangeOrder {
     this.sending(this.inFlight === null ? taken : [...this.inFlight, ...taken]);
   }
 
-  /** the answer of the request with these models will not come: the values kept aside for them are asked again */
-  notAnswered(taken: Model[]): void {
+  /**
+   * the answer of the request with these models will not come: the values kept aside for them are asked again. Gives what
+   * keeps each aside again, for a hub that cannot be asked
+   */
+  notAnswered(taken: Model[]): Map<Model, () => void> {
     this.inFlight = null;
-    for (const model of taken) if (model._server_id != null) this.held.delete(model._server_id);
+    const back = new Map<Model, () => void>();
+    for (const model of taken) {
+      const id = model._server_id;
+      const held = id == null ? undefined : this.held.get(id);
+      if (held === undefined) continue;
+      this.held.delete(id);
+      back.set(model, () => void (this.held.has(id) || this.held.set(id, held)));
+    }
+    return back;
   }
 
   /** the answer to a POST: the number of a change of this client */
@@ -177,6 +188,11 @@ export class ChangeOrder {
    */
   requestAnswered(taken: Model[], apply: (model: Model, calls: Call[]) => void): void {
     this.inFlight = null;
+    this.release(taken, apply);
+  }
+
+  /** the values kept aside for these models are applied, those the hub wrote after their last change */
+  release(taken: Model[], apply: (model: Model, calls: Call[]) => void): void {
     if (this.held.size === 0) return;
     for (const model of taken) {
       // changed again since: the next request answers it

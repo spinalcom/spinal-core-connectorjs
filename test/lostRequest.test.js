@@ -73,7 +73,13 @@ describe('a request lost by the network', { skip: skip || skipBefore('4.5.0'), t
     root.list.push(3);
     assert.ok(await rest());
   });
-  afterEach(() => conn.close());
+  const { now } = Date;
+  const stuck = FileSystem.stuck_request_timeout;
+  afterEach(() => {
+    conn.close();
+    Date.now = now;
+    FileSystem.stuck_request_timeout = stuck;
+  });
 
   for (const [what, does] of [
     ['the hub did not get it', 'reset'],
@@ -102,6 +108,34 @@ describe('a request lost by the network', { skip: skip || skipBefore('4.5.0'), t
       assert.deepEqual(has.list.slice().sort((a, b) => a - b), [2, 3, 4, 50]);
       assert.equal(has.sum, 1);
       assert.deepEqual(root.list.get(), has.list, 'the program has the list of the hub');
+    });
+  }
+
+  // a hub keeps the answer of a request 300 s, a session 15 min
+  for (const [what, does, jump] of [
+    ['after more than 4 min', 'cut', 250000],
+    ['after more than 4 min without an answer', 'half', 250000],
+    ['nobody knows when: the time of the machine was set back', 'cut', -3600000],
+  ]) {
+    it(`the hub ran it and forgot it, ${what}: its changes are there once`, async () => {
+      FileSystem.stuck_request_timeout = 400;
+      let ran = false;
+      proxy.rule = ({ method, number, headers }) => {
+        if (method !== 'POST' || !number) return undefined;
+        // (another number for the hub: it does not know the first one anymore)
+        if (ran) return void (headers['x-spinal-request'] = `${Number(number) + 1000}`);
+        ran = true;
+        Date.now = () => now() + jump;
+        return does;
+      };
+      root.list.push(4);
+      root.list.push(5);
+      root.sum.add(1);
+      while (!ran) await sleep(5);
+      assert.ok(await rest());
+      await sleep(500);
+      const has = await read();
+      assert.deepEqual(has, { sum: 1, list: [1, 2, 3, 4, 5] });
     });
   }
 });

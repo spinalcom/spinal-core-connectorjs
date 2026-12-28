@@ -172,6 +172,11 @@ export declare class HubConnection {
      * 6. what it left leaves in requests of its own (apart): refused, it is given up and stops nobody
      */
     private leave;
+    /**
+     * A hub known not to number the requests (4.0.13): nobody can ask it what became of one. Each connection writes
+     * the changes there, as whole states, the same twice; one that closes has nothing to give to the others
+     */
+    unnumbered(): boolean;
     /** the hub answers it: it can go on after another one */
     healthy(): boolean;
     /** the connection that goes on after this one: one the hub answers; waiting: else one that waits for the hub */
@@ -208,7 +213,9 @@ export declare class HubConnection {
     private compareAgain;
     /**
      * The state the hub has of the models that wait for it. A session is given the state of a model once: this one follows
-     * them already, they are read in a session of their own, that asks nothing else (the hub forgets it)
+     * them already, they are read in a session of their own, that asks nothing else (the hub forgets it). It cannot be read
+     * (no password, or not the right one anymore, READ_TRIES failed): the value another program set since came by the long
+     * poll and is kept aside; without one, what a closed connection left is given up: written, it could go over a newer one
      */
     private readHeld;
     /** the changes of a request that was left, to be compared with the state of the hub, or written again */
@@ -260,8 +267,11 @@ export declare class HubConnection {
     private sendingElsewhere;
     /** the request that carried these models is answered: the values of the pushes kept aside for them are applied, or dropped */
     private answeredHere;
+    private readonly applyAside;
     /** both talk to the same hub */
     sameHub(other: HubConnection): boolean;
+    /** the pushes any connection to this hub kept aside for these models are applied. Gives the models that had one */
+    private releaseAside;
     /** the other open connections of the program to this hub */
     private sameHubConnections;
     /** a change of the program the hub answered, with its number: the other connections to this hub are sent it back */

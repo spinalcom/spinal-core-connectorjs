@@ -752,7 +752,8 @@ export declare class FileSystem {
      * The connections that write the changes of the next request: one per hub. The models in memory are one table for
      * the program: with two connections to one hub, each wrote the same request, and the hub did it twice (a push, an
      * add(), the creation of a model). One that waits to send its changes again keeps the turn: the ones of the others
-     * would come before. others: the ones that could have, with the one that writes in their place
+     * would come before. On a hub that does not number the requests they all write (HubConnection.unnumbered).
+     * others: the ones that could have, with the one that writes in their place
      */
     private static _changes_takers;
     /**

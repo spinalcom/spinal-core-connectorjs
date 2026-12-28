@@ -1220,7 +1220,8 @@ export class FileSystem {
    * The connections that write the changes of the next request: one per hub. The models in memory are one table for
    * the program: with two connections to one hub, each wrote the same request, and the hub did it twice (a push, an
    * add(), the creation of a model). One that waits to send its changes again keeps the turn: the ones of the others
-   * would come before. others: the ones that could have, with the one that writes in their place
+   * would come before. On a hub that does not number the requests they all write (HubConnection.unnumbered).
+   * others: the ones that could have, with the one that writes in their place
    */
   private static _changes_takers(): { takers: FileSystem[]; others: { inst: FileSystem; taker: FileSystem }[] } {
     const takers: FileSystem[] = [];
@@ -1229,7 +1230,7 @@ export class FileSystem {
       const inst = FileSystem._insts[k];
       const hub = inst._hub;
       if (!hub || !hub.acceptsChanges() || hub.waitsForOther?.()) continue;
-      const taker = takers.find(({ _hub }) => _hub.sameHub?.(hub));
+      const taker = hub.unnumbered?.() ? undefined : takers.find(({ _hub }) => _hub.sameHub?.(hub));
       if (taker === undefined) takers.push(inst);
       else others.push({ inst, taker });
     }
@@ -1288,7 +1289,7 @@ export class FileSystem {
       if (inst._hub && (!writes || changes !== undefined)) writers.push({ hub: inst._hub, sent });
     }
     for (const inst of after) {
-      const before = writers.filter(({ hub }) => hub.sameHub?.(inst._hub)).map(({ sent }) => sent);
+      const before = writers.filter(({ hub }) => hub.sameHub?.(inst._hub) && !hub.unnumbered?.()).map(({ sent }) => sent);
       map_prom.push(before.length > 0 ? Promise.all(before).then(() => inst._send_data_to_hub_instance()) : inst._send_data_to_hub_instance());
     }
     try {
