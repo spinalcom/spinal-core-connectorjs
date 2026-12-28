@@ -268,6 +268,23 @@ describe('a connection closes with a request on its way', { skip, timeout: 30000
     await check();
   });
 
+  it('the last one closes with nothing on its way: no send is planned', async () => {
+    change();
+    await quiet();
+    second.close();
+    FileSystem._send_data_to_hub_debounced.cancel();
+    first.close();
+    let sends = 0;
+    const real = FileSystem._changes_takers;
+    FileSystem._changes_takers = () => (sends++, real.call(FileSystem));
+    try {
+      FileSystem._send_data_to_hub_debounced.flush();
+    } finally {
+      FileSystem._changes_takers = real;
+    }
+    assert.equal(sends, 0);
+  });
+
   it('both close: the program ends by itself', async () => {
     const code = `
       const { spinalCore, FileSystem } = require(${JSON.stringify(path.join(__dirname, '..'))});
