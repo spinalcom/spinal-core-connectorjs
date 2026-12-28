@@ -385,7 +385,9 @@ class HubConnection {
         if (other !== undefined)
             other.takeOver(this);
         HubConnection.handOver(this);
-        FileSystem_1.FileSystem._send_data_to_hub_debounced();
+        // (alone, nothing is to leave)
+        if (other !== undefined)
+            FileSystem_1.FileSystem._send_data_to_hub_debounced();
     }
     /** the last changes of a closed connection to this hub are not answered yet */
     waitsForClosed() {
