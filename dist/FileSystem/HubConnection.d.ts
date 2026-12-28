@@ -287,7 +287,8 @@ export declare class HubConnection {
      * another one is there. The rules:
      * 1. here is the only place where it gives away what it holds, nothing waits for it after
      * 2. its last request is never sent again: the hub is asked what became of it (ask)
-     * 3. the other connections wait for that question only, ASK_LIMIT at most (RUNNING_LIMIT when it closed and created models, waitsForClosed)
+     * 3. the other connections wait for that question only, ASK_LIMIT at most (RUNNING_LIMIT when it closed and created models; as
+     *    long as the hub says that it runs the request, waitsForClosed)
      * 4. what the hub does not have is compared with its state as after a restart, never written over what others changed
      * 5. a connection the hub answers goes on after it (successor); with none, nobody waits: the first that is one does
      * 6. what it left leaves in requests of its own (apart): refused, it is given up and stops nobody
@@ -306,7 +307,7 @@ export declare class HubConnection {
     private passOn;
     /** the requests connections to this hub left, that nobody knows the end of */
     private leftHere;
-    /** the hub is asked about a request a connection to it left: the others wait (ask ends in ASK_LIMIT or RUNNING_LIMIT) */
+    /** the hub is asked about a request a connection to it left: the others wait (ask ends in ASK_LIMIT or RUNNING_LIMIT, or with that request) */
     waitsForClosed(): boolean;
     /** a session is open: what connections to this hub left goes on. true: the hub is asked, the models are loaded back after */
     private takeLeft;
@@ -401,6 +402,7 @@ export declare class HubConnection {
     /**
      * changes another connection to this hub sent wait to be sent again: the next ones go after them (_changes_takers). Not
      * for more than ASK_LIMIT when the hub answers this one: the other leaves them after CHECK_LIMIT, open as it is
+     * (later when the hub said that it runs them, runsUntil)
      */
     waitsForOther(): boolean;
     /** open, but its requests fail: another one goes on with them, and writes until the hub answers a request of this one */

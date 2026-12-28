@@ -75,7 +75,8 @@
   - the request is not sent again. The hub is asked what became of it, with its number and nothing of the program in the
     question (hubs that name `request-ids`, 4.2.28 included): it gives the answer of the first run, or marks the number as
     used, and that request does not run later. The other connections wait for that answer only, 2 s at most
-    (10 s when it closed and had created models: they would be there twice);
+    (10 s when it closed and had created models: they would be there twice), and as long as the hub says that it still
+    runs that request;
   - what the hub does not have is compared with its state, then made again through a connection the hub answers. A value
     another program changed since stays. That state is read with the user and the password of the connection. When it cannot
     be (a session given by the program, a password changed since), a value another program sent meanwhile stays, and what
