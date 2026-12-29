@@ -2761,8 +2761,13 @@ export class HubConnection {
     return plan;
   }
 
-  /** no change of another program came lately for a value this one adds to */
+  /**
+   * No change of another program came lately for a value this one adds to, on one hub that was started again. Not with a
+   * pair: the hub that took over was there meanwhile for the other programs, what one of them added as much was taken for
+   * the addition of here, that this hub never had; and its receipts are told with the values
+   */
   private addsAlone(model: Model): boolean {
+    if (this.hubs.paired || this.hubs.several) return false;
     const tracked = this.tracked.get(model);
     return isOnHub(model) && tracked !== undefined && tracked.foreign !== true;
   }
@@ -4248,16 +4253,33 @@ export function brokenOff(sent: Pick<Sent, 'fresh' | 'created'>, parts: { there:
 export function lostOf(all: Addition[], theirs: number | undefined, here: number, cut: boolean, large = false, alone = false): number {
   const sum = (some: { added: number }[]): number => some.reduce((total, { added }) => total + added, 0);
   const grows = all.every(({ added }) => added > 0);
-  const follows = all[all.length - 1].value === here && all.every(({ value, added }, i) => i === 0 || value - added === all[i - 1].value);
+  const last = all[all.length - 1];
+  const follows = isSum(here, last.value, last.added) && all.every(({ value, added }, i) => i === 0 || isSum(value - added, all[i - 1].value, added));
   if (cut && !grows && follows) {
-    for (let i = all.length - 1; i >= 0; i--) if (all[i].value === theirs) return sum(all.slice(i + 1));
-    if (theirs === all[0].value - all[0].added) return sum(all);
+    for (let i = all.length - 1; i >= 0; i--) if (isSum(theirs, all[i].value, all[i].added)) return sum(all.slice(i + 1));
+    if (isSum(theirs, all[0].value - all[0].added, all[0].added)) return sum(all);
   }
   if (alone && !cut && follows) {
-    for (let i = all.length - 1; i >= 0 && !all[i].made; i--) if (all[i].running && all[i].value === theirs) return sum(all.slice(i + 1));
+    for (let i = all.length - 1; i >= 0 && !all[i].made; i--) if (all[i].running && isSum(theirs, all[i].value, all[i].added)) return sum(all.slice(i + 1));
   }
-  const before = large && grows ? all.findIndex(({ added, value }) => theirs === value - added) : -1;
-  return sum(all.filter(({ made, inPart, value }, i) => (made ? grows && theirs < value && (cut || (before >= 0 && i >= before)) : !(inPart && !cut && (grows ? theirs >= value : theirs === value)))));
+  const before = large && grows ? all.findIndex(({ added, value }) => isSum(theirs, value - added, added)) : -1;
+  return sum(
+    all.filter(({ made, inPart, value, added }, i) => {
+      const there = isSum(theirs, value, added);
+      if (made) return grows && !there && theirs < value && (cut || (before >= 0 && i >= before));
+      return !(inPart && !cut && (there || (grows && theirs >= value)));
+    })
+  );
+}
+
+/**
+ * The value of the hub is this one. The hub adds in decimal (0.2 + 0.1 is 0.3), a program in binary
+ * (0.30000000000000004): they differ by the last digits, never by a part of what was added that counts
+ */
+function isSum(theirs: number | undefined, value: number, added: number): boolean {
+  if (theirs === value) return true;
+  const most = Math.max(Math.abs(value), Math.abs(value - added), Math.abs(added));
+  return Math.abs(theirs - value) <= Math.min(Math.abs(added) / 1000, most * 1e-12);
 }
 
 /** a model the hub does not have: created again by what holds it. Gives the id it had, 0 a temporary one; undefined: no id */

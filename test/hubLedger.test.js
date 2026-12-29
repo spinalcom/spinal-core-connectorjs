@@ -164,6 +164,20 @@ describe('the ledger of a connection', () => {
     ]) {
       assert.equal(lostOf(all, theirs, last(all), false, false, true), lost, what);
     }
+    // the hub adds in decimal, the program in binary: 0.2 + 0.1 is 0.3 there, 0.30000000000000004 here
+    const tenth = 0.2 + 0.1;
+    for (const [what, all, theirs, cut, lost] of [
+      ['decimals: the value there, not its receipt', [add(0.1, tenth, 'running')], 0.3, false, 0],
+      ['decimals: the value there, the one before neither', [add(0.1, tenth, 'lost'), add(0.1, tenth + 0.1, 'running')], 0.4, false, 0],
+      ['decimals: not there', [add(0.1, tenth, 'running')], 0.2, false, 0.1],
+      ['decimals: there in part, the value has it', [add(0.1, tenth, 'part')], 0.3, false, 0],
+      ['decimals, cut: the receipt there, and the value', [add(0.1, tenth, 'made')], 0.3, true, 0],
+      ['decimals, cut: the receipt there, not the value', [add(0.1, tenth, 'made')], 0.2, true, 0.1],
+      ['a small one added to a large one, not there', [add(1e-9, 1000 + 1e-9, 'running')], 1000, false, 1e-9],
+      ['1 added to a very large one, not there', [add(1, 1e15 + 1, 'running')], 1e15, false, 1],
+    ]) {
+      assert.equal(lostOf(all, theirs, last(all), cut, false, !cut), lost, what);
+    }
   });
 
   it('a part of the new models of a request there: what it added is there when the list names it only', () => {

@@ -63,8 +63,10 @@
     of another program;
   - with receipts, a request the hub had written without its receipt (it writes while it runs the requests) was made again
     when it created no model: an item was twice in a list, one taken out came back. The lists are compared with the state
-    of the hub. An `add()` of the request the hub was running is not made again either when only this program adds to
-    the value; in the other cases it still counts twice;
+    of the hub. With one hub, an `add()` of the request the hub was running is not made again either when only this
+    program adds to the value; in the other cases it still counts twice. When another program adds as much between the
+    restart and the return of this one, one of the two additions is lost, as before (the hub cannot tell). With a pair,
+    the receipts tell;
   - a value changed by a program that changes or creates more than 10,000 other models meanwhile could go back to an older
     one in that program, until its next change (a push of the hub that came after the answer; hubs from 4.4.0 on).
 - **One hub without receipts, as before**: a new model made in the last second before a kill is not made again (what was

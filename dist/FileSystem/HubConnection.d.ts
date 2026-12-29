@@ -551,7 +551,11 @@ export declare class HubConnection {
      * not applied yet. Undefined: it cannot be told (answers in JavaScript). Rejects when that hub is lost too
      */
     private readLedger;
-    /** no change of another program came lately for a value this one adds to */
+    /**
+     * No change of another program came lately for a value this one adds to, on one hub that was started again. Not with a
+     * pair: the hub that took over was there meanwhile for the other programs, what one of them added as much was taken for
+     * the addition of here, that this hub never had; and its receipts are told with the values
+     */
     private addsAlone;
     /**
      * The request never answered has no receipt there, the list may name what it created all the same: ids this program

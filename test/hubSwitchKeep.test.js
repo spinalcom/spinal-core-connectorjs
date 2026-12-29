@@ -79,7 +79,7 @@ describe('each change through a change of writer', { skip, timeout: 900000 }, ()
       instance.interceptors.request.use(pass);
       return instance;
     };
-    root = new Model({ a: 0, b: 0, sum: 0, list: new Lst(), attrs: new Model({ first: 1 }), stay: 'x' });
+    root = new Model({ a: 0, b: 0, sum: 0, list: new Lst(), attrs: new Model({ first: 1 }), alone: new Lst([0, 0, 0, 0, 0, 0, 0]), stay: 'x' });
     await new Promise((resolve, reject) => spinalCore.store(conn, root, '/keep', resolve, reject));
     top = new GraphNode({ id: 'top', name: 'top' });
     await new Promise((resolve, reject) => spinalCore.store(conn, top, '/top', resolve, reject));
@@ -184,6 +184,13 @@ describe('each change through a change of writer', { skip, timeout: 900000 }, ()
     turns = await through('neither', () => root.sum.add(1));
     want += turns.turn + 1;
     await both(root.sum, want, 'neither');
+  });
+  it('add() never answered and lost, another program adds as much before this one is back: both count', async () => {
+    // (another value at each turn: only this program added to it so far)
+    const { turn } = await through('neither', (n) => root.alone[n].add(1), async () => {
+      for (const value of root.alone) if (value.get() === 1 && (await number(value)) === 0) await pair.post(`I ${value._server_id} 1 `);
+    });
+    await both(root.alone[turn], 2, 'alone');
   });
   it('items pushed and taken out: once each, whatever became of the request; the ones of the others stay', async () => {
     const expected = [];
