@@ -1852,6 +1852,7 @@ export class FileSystem {
     // the models that keep their state: with changes another connection to the hub still has to send
     const kept = this._hub?.changedElsewhere?.(fromPush && typeof responseText === 'string');
     const _c: [nbCb: number, servId: number, error: boolean][] = []; // callbacks
+    let setSince: Set<Model> | undefined; // the values of its own changes it gives, changed here again
     const created: { cb: SpinalLoadCallBack<Model>; _obj: Model }[] = [];
     const fresh: Model[] = []; // the models this answer creates
     // the models it sends, for the connection settling the changes held through a restart of the hub
@@ -1969,12 +1970,16 @@ export class FileSystem {
             else {
               const model = FileSystem._models.get(id);
               order.changeAnswered(id, n, model);
+              // (set since the request left: that value leaves with the next one. An addition waits beside it, Val._set)
+              if (model !== undefined && '_data' in model && typeof (model as any)._added !== 'number' && FileSystem._objects_to_send.has(model.model_id)) {
+                (setSince ??= new Set()).add(model);
+              }
               this._hub.tellAnswered?.(id, n, model);
             }
           },
           values: (id) => {
             const m = FileSystem._models.get(id);
-            if (kept !== undefined && kept.has(m)) return DROPPED;
+            if ((kept !== undefined && kept.has(m)) || setSince?.has(m)) return DROPPED;
             return order === undefined ? m : order.values(id, m);
           },
           listEpoch: () => epoch,
@@ -2109,7 +2114,8 @@ export class FileSystem {
           EventConnectorJS.SEND_RESPONSE_END
         );
       }
-      this.make_channel_eval(data, afterEval());
+      // (closed while it waited: another connection follows the models, and has newer states of them)
+      if (this._hub.passedOn?.() !== true) this.make_channel_eval(data, afterEval());
       FileSystem._in_mk_chan_eval = false;
       SpinalEventEmitter.getInstance().emit(
         EventConnectorJS.SUBCRIBE_RESPONSE_END

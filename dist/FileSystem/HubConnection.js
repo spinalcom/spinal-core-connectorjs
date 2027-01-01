@@ -794,6 +794,10 @@ class HubConnection {
         const others = this.sameHubConnections();
         return others.find((other) => { var _a; return (_a = other.healthy) === null || _a === void 0 ? void 0 : _a.call(other); }) || (waiting ? others.find((other) => other.state !== 'refused') : undefined);
     }
+    /** closed, and another connection to the hub loads the models back: what this one received before is older */
+    passedOn() {
+        return this.closed && this.successor(true) !== undefined;
+    }
     /** what this connection knew goes to another one, which follows the models in memory from now on */
     passOn() {
         const next = this.successor(true);
@@ -1969,8 +1973,12 @@ class HubConnection {
             return;
         const tracked = this.tracked.get(model);
         // taken when needed : a list the hub sends changes item by item
-        if (tracked !== undefined)
-            tracked.rebase = tracked.foreign = true;
+        if (tracked === undefined)
+            return;
+        tracked.rebase = true;
+        // (a list: when its base is taken, rebase. A load gives the one this program wrote too)
+        if (tracked.base.kind !== 'items')
+            tracked.foreign = true;
     }
     /** false when onRemoteChange has nothing to do, whatever the model: none is tracked, none is held */
     watchesRemoteChanges() {
@@ -2105,12 +2113,34 @@ class HubConnection {
                 model._merge_ops = null;
                 (_c = (_b = this.tracked.get(model)) === null || _b === void 0 ? void 0 : _b.own) === null || _c === void 0 ? void 0 : _c.lostUnless(Array.from(model));
             }
+            if (this.askForValue(model, state))
+                return;
             return asPutBack(() => restoreState(model, state));
         }
         const theirs = askAgain ? fingerprintOf(model) : undefined;
         this.putBack(model, state);
         if (askAgain && isOnHub(model) && theirs !== fingerprintOf(model))
             this.fs.send(`Z ${model._server_id} `, true);
+    }
+    /**
+     * A number sent and answered since, the hub gave an older one over it: put back here, and the hub is asked for the one
+     * it has now (0 added to it: it answers with its value). Sent again, it was written whole, over what the other
+     * programs had added. false: a hub that does not add, or nothing of the kind: as before
+     */
+    askForValue(model, state) {
+        if (state.kind !== 'value' || typeof state.value !== 'number' || !isOnHub(model))
+            return false;
+        if (FileSystem_1.FileSystem._objects_to_send.has(model.model_id) || !this.fs._hub_has('add'))
+            return false;
+        if (fingerprintOf(model) === fingerprint(state))
+            return true;
+        this.onBeforeChange(model);
+        FileSystem_1.FileSystem._apply_from_hub(() => restoreState(model, state));
+        const tracked = this.tracked.get(model);
+        if (tracked !== undefined)
+            tracked.rebase = false;
+        this.fs.send(`I ${model._server_id} 0 `, true);
+        return true;
     }
     putBack(model, state) {
         // (what add() added and is not sent stays added to the value of the hub: Val._set)
@@ -2121,7 +2151,11 @@ class HubConnection {
             const ops = model._merge_ops;
             let theirs = Array.from(model);
             const tracked = this.tracked.get(model);
-            if (Array.isArray(ops) && !hasPlaces(ops)) {
+            const known = tracked !== undefined && tracked.base.kind === 'items' && isKnown(tracked, itemsFingerprint(theirs, theirs.length));
+            if (known && tracked.foreign !== true) {
+                // an older state of this list, that only this program changed: an item moved since is in both, elsewhere
+            }
+            else if (Array.isArray(ops) && !hasPlaces(ops)) {
                 // (a state of before what was sent since: with it, the ones that wait aside)
                 if (tracked !== undefined && lacksSent(tracked, state.items, theirs)) {
                     const waiting = new Set(ops.filter((op) => op.op === 'A').map((op) => op.item));
@@ -2141,7 +2175,7 @@ class HubConnection {
             }
             else if (tracked !== undefined && tracked.base.kind === 'items') {
                 // sent since, or to be written whole: with the items of the other programs the hub gave
-                back = mergedList(tracked, tracked.base.items, state, theirs, isKnown(tracked, itemsFingerprint(theirs, theirs.length)));
+                back = mergedList(tracked, tracked.base.items, state, theirs, known);
             }
         }
         // the state of the hub is the one the next changes are made on
@@ -3298,13 +3332,15 @@ class HubConnection {
      */
     settle(model, mine, added = 0) {
         var _a;
-        // what waits is in mine
-        this.dropWaiting(model);
         const theirs = snapshot(model);
+        const asMade = this.changesAsMade(model, theirs, mine);
+        // what waits is in mine
+        if (asMade === undefined)
+            this.dropWaiting(model);
         const theirFingerprint = fingerprint(theirs);
         const tracked = this.tracked.get(model);
-        const known = tracked === undefined || isKnown(tracked, theirFingerprint) || isOwnState(tracked, theirs);
-        const settled = this.settledState(tracked, mine, theirs, theirFingerprint, known);
+        const known = tracked === undefined || isOwn(tracked, theirs, theirFingerprint);
+        const settled = asMade !== undefined ? undefined : this.settledState(tracked, mine, theirs, theirFingerprint, known);
         // the state of the hub, the base of the next changes
         if (tracked !== undefined) {
             // (changes of another program are in it: a second restart may bring back a state of before them, a known one)
@@ -3313,6 +3349,8 @@ class HubConnection {
             setBase(tracked, theirs.kind === 'items' || theirs.kind === 'attributes' ? theirs : NO_BASE, theirFingerprint);
             tracked.own = mine.kind === 'items' && theirs.kind === 'items' ? (_a = tracked.own) === null || _a === void 0 ? void 0 : _a.compared(mine.items, theirs.items, HubConnection.batches) : undefined;
         }
+        if (asMade !== undefined)
+            return asMade();
         if (settled === undefined) {
             if (added !== 0)
                 model.add(added);
@@ -3331,6 +3369,28 @@ class HubConnection {
                 model._merge_ops = null;
             restoreState(model, settled);
         });
+    }
+    /**
+     * The list the hub gives (theirs) is the one the changes that wait were made on: made on it, they give the one of here
+     * (mine). Nobody else changed it: they leave as they are, at their places, and the list of here stays. Compared, an item
+     * put at an index went to the end, and the next change at an index took another item. Gives what does it; undefined:
+     * they were made on another list
+     */
+    changesAsMade(list, theirs, mine) {
+        const ops = list._merge_ops;
+        const version = list._lv;
+        if (theirs.kind !== 'items' || mine.kind !== 'items' || !hasPlaces(ops))
+            return undefined;
+        if (version === undefined || version < 0 || list._le !== this.fs._list_epoch() || !gives(theirs.items, ops, mine.items))
+            return undefined;
+        return () => {
+            FileSystem_1.FileSystem._apply_from_hub(() => restoreState(list, mine));
+            list._mb = version;
+            const tracked = this.tracked.get(list);
+            if (tracked !== undefined)
+                tracked.rebase = false;
+            FileSystem_1.FileSystem._objects_to_send.set(list.model_id, list);
+        };
     }
     /** what waits to be sent of a model is dropped: its whole state is compared with the one of the hub */
     dropWaiting(model) {
@@ -4038,7 +4098,10 @@ function hash(text) {
 function rebase(tracked, model) {
     if (mergesWithBase(model)) {
         const base = snapshot(model);
-        setBase(tracked, base, fingerprint(base));
+        const state = fingerprint(base);
+        if (base.kind === 'items' && !isOwn(tracked, base, state))
+            tracked.foreign = true;
+        setBase(tracked, base, state);
     }
     else
         setBase(tracked, NO_BASE, fingerprintOf(model));
@@ -4067,6 +4130,10 @@ function setBase(tracked, base, baseFingerprint) {
     tracked.baseFingerprint = baseFingerprint;
     tracked.rebase = false;
     addKnown(tracked, baseFingerprint);
+}
+/** a state this program had, or with a part only of what it changed: nothing of another program in it */
+function isOwn(tracked, state, stateFingerprint) {
+    return isKnown(tracked, stateFingerprint) || isOwnState(tracked, state);
 }
 function isKnown(tracked, state) {
     return tracked.known === undefined ? state === tracked.baseFingerprint : tracked.known.indexOf(state) >= 0;
@@ -4157,7 +4224,8 @@ const MAX_OWN = 1024;
 function startEarlier(tracked, before) {
     const states = (before.known || [before.baseFingerprint]).concat(tracked.known || [tracked.baseFingerprint]);
     tracked.at = before.at;
-    if (before.foreign)
+    // (the states it had not seen yet, rebase: changes of others in them)
+    if (before.foreign || (before.rebase && !tracked.rebase && !isOwn(before, tracked.base, tracked.baseFingerprint)))
         tracked.foreign = true;
     if (!tracked.rebase && !before.rebase) {
         tracked.base = before.base;
@@ -4260,6 +4328,26 @@ function pushesAndRemoves(theirs, wanted, mine) {
             return undefined;
     }
     return { removed: theirs.filter((item) => !inWanted.has(item)), added };
+}
+/** the changes of a list, made on theirs, give mine */
+function gives(theirs, ops, mine) {
+    const items = theirs.slice();
+    for (const op of ops) {
+        if (op.op === 'A')
+            items.push(op.item);
+        else if (op.op === 'S') {
+            if (op.index + op.removed > items.length)
+                return false;
+            items.splice(op.index, op.removed, ...op.items);
+        }
+        else {
+            const at = items.indexOf(op.item);
+            if (at < 0)
+                return false;
+            items.splice(at, 1);
+        }
+    }
+    return items.length === mine.length && items.every((item, i) => item === mine[i]);
 }
 /** the attributes of the hub (theirs), with the ones this program added, replaced or removed since base */
 function mergeAttributes(base, mine, theirs) {

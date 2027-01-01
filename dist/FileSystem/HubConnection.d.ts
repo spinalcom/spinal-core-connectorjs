@@ -308,6 +308,8 @@ export declare class HubConnection {
     healthy(): boolean;
     /** the connection that goes on after this one: one the hub answers; waiting: else one that waits for the hub */
     private successor;
+    /** closed, and another connection to the hub loads the models back: what this one received before is older */
+    passedOn(): boolean;
     /** what this connection knew goes to another one, which follows the models in memory from now on */
     private passOn;
     /** the requests connections to this hub left, that nobody knows the end of */
@@ -495,6 +497,12 @@ export declare class HubConnection {
      * in the list of the hub, and a value that add() changed was written whole, over what the other programs had added
      */
     private restoreLocal;
+    /**
+     * A number sent and answered since, the hub gave an older one over it: put back here, and the hub is asked for the one
+     * it has now (0 added to it: it answers with its value). Sent again, it was written whole, over what the other
+     * programs had added. false: a hub that does not add, or nothing of the kind: as before
+     */
+    private askForValue;
     private putBack;
     /** the local changes up to tick were answered: no answer of the hub can carry a state older than them anymore */
     private forgetAnswered;
@@ -619,6 +627,13 @@ export declare class HubConnection {
      * added: what was added to a value since, and never left
      */
     private settle;
+    /**
+     * The list the hub gives (theirs) is the one the changes that wait were made on: made on it, they give the one of here
+     * (mine). Nobody else changed it: they leave as they are, at their places, and the list of here stays. Compared, an item
+     * put at an index went to the end, and the next change at an index took another item. Gives what does it; undefined:
+     * they were made on another list
+     */
+    private changesAsMade;
     /** what waits to be sent of a model is dropped: its whole state is compared with the one of the hub */
     private dropWaiting;
     /**

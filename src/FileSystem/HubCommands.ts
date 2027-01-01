@@ -36,7 +36,7 @@ export type RequestFormat = 'binary' | 'json' | 'text';
 
 const CODE = { s: 1, S: 2, U: 3, E: 4, l: 5, L: 6, r: 7, R: 8, T: 9, h: 10, N: 11, Z: 30 } as const;
 // arguments of the text commands, in order : n a number, s a word (as for the hub)
-const ARGS: { [letter: string]: string } = { F: 'nns', V: 'ns', W: 'ns', B: 'ns', Q: 'nns', G: 'nns', C: 'ns', N: 'ns', L: 'ns', U: 'ns', R: 'ns', T: 'ns', l: 'nn', r: 'nn', h: 'nnss', H: 'nns', s: 's', S: 'n', Z: 'n', K: 'ns', M: 'nns', J: 'nns', E: '' };
+const ARGS: { [letter: string]: string } = { F: 'nns', V: 'ns', W: 'ns', B: 'ns', Q: 'nns', G: 'nns', C: 'ns', N: 'ns', L: 'ns', U: 'ns', R: 'ns', T: 'ns', l: 'nn', r: 'nn', h: 'nnss', H: 'nns', s: 's', S: 'n', Z: 'n', K: 'ns', M: 'nns', J: 'nns', I: 'nn', E: '' };
 
 /**
  * A change of the links of a node of a graph (K, SpinalHub 4.7.0 alpha, docs/feature-graph-node.md of SpinalHub):
@@ -569,6 +569,13 @@ function binaryCommand(out: Bytes, cmd: any[]): void {
     out.u8(18);
     out.uv(cmd[1]);
     out.str(cmd[3]);
+    return;
+  }
+  if (letter === 'I') {
+    // what askForValue asks: an addition of 0
+    out.u8(23);
+    out.uv(cmd[1]);
+    out.f64(cmd[2]);
     return;
   }
   if (letter === 'W') {

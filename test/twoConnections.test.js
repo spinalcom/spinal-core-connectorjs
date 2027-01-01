@@ -33,7 +33,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spinalCore, FileSystem, Model, Lst, Val } = require('..');
-const { Hub, skip, sleep, until, freePort } = require('./realHub');
+const { Hub, skip, skipBefore, sleep, until, freePort } = require('./realHub');
 
 describe('two connections to one hub', { skip, timeout: 200000 }, () => {
   let dir, hub, first, second, root;
@@ -171,6 +171,47 @@ describe('two connections to one hub', { skip, timeout: 200000 }, () => {
     assert.deepEqual([sum, root.sum.get()], [3, 3]);
     assert.deepEqual(root.list.get(), [1, 2, 3, 10, 20, 30]);
     assert.deepEqual(items, Array.from(root.list, (item) => item._server_id));
+  });
+
+  it('the one that writes closes, and the program goes on at once: its list in order, the additions of all counted', { skip: skipBefore('4.5.0') }, async () => {
+    const url = `http://168:${hub.password}@127.0.0.1:${hub.port}/`;
+    // (long enough for the changes to go on while the models are loaded back)
+    for (let i = 0; i < 3000; i++) root.list.push(new Val(100000 + i));
+    await quiet();
+    const wanted = root.list.get();
+    let sum = 0;
+    for (let round = 0; round < 6; round++) {
+      for (let i = 0; i < 120; i++) {
+        const at = (i * 977 + round) % wanted.length;
+        const value = 1000 * (round + 10) + i;
+        if (i % 2 === 0) (root.list.push(new Val(value)), wanted.push(value));
+        if (i % 3 === 0) (root.list.insert(at, [new Val(value + 500)]), wanted.splice(at, 0, value + 500));
+        if (i % 5 === 0) (root.list.remove_ref(root.list[at]), wanted.splice(at, 1));
+        if (i % 7 === 0) (root.list.splice(at >> 1, 2), wanted.splice(at >> 1, 2));
+        if (i % 11 === 0) (root.list.pop(), wanted.pop());
+        root.sum.add(1);
+        sum++;
+        // another program
+        if (i % 8 === 0) (await hub.change(`I ${root.sum._server_id} 100 `), (sum += 100));
+        if (i % 4 === 0) flush();
+        await sleep(i % 10);
+        if (i === 20) {
+          const [closed] = conns();
+          closed.close();
+          const opened = spinalCore.connect(url);
+          if (closed === first) first = opened;
+          else second = opened;
+          spinalCore.load(opened, '/two', () => undefined, () => errors.push(new Error('no load')));
+        }
+        assert.deepEqual(root.list.get(), wanted, `round ${round}, change ${i}`);
+      }
+      await quiet();
+      assert.deepEqual(root.list.get(), wanted, `round ${round}`);
+      const [onHub, items] = await read(root.sum, root.list);
+      assert.deepEqual(items, Array.from(root.list, (item) => item._server_id), `round ${round}`);
+      assert.deepEqual([root.sum.get(), onHub], [sum, sum], `round ${round}`);
+    }
+    assert.deepEqual(errors, []);
   });
 
   it('a model shared through the second connection, the first one writing: it leaves', async () => {

@@ -32,7 +32,7 @@ exports.textWithout = textWithout;
 exports.binaryToText = binaryToText;
 const CODE = { s: 1, S: 2, U: 3, E: 4, l: 5, L: 6, r: 7, R: 8, T: 9, h: 10, N: 11, Z: 30 };
 // arguments of the text commands, in order : n a number, s a word (as for the hub)
-const ARGS = { F: 'nns', V: 'ns', W: 'ns', B: 'ns', Q: 'nns', G: 'nns', C: 'ns', N: 'ns', L: 'ns', U: 'ns', R: 'ns', T: 'ns', l: 'nn', r: 'nn', h: 'nnss', H: 'nns', s: 's', S: 'n', Z: 'n', K: 'ns', M: 'nns', J: 'nns', E: '' };
+const ARGS = { F: 'nns', V: 'ns', W: 'ns', B: 'ns', Q: 'nns', G: 'nns', C: 'ns', N: 'ns', L: 'ns', U: 'ns', R: 'ns', T: 'ns', l: 'nn', r: 'nn', h: 'nnss', H: 'nns', s: 's', S: 'n', Z: 'n', K: 'ns', M: 'nns', J: 'nns', I: 'nn', E: '' };
 // the binary kind of each change of K, and its fields: r a relation, i one id, n ids
 const NODE_KINDS = {
     i: [1, 'i'], e: [2, 'i'], a: [3, 'rin'], x: [4, 'rn'], r: [5, 'r'], m: [6, 'ri'], c: [7, 'n'], d: [8, 'n'], C: [9, 'rn'], D: [10, 'rn'], g: [11, ''],
@@ -577,6 +577,13 @@ function binaryCommand(out, cmd) {
         out.u8(18);
         out.uv(cmd[1]);
         out.str(cmd[3]);
+        return;
+    }
+    if (letter === 'I') {
+        // what askForValue asks: an addition of 0
+        out.u8(23);
+        out.uv(cmd[1]);
+        out.f64(cmd[2]);
         return;
     }
     if (letter === 'W') {
