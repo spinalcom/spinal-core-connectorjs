@@ -1101,10 +1101,11 @@ class FileSystem {
                         _c.push([cb, id, error]);
                     },
                     tmpId: (tmp, id) => {
-                        var _a, _b;
+                        var _a, _b, _d, _e;
                         // (a receipt of the connection, no model of the program: HubLedger)
                         if ((_b = (_a = this._hub) === null || _a === void 0 ? void 0 : _a.receiptMade) === null || _b === void 0 ? void 0 : _b.call(_a, tmp, id))
                             return;
+                        (_e = (_d = this._hub) === null || _d === void 0 ? void 0 : _d.noteCreated) === null || _e === void 0 ? void 0 : _e.call(_d, id);
                         void FileSystem._tmp_id_to_real(tmp, id);
                     },
                     session: (inst, session) => {

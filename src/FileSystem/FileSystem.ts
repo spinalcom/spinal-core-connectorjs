@@ -1940,6 +1940,7 @@ export class FileSystem {
           tmpId: (tmp, id) => {
             // (a receipt of the connection, no model of the program: HubLedger)
             if (this._hub?.receiptMade?.(tmp, id)) return;
+            this._hub?.noteCreated?.(id);
             void FileSystem._tmp_id_to_real(tmp, id);
           },
           session: (inst, session) => {
