@@ -13,7 +13,8 @@
   opened, up to 20 of these values are read first, in a session of its own (two requests more, only then).
   `set()` is as before: the last word.
   Limits: a request with nothing but `add()`s to numbers the other programs add to as well, run by the hub, its answer lost, and
-  the hub restarted before the program came back: these are added twice. The same request never run, and another program adds
+  the hub restarted before the program came back: these are added twice (at a clean stop too, when the hub stops between the two:
+  4 of 17,482 in 30 stops). The same request never run, and another program adds
   exactly as much, for the first time, before the program is back: taken as run, these are not added. A hub before 4.5.0 does not add: each program writes its
   whole value, and several programs undo each other even without a restart.
 
