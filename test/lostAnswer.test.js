@@ -40,6 +40,9 @@ const { Hub, skip, skipBefore, sleep, until, freePort } = require('./realHub');
 // not right yet: with these hubs (list-delta) an item whose request ran without its answer is there twice
 const twice = !skip && !skipBefore('4.6.15');
 
+// the ids of a hub before 4.2.19 (addresses) do not tell what it made since it restarted
+const addresses = !skip && !!skipBefore('4.2.19');
+
 const node = (id) => new Model({ id, name: `n${id}`, kids: new Lst() });
 const plain = (id, name = `n${id}`, kids = []) => ({ id, name, kids });
 // another program: in the hub that stops (late), in the one that starts, before this program is back (early)
@@ -137,7 +140,7 @@ for (const [title, cases, ran] of [
       const [, , , by, wanted] = cases[name];
       // (the place of an item beside the ones of another program is not looked at)
       const sorted = (got) => (Array.isArray(got) && Object.keys(by).length > 0 ? got.slice().sort() : got);
-      it(name, { todo: ran && twice && name.startsWith('an item') ? 'the item is there twice' : false }, () => {
+      it(name, { todo: ran && twice && name.startsWith('an item') ? 'the item is there twice' : !ran && addresses && name.includes('equal') ? 'one of the two is left' : false }, () => {
         assert.deepEqual(sorted(there[`c${i}`]), sorted(wanted), 'the hub');
         assert.deepEqual(sorted(root[`c${i}`].get()), sorted(wanted), 'the program');
       });
