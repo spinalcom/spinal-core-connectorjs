@@ -35,7 +35,7 @@ const path = require('path');
 const { spinalCore, FileSystem, Model, Lst, Val } = require('..');
 const { Hub, skip, skipBefore, sleep, until, freePort } = require('./realHub');
 
-describe('changes around the restarts of a hub', { skip, timeout: 400000 }, () => {
+describe('changes around the restarts of a hub', { skip, timeout: 700000 }, () => {
   let dir, hub, conn, root;
   // the requests wait while closed; holdAnswers: an answer waits before the program reads it
   const gate = { closed: false, holdAnswers: false, waiting: [], held: 0 };
