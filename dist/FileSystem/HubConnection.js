@@ -31,6 +31,7 @@ const getUrlPath_1 = require("../Utils/getUrlPath");
 const waitTimeout_1 = require("../Utils/waitTimeout");
 const ModelProcessManager_1 = require("../ModelProcessManager");
 const FileSystem_1 = require("./FileSystem");
+const HubCommands_1 = require("./HubCommands");
 const HubAnswer_1 = require("./HubAnswer");
 const ChangeOrder_1 = require("./ChangeOrder");
 const OwnChanges_1 = require("./OwnChanges");
@@ -2006,8 +2007,9 @@ class HubConnection {
                     before.changed = false;
                     before.unsaved = before.unsaved || FileSystem_1.FileSystem._objects_to_send.has(model.model_id);
                     this.dropWaiting(model);
-                    this.compared.add(model);
                 }
+                if (before.waits || !this.localChanges.has(model))
+                    this.compared.add(model);
                 return;
             }
             const tracked = this.tracked.get(model);
@@ -2036,7 +2038,8 @@ class HubConnection {
                 this.dropWaiting(model);
             else
                 FileSystem_1.FileSystem._objects_to_send.delete(model.model_id);
-            if (waits)
+            // (one that does not wait and changed since the last new session keeps its state here: not compared, settle)
+            if (waits || !this.localChanges.has(model))
                 this.compared.add(model);
             held++;
         };
@@ -2070,23 +2073,26 @@ class HubConnection {
             console.log(`[hub] sending again ${replayed} models changed shortly before the hub restarted`);
     }
     /**
-     * The batch the hub did not answer goes again in the new session, in text: a list this program pushed in was written
-     * whole there, over what the other programs did in it since the hub restarted. The lists compared with the state of
-     * the hub (before this batch comes back, or since) are left out: settle makes the pushes and removes again
+     * The batch the hub did not answer goes again in the new session, in text: the lists this program changed are
+     * whole there, over what the other programs did in them since the hub restarted. The ones
+     * compared with the state of the hub (before this batch comes back, or since) are left out: settle makes these
+     * changes again
      */
     leaveOutLists() {
+        var _a;
         const attempt = this.unanswered;
-        if (attempt === null || attempt.asWritten === undefined)
-            return;
-        const wait = new Set(attempt.asWritten.pushedLists().filter((id) => {
-            const list = FileSystem_1.FileSystem._models.get(id);
-            return list !== undefined && this.compared.has(list);
-        }));
         // (the batch is the start of what is queued)
-        if (wait.size === 0 || !this.fs._data_to_send.startsWith(attempt.batch))
+        if (attempt === null || attempt.written === 0 || !this.fs._data_to_send.startsWith(attempt.batch))
             return;
+        const left = (id) => {
+            const model = FileSystem_1.FileSystem._models.get(id);
+            return model !== undefined && this.compared.has(model) && kindOf(model) === 'items';
+        };
+        const wait = new Set((_a = attempt.asWritten) === null || _a === void 0 ? void 0 : _a.writtenLists().filter(left));
+        if (attempt.asWritten !== undefined && wait.size === 0)
+            return;
+        const text = attempt.asWritten !== undefined ? attempt.asWritten.toText(wait) : (0, HubCommands_1.textWithout)(attempt.batch.slice(0, attempt.written), left);
         const queued = this.fs._data_to_send.slice(attempt.batch.length);
-        const text = attempt.asWritten.toText(wait);
         attempt.batch = text + attempt.batch.slice(attempt.written);
         this.fs._data_to_send = attempt.batch + queued;
         attempt.written = text.length;

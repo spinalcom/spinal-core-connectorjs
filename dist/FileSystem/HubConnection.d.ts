@@ -401,9 +401,10 @@ export declare class HubConnection {
      */
     private holdRecentChanges;
     /**
-     * The batch the hub did not answer goes again in the new session, in text: a list this program pushed in was written
-     * whole there, over what the other programs did in it since the hub restarted. The lists compared with the state of
-     * the hub (before this batch comes back, or since) are left out: settle makes the pushes and removes again
+     * The batch the hub did not answer goes again in the new session, in text: the lists this program changed are
+     * whole there, over what the other programs did in them since the hub restarted. The ones
+     * compared with the state of the hub (before this batch comes back, or since) are left out: settle makes these
+     * changes again
      */
     private leaveOutLists;
     /**

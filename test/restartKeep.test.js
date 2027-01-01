@@ -530,6 +530,44 @@ describe('changes around the restarts of a hub', { skip, timeout: 400000 }, () =
     assert.deepEqual(root.list.get().sort(), [1000, 2]);
   });
 
+  for (const [what, change, wanted] of [
+    ['emptied', (list) => list.clear(), [1000]],
+    ['its last item taken out', (list) => list.pop(), [1, 2, 1000]],
+    ['an item put first', (list, pool) => list.insert(0, [pool[0]]), [1, 2, 3, 7, 1000]],
+    ['emptied and filled again', (list, pool) => (list.clear(), list.push(pool[0])), [7, 1000]],
+  ]) {
+    it(`a list ${what}, the hub killed before it answers: over none of the changes of another program`, async () => {
+      root.add_attr('pool', new Lst([new Val(7)]));
+      root.list.push(new Val(2));
+      root.list.push(new Val(3));
+      assert.ok(await idle());
+      await sleep(12000);
+      root.v.set(1);
+      assert.ok(await idle());
+      const ids = Array.from(root.list, (item) => item._server_id).join(',');
+      gate.drop = true;
+      gate.dropped = 0;
+      change(root.list, root.pool);
+      flush();
+      assert.ok(await until(() => gate.dropped > 1, 10000));
+      await kill();
+      await sleep(300);
+      const { sessionsOpened } = conn.getConnectionStatus();
+      gate.closed = true;
+      await hub.start();
+      // (a hub before 4.5.0 takes a whole list only)
+      await hub.change(`N 1 Val C 1 1000 ${conn._hub_has('list-ops') ? `A ${root.list._server_id} 1` : `C ${root.list._server_id} ${ids},1`} `);
+      gate.drop = false;
+      open();
+      assert.ok(await until(() => conn.getConnectionStatus().sessionsOpened > sessionsOpened, 20000));
+      assert.ok(await idle());
+      await sleep(1000);
+      assert.ok(await idle());
+      assert.deepEqual((await list(root.list)).sort((a, b) => a - b), wanted);
+      assert.deepEqual(root.list.get().sort((a, b) => a - b), wanted);
+    });
+  }
+
   it('a new item the hub lost with its last seconds: the others pushed since are there', async () => {
     // (a model made in the last second before a kill is not made again; the hub ignores a whole push that names it)
     for (let round = 0; ; round++) {

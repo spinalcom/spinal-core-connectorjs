@@ -1,5 +1,16 @@
 # Changelog
 
+## Not released (opt/listfix-beta-20270101)
+
+- **A list changed by place just before the hub was killed** (`pop`, `shift`, `splice`, `insert`, `clear`, `set`, emptied and
+  filled again), its request never answered: back, the program sent its whole list again, over what the other programs had
+  done in it meanwhile (after `clear()` the list was emptied for everyone). It is compared with the list of the hub, as the
+  pushes and removes were, and only its own changes are made again. With the hubs before 4.5.0 too, where every list was
+  written again whole.
+  Limits: a list put in another order puts each of its items in it again, so one that another program took out comes back.
+  A **new** item whose request the hub ran and saved, without its answer arriving before the kill, is there twice: the hub
+  does not tell that it ran it (a push did that already, now an insertion too).
+
 ## Not released (opt/restart-fix-beta, opt/stale-beta)
 
 - **Changes lost by a hub that is killed (or loses its power), and not sent again by the program:**
