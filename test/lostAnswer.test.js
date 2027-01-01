@@ -35,7 +35,10 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spinalCore, FileSystem, Model, Lst, Val } = require('..');
-const { Hub, skip, sleep, until, freePort } = require('./realHub');
+const { Hub, skip, skipBefore, sleep, until, freePort } = require('./realHub');
+
+// the ids of a hub before 4.2.19 (addresses) do not tell what it made since it restarted
+const addresses = !skip && !!skipBefore('4.2.19');
 
 const node = (id) => new Model({ id, name: `n${id}`, kids: new Lst() });
 const plain = (id, name = `n${id}`, kids = []) => ({ id, name, kids });
@@ -134,7 +137,7 @@ for (const [title, cases, ran] of [
       const [, , , by, wanted] = cases[name];
       // (the place of an item beside the ones of another program is not looked at)
       const sorted = (got) => (Array.isArray(got) && Object.keys(by).length > 0 ? got.slice().sort() : got);
-      it(name, () => {
+      it(name, { todo: !ran && addresses && name.includes('equal') ? 'one of the two is left' : false }, () => {
         assert.deepEqual(sorted(there[`c${i}`]), sorted(wanted), 'the hub');
         assert.deepEqual(sorted(root[`c${i}`].get()), sorted(wanted), 'the program');
       });
