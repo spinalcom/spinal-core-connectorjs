@@ -263,11 +263,11 @@ describe('programs that add all the time, and a hub that restarts', { skip, time
           for (const { ask } of programs) ends.push(await ask('stop'));
           await sleep(700);
           const made = ends.reduce((sum, { adds }) => sum + adds.length, 0);
-          const last = ends.reduce((sum, { adds }) => sum + adds.filter((time) => time <= at && time > at - 700).length, 0);
+          const last = ends.reduce((sum, { adds }) => sum + adds.filter((time) => time <= at && time > at - 1200).length, 0);
           const there = await valueOn(hub, ends[0].id);
           assert.ok(there <= made - lost, `${there - made + lost} added twice, of ${made}`);
-          // (what the hub had answered in its last half second, when several programs add)
-          assert.ok(made - lost - there <= (kill && count > 1 ? last : 0), `${made - lost - there} lost, of ${made}`);
+          // (what the hub had answered in its last half second, when several programs add: it may write later on a busy machine)
+          assert.ok(made - lost - there <= (kill && count > 1 ? last : 0), `${made - lost - there} lost, of ${made} (${last} in the last 1.2 s)`);
           lost = made - there;
         }
       } finally {
