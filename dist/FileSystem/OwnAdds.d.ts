@@ -30,6 +30,8 @@ export declare class OwnAdds {
     /** another program made it larger, or smaller */
     private rose;
     private fell;
+    /** the hub restarted, and its value is not known since: what was answered after that (ms) may be lost */
+    private lostSince?;
     /** what was noted before the hub gave an older value of here, until it is known whether that one only came late */
     private before?;
     /** value: the one of the hub before the first addition; setAt: when this program wrote it whole before, if it did lately */
@@ -46,6 +48,11 @@ export declare class OwnAdds {
     private keep;
     /** the hub answers a request: it had this value just after it */
     answered(batch: number, value: number, now: number): void;
+    /**
+     * The value waits for the one of a hub that restarted: what it answered since (ms) may be lost. It may restart again before
+     * it gives it, and answer other things meanwhile: the first time counts
+     */
+    held(since: number): void;
     /** a request without its answer */
     waits(): boolean;
     /** no other program changed it since the first addition */
@@ -57,11 +64,11 @@ export declare class OwnAdds {
     /** before: the notes of another connection on the same value, begun earlier */
     follow(before: OwnAdds): void;
     /**
-     * What the hub that comes back with this value (theirs) lacks. What was answered before since (ms) is in its database;
-     * known: theirs is a state this program had; notRun: that request never reached the hub. No other program changed the
-     * value lately: it is one it had here. Else it proves less: one of them may have added as much, or taken out some. What
-     * was answered is then taken as there, unless every change went one way and its value is behind what it was: it was
-     * killed. undefined: the hub lost the value this program wrote whole before
+     * What the hub that comes back with this value (theirs) lacks. What was answered before last (ms), or before the first
+     * restart it waits for (held), is in its database; known: theirs is a state this program had; notRun: that request never
+     * reached the hub. No other program changed the value lately: it is one it had here. Else it proves less: one of them may
+     * have added as much, or taken out some. What was answered is then taken as there, unless every change went one way and
+     * its value is behind what it was: it was killed. undefined: the hub lost the value this program wrote whole before
      */
-    lacks(theirs: number, since: number, known: boolean, notRun: (batch: number) => boolean): Lacks | undefined;
+    lacks(theirs: number, last: number, known: boolean, notRun: (batch: number) => boolean): Lacks | undefined;
 }

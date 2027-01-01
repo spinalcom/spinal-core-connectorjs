@@ -459,6 +459,8 @@ export declare class HubConnection {
      * A model changed again since it was held was sent with that change, or waits with it (Held.waits).
      */
     private settle;
+    /** what the hub answered since (ms) in the dropped session may be lost */
+    private maybeLostSince;
     /**
      * A number this program added to lately: what the hub lacks of it is added to the value it has (OwnAdds.lacks), which
      * keeps what the other programs added. What a request without an answer added waits when that value does not tell
