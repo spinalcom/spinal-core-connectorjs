@@ -250,6 +250,8 @@ export class CommandWriter {
   private jsonFallbacks = new Map<any[], string | number[]>();
   // the list of each fallback (0: a value)
   private fallbackLists: number[] = [];
+  // the lists written whole (C)
+  private whole: number[] = [];
 
   /**
    * the lists whose changes this batch carries as such (listChange): a batch sent again does not carry them (toText),
@@ -283,6 +285,7 @@ export class CommandWriter {
       jsonSize: this.jsonSize,
       fallbacks: this.fallbacks.length,
       fallbackLists: this.fallbackLists.length,
+      whole: this.whole.length,
       changedLists: this.changedLists.length,
       wholeLists: this.wholeLists.length,
     };
@@ -301,6 +304,7 @@ export class CommandWriter {
     this.jsonSize = mark.jsonSize;
     this.fallbacks.length = mark.fallbacks;
     this.fallbackLists.length = mark.fallbackLists;
+    this.whole.length = mark.whole;
     this.changedLists.length = mark.changedLists;
     this.wholeLists.length = mark.wholeLists;
   }
@@ -362,6 +366,7 @@ export class CommandWriter {
     this.mod.uv(target);
   }
   list(id: number, items: number[]): void {
+    this.whole.push(id);
     if (this.format === 'json') return this.json(this.modJ, ['C', id, 'L', items], 24 + 16 * items.length);
     this.mod.u8(16);
     this.mod.uv(id);
@@ -497,14 +502,14 @@ export class CommandWriter {
     }
   }
 
-  /** the lists whose pushes and removes are in the batch as such (A, X) */
-  pushedLists(): number[] {
-    return this.fallbackLists.filter((id) => id !== 0);
+  /** the lists this batch changes by pushes and removes (A, X), or writes whole */
+  writtenLists(): number[] {
+    return this.fallbackLists.filter((id) => id !== 0).concat(this.whole);
   }
 
   /**
-   * the creations and changes in the text (cre + mod) : a batch to send again is text. without: the lists whose pushes
-   * and removes are left out (the others are written whole)
+   * the creations and changes in the text (cre + mod) : a batch to send again is text. without: the lists left out
+   * (the others are written whole)
    */
   toText(without?: Set<number>): string {
     if (this.format === 'json') {
@@ -513,14 +518,16 @@ export class CommandWriter {
         .map((cmd) => {
           // (the changes of a list made on a version: left out, see changedLists)
           if (cmd[0] === 'D') return '';
-          const fallback = without !== undefined && (cmd[0] === 'A' || cmd[0] === 'X') && without.has(cmd[1]) ? '' : this.jsonFallbacks.get(cmd);
+          if (without !== undefined && (cmd[0] === 'A' || cmd[0] === 'X' || cmd[2] === 'L') && without.has(cmd[1])) return '';
+          const fallback = this.jsonFallbacks.get(cmd);
           return fallback === undefined ? jsonToText(cmd) : wholeText(cmd[1], fallback);
         })
         .join('');
     }
     return binaryToText(this.cre.view()) + binaryToText(
       this.mod.view(),
-      without === undefined ? this.fallbacks : this.fallbacks.map((fallback, i) => (without.has(this.fallbackLists[i]) ? '' : fallback))
+      without === undefined ? this.fallbacks : this.fallbacks.map((fallback, i) => (without.has(this.fallbackLists[i]) ? '' : fallback)),
+      without
     );
   }
 }
@@ -726,6 +733,22 @@ function binaryCommand(out: Bytes, cmd: any[]): void {
   }
 }
 
+/** the changes of a request written in text (a hub before 4.4.0) without the whole values (C) of the models left out */
+export function textWithout(text: string, without: (id: number) => boolean): string {
+  const words = text.split(' ');
+  let out = '';
+  for (let i = 0; i < words.length; ) {
+    const letter = words[i];
+    const args = ARGS[letter];
+    // (not a command written here: as it is)
+    if (args === undefined) return letter === '' && i === words.length - 1 ? out : text;
+    const end = i + 1 + args.length;
+    if (letter !== 'C' || !without(Number(words[i + 1]))) out += `${words.slice(i, end).join(' ')} `;
+    i = end;
+  }
+  return out;
+}
+
 function jsonToText(cmd: any[]): string {
   const [letter, id, kind, value] = cmd;
   if (letter !== 'C') return `${letter} ${id} ${kind} `;
@@ -750,9 +773,9 @@ function jsonToText(cmd: any[]): string {
 
 /**
  * the commands a CommandWriter wrote, in the text; fallbacks: the whole values an A, X or I stands for, in order
- * (without them, the commands as they are)
+ * (without them, the commands as they are); without: the lists left out when they are written whole
  */
-export function binaryToText(data: Uint8Array, fallbacks?: (string | number[])[]): string {
+export function binaryToText(data: Uint8Array, fallbacks?: (string | number[])[], without?: Set<number>): string {
   let next = 0;
   let pos = 0;
   const names: string[] = [];
@@ -810,7 +833,7 @@ export function binaryToText(data: Uint8Array, fallbacks?: (string | number[])[]
       case 16: {
         const items: number[] = [];
         for (let n = uv(); n > 0; n--) items.push(uv());
-        out.push(`C ${id} ${items.join(',')} `);
+        if (without === undefined || !without.has(id)) out.push(`C ${id} ${items.join(',')} `);
         break;
       }
       case 17: {

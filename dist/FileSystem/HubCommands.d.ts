@@ -58,6 +58,7 @@ export declare class CommandWriter {
     private fallbacks;
     private jsonFallbacks;
     private fallbackLists;
+    private whole;
     /**
      * the lists whose changes this batch carries as such (listChange): a batch sent again does not carry them (toText),
      * the connection has these lists written again, whole
@@ -116,16 +117,18 @@ export declare class CommandWriter {
      * "12abc"...) : the request goes in text, and the hub refuses it as before.
      */
     body(session: string, commands: string): Uint8Array | string | undefined;
-    /** the lists whose pushes and removes are in the batch as such (A, X) */
-    pushedLists(): number[];
+    /** the lists this batch changes by pushes and removes (A, X), or writes whole */
+    writtenLists(): number[];
     /**
-     * the creations and changes in the text (cre + mod) : a batch to send again is text. without: the lists whose pushes
-     * and removes are left out (the others are written whole)
+     * the creations and changes in the text (cre + mod) : a batch to send again is text. without: the lists left out
+     * (the others are written whole)
      */
     toText(without?: Set<number>): string;
 }
+/** the changes of a request written in text (a hub before 4.4.0) without the whole values (C) of the models left out */
+export declare function textWithout(text: string, without: (id: number) => boolean): string;
 /**
  * the commands a CommandWriter wrote, in the text; fallbacks: the whole values an A, X or I stands for, in order
- * (without them, the commands as they are)
+ * (without them, the commands as they are); without: the lists left out when they are written whole
  */
-export declare function binaryToText(data: Uint8Array, fallbacks?: (string | number[])[]): string;
+export declare function binaryToText(data: Uint8Array, fallbacks?: (string | number[])[], without?: Set<number>): string;

@@ -33,6 +33,7 @@ import { getUrlPath } from '../Utils/getUrlPath';
 import { waitTimeout } from '../Utils/waitTimeout';
 import { ModelProcessManager } from '../ModelProcessManager';
 import { FileSystem } from './FileSystem';
+import { textWithout } from './HubCommands';
 import type { CommandWriter } from './HubCommands';
 import { readAnswer, type HubAnswer } from './HubAnswer';
 import { ChangeOrder } from './ChangeOrder';
@@ -3181,23 +3182,23 @@ export class HubConnection {
   }
 
   /**
-   * The batch the hub did not answer goes again in the new session, in text: a list this program pushed in was written
-   * whole there, over what the other programs did in it since the hub restarted. The lists compared with the state of
-   * the hub (before this batch comes back, or since) are left out: settle makes the pushes and removes again
+   * The batch the hub did not answer goes again in the new session, in text: the lists this program changed are
+   * whole there, over what the other programs did in them since the hub restarted. The ones
+   * compared with the state of the hub (before this batch comes back, or since) are left out: settle makes these
+   * changes again
    */
   private leaveOutLists(): void {
     const attempt = this.unanswered;
-    if (attempt === null || attempt.asWritten === undefined) return;
-    const wait = new Set(
-      attempt.asWritten.pushedLists().filter((id) => {
-        const list = FileSystem._models.get(id);
-        return list !== undefined && this.compared.has(list);
-      })
-    );
     // (the batch is the start of what is queued)
-    if (wait.size === 0 || !this.fs._data_to_send.startsWith(attempt.batch)) return;
+    if (attempt === null || attempt.written === 0 || !this.fs._data_to_send.startsWith(attempt.batch)) return;
+    const left = (id: number): boolean => {
+      const model = FileSystem._models.get(id);
+      return model !== undefined && this.compared.has(model) && kindOf(model) === 'items';
+    };
+    const wait = new Set(attempt.asWritten?.writtenLists().filter(left));
+    if (attempt.asWritten !== undefined && wait.size === 0) return;
+    const text = attempt.asWritten !== undefined ? attempt.asWritten.toText(wait) : textWithout(attempt.batch.slice(0, attempt.written), left);
     const queued = this.fs._data_to_send.slice(attempt.batch.length);
-    const text = attempt.asWritten.toText(wait);
     attempt.batch = text + attempt.batch.slice(attempt.written);
     this.fs._data_to_send = attempt.batch + queued;
     attempt.written = text.length;
