@@ -3260,8 +3260,8 @@ class HubConnection {
             console.log(`[hub] sending again ${replayed} models changed shortly before the hub restarted`);
     }
     /**
-     * The batch the hub did not answer goes again in the new session, in text: the lists this program changed are
-     * whole there, over what the other programs did in them since the hub restarted. The ones
+     * The batch the hub did not answer goes again in the new session, in text: the lists this program changed, and the
+     * attributes of a model, are whole there, over what the other programs did in them since the hub restarted. The ones
      * compared with the state of the hub (before this batch comes back, or since) are left out: settle makes these
      * changes again
      */
@@ -3273,7 +3273,7 @@ class HubConnection {
             return;
         const left = (id) => {
             const model = FileSystem_1.FileSystem._models.get(id);
-            return model !== undefined && this.compared.has(model) && kindOf(model) === 'items';
+            return model !== undefined && this.compared.has(model) && (kindOf(model) === 'items' || kindOf(model) === 'attributes');
         };
         const wait = new Set((_a = attempt.asWritten) === null || _a === void 0 ? void 0 : _a.writtenLists().filter(left));
         if (attempt.asWritten !== undefined && wait.size === 0)

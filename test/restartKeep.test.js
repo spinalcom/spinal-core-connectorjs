@@ -781,6 +781,32 @@ describe('changes around the restarts of a hub', { skip, timeout: 400000 }, () =
     });
   }
 
+  it('an attribute added, the hub killed before it answers: the one another program adds stays', async () => {
+    await sleep(12000);
+    root.v.set(1);
+    assert.ok(await idle());
+    gate.drop = true;
+    gate.dropped = 0;
+    root.attrs.add_attr('mine', 5);
+    flush();
+    assert.ok(await until(() => gate.dropped > 1, 10000));
+    await kill();
+    await sleep(300);
+    const { sessionsOpened } = conn.getConnectionStatus();
+    gate.closed = true;
+    await hub.start();
+    await hub.change(`N 1 Val C 1 7 C ${root.attrs._server_id} first:${root.attrs.first._server_id},other:1 `);
+    gate.drop = false;
+    open();
+    assert.ok(await until(() => conn.getConnectionStatus().sessionsOpened > sessionsOpened, 20000));
+    assert.ok(await idle());
+    await sleep(1000);
+    assert.ok(await idle());
+    assert.deepEqual(root.attrs.get(), { first: 1, other: 7, mine: 5 });
+    const answer = await hub.change(`l 0 ${root.attrs._server_id} `);
+    for (const name of ['first', 'other', 'mine']) assert.ok(answer.includes(name), `${name}: ${answer}`);
+  });
+
   it('a new item the hub lost with its last seconds: the others pushed since are there', async () => {
     // (a model made in the last second before a kill is not made again; the hub ignores a whole push that names it)
     for (let round = 0; ; round++) {

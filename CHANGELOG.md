@@ -10,6 +10,8 @@
   Limits: a list put in another order puts each of its items in it again, so one that another program took out comes back.
   A **new** item whose request the hub ran and saved, without its answer arriving before the kill, is there twice: the hub
   does not tell that it ran it (a push did that already, now an insertion too); `FileSystem.receipts = 'always'` tells it, from 4.7.1 on.
+- **The attributes of a model** (`add_attr`, `rem_attr`, `mod_attr`) changed just before the hub was killed: the same fault, with
+  every hub, and the same correction.
 
 ## Next (opt/ha-conn-alpha, opt/settled, opt/kidscb, opt/ts7-conn-alpha, opt/tls-conn-alpha, opt/stale-alpha)
 
