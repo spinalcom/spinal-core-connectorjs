@@ -174,7 +174,7 @@ for (const [title, cases, mode] of [
   });
 }
 
-describe('add(): an older value of here comes late, then the hub is killed', () => {
+describe('add(): what was noted of a value, and a hub that is killed', () => {
   // the hub had 5 then 12, and comes back with 5: 7 are lost
   const twelve = () => {
     const adds = new OwnAdds(0);
@@ -207,6 +207,13 @@ describe('add(): an older value of here comes late, then the hub is killed', () 
     adds.answered(3, 14, 1210);
     assert.deepEqual(missing(adds, 5), [9, 0]);
     assert.ok(adds.alone());
+  });
+  it('killed again before it gave its value: what the first one lost counts, however long ago', () => {
+    const adds = twelve();
+    adds.held(1110 - 3000);
+    adds.held(9000 - 3000);
+    const { missing } = adds.lacks(5, 9000 - 3000, true, () => false);
+    assert.equal(missing, 7);
   });
   it('another program did make it smaller: the next answer tells', () => {
     const adds = twelve();

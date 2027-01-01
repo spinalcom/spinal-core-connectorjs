@@ -97,6 +97,7 @@ class OwnAdds {
             return;
         one.after = value;
         one.at = now;
+        this.lostSince = undefined;
         const { before } = this;
         this.before = undefined;
         // (added to the value of before the older one: that one only came late)
@@ -118,6 +119,14 @@ class OwnAdds {
             this.list.splice(0, old);
         if (this.setAt !== undefined && this.setAt < now - LOST_AT_MOST)
             this.setAt = undefined;
+    }
+    /**
+     * The value waits for the one of a hub that restarted: what it answered since (ms) may be lost. It may restart again before
+     * it gives it, and answer other things meanwhile: the first time counts
+     */
+    held(since) {
+        if (this.lostSince === undefined)
+            this.lostSince = since;
     }
     /** a request without its answer */
     waits() {
@@ -143,6 +152,7 @@ class OwnAdds {
     }
     /** before: the notes of another connection on the same value, begun earlier */
     follow(before) {
+        var _a;
         const here = new Set(this.list.map(({ batch }) => batch));
         this.list.unshift(...before.list.filter(({ batch }) => !here.has(batch)));
         this.low = Math.min(this.low, before.low);
@@ -151,15 +161,19 @@ class OwnAdds {
         this.fell = this.fell || before.fell;
         if (this.setAt === undefined)
             this.setAt = before.setAt;
+        if (before.lostSince !== undefined)
+            this.lostSince = Math.min(before.lostSince, (_a = this.lostSince) !== null && _a !== void 0 ? _a : Infinity);
     }
     /**
-     * What the hub that comes back with this value (theirs) lacks. What was answered before since (ms) is in its database;
-     * known: theirs is a state this program had; notRun: that request never reached the hub. No other program changed the
-     * value lately: it is one it had here. Else it proves less: one of them may have added as much, or taken out some. What
-     * was answered is then taken as there, unless every change went one way and its value is behind what it was: it was
-     * killed. undefined: the hub lost the value this program wrote whole before
+     * What the hub that comes back with this value (theirs) lacks. What was answered before last (ms), or before the first
+     * restart it waits for (held), is in its database; known: theirs is a state this program had; notRun: that request never
+     * reached the hub. No other program changed the value lately: it is one it had here. Else it proves less: one of them may
+     * have added as much, or taken out some. What was answered is then taken as there, unless every change went one way and
+     * its value is behind what it was: it was killed. undefined: the hub lost the value this program wrote whole before
      */
-    lacks(theirs, since, known, notRun) {
+    lacks(theirs, last, known, notRun) {
+        var _a;
+        const since = Math.min(last, (_a = this.lostSince) !== null && _a !== void 0 ? _a : last);
         const waiting = this.list.filter(({ after }) => after === undefined);
         const answered = this.list.filter(({ after, at }) => after !== undefined && at >= since);
         const lately = answered.concat(waiting);

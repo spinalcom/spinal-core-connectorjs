@@ -3269,6 +3269,7 @@ export class HubConnection {
       }
       // no local change since the hub sent its last one : the state of the hub
       if (tracked.rebase) rebase(tracked, model);
+      tracked.adds?.held(this.maybeLostSince());
       if (tracked.own !== undefined) {
         // (the request the hub did not answer goes again)
         if (this.unanswered !== null) tracked.own.lost(this.unanswered.number);
@@ -3434,6 +3435,11 @@ export class HubConnection {
     });
   }
 
+  /** what the hub answered since (ms) in the dropped session may be lost */
+  private maybeLostSince(): number {
+    return (this.droppedSessionAnsweredAt || Date.now()) - LOST_AT_MOST;
+  }
+
   /**
    * A number this program added to lately: what the hub lacks of it is added to the value it has (OwnAdds.lacks), which
    * keeps what the other programs added. What a request without an answer added waits when that value does not tell
@@ -3442,8 +3448,7 @@ export class HubConnection {
    */
   private settleAdds(model: any, tracked: Tracked, theirs: Fingerprint, known: boolean, added: number): boolean {
     if (typeof theirs !== 'number' || typeof model.get() !== 'number') return false;
-    const since = (this.droppedSessionAnsweredAt || Date.now()) - LOST_AT_MOST;
-    const lacks = tracked.adds.lacks(theirs, since, known, (batch) => this.fates.get(batch) === false);
+    const lacks = tracked.adds.lacks(theirs, this.maybeLostSince(), known, (batch) => this.fates.get(batch) === false);
     if (lacks === undefined) return false;
     for (const batch of lacks.ran) this.fates.set(batch, true);
     if (lacks.doubts.length > 0) this.doubts.set(model, (this.doubts.get(model) || []).concat(lacks.doubts));

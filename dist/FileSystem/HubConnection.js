@@ -3319,7 +3319,7 @@ class HubConnection {
             ? (own) => own.batch <= madeBatch || own.at < this.droppedSessionAnsweredAt - SURELY_WRITTEN
             : (own) => own.at < since;
         const hold = (model) => {
-            var _a;
+            var _a, _b;
             if (!isOnHub(model))
                 return;
             const waits = this.held.get(model);
@@ -3345,13 +3345,14 @@ class HubConnection {
             // no local change since the hub sent its last one : the state of the hub
             if (tracked.rebase)
                 rebase(tracked, model);
+            (_a = tracked.adds) === null || _a === void 0 ? void 0 : _a.held(this.maybeLostSince());
             if (tracked.own !== undefined) {
                 // (the request the hub did not answer goes again)
                 if (this.unanswered !== null)
                     tracked.own.lost(this.unanswered.number);
                 foldOwn(tracked, sure);
             }
-            this.held.set(model, { state: snapshot(model), added: typeof model._added === 'number' ? model._added : 0, unsaved: FileSystem_1.FileSystem._objects_to_send.has(model.model_id) || ((_a = tracked.adds) === null || _a === void 0 ? void 0 : _a.waits()) === true });
+            this.held.set(model, { state: snapshot(model), added: typeof model._added === 'number' ? model._added : 0, unsaved: FileSystem_1.FileSystem._objects_to_send.has(model.model_id) || ((_b = tracked.adds) === null || _b === void 0 ? void 0 : _b.waits()) === true });
             this.dropWaiting(model);
             this.compared.add(model);
             held++;
@@ -3530,6 +3531,10 @@ class HubConnection {
             restoreState(model, settled);
         });
     }
+    /** what the hub answered since (ms) in the dropped session may be lost */
+    maybeLostSince() {
+        return (this.droppedSessionAnsweredAt || Date.now()) - LOST_AT_MOST;
+    }
     /**
      * A number this program added to lately: what the hub lacks of it is added to the value it has (OwnAdds.lacks), which
      * keeps what the other programs added. What a request without an answer added waits when that value does not tell
@@ -3539,8 +3544,7 @@ class HubConnection {
     settleAdds(model, tracked, theirs, known, added) {
         if (typeof theirs !== 'number' || typeof model.get() !== 'number')
             return false;
-        const since = (this.droppedSessionAnsweredAt || Date.now()) - LOST_AT_MOST;
-        const lacks = tracked.adds.lacks(theirs, since, known, (batch) => this.fates.get(batch) === false);
+        const lacks = tracked.adds.lacks(theirs, this.maybeLostSince(), known, (batch) => this.fates.get(batch) === false);
         if (lacks === undefined)
             return false;
         for (const batch of lacks.ran)
