@@ -10,6 +10,8 @@
   Limits: a list put in another order puts each of its items in it again, so one that another program took out comes back.
   A **new** item whose request the hub ran and saved, without its answer arriving before the kill, is there twice: the hub
   does not tell that it ran it (a push did that already, now an insertion too).
+- **The attributes of a model** (`add_attr`, `rem_attr`, `mod_attr`) changed just before the hub was killed: the same fault, with
+  every hub, and the same correction.
 
 ## Not released (opt/restart-fix-beta, opt/stale-beta)
 

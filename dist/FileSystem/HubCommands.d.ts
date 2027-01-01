@@ -68,11 +68,11 @@ export declare class CommandWriter {
      * "12abc"...) : the request goes in text, and the hub refuses it as before.
      */
     body(session: string, commands: string): Uint8Array | string | undefined;
-    /** the lists this batch changes by pushes and removes (A, X), or writes whole */
+    /** the lists this batch changes by pushes and removes (A, X), the ones and the attributes of models it writes whole */
     writtenLists(): number[];
     /**
-     * the creations and changes in the text (cre + mod) : a batch to send again is text. without: the lists left out
-     * (the others are written whole)
+     * the creations and changes in the text (cre + mod) : a batch to send again is text. without: the lists and
+     * the models left out (the others are written whole)
      */
     toText(without?: Set<number>): string;
 }
@@ -80,6 +80,6 @@ export declare class CommandWriter {
 export declare function textWithout(text: string, without: (id: number) => boolean): string;
 /**
  * the commands a CommandWriter wrote, in the text; fallbacks: the whole values an A, X or I stands for, in order
- * (without them, the commands as they are); without: the lists left out when they are written whole
+ * (without them, the commands as they are); without: the lists and the models left out when they are written whole
  */
 export declare function binaryToText(data: Uint8Array, fallbacks?: (string | number[])[], without?: Set<number>): string;

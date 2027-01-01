@@ -153,7 +153,7 @@ export class CommandWriter {
   private jsonFallbacks = new Map<any[], string | number[]>();
   // the list of each fallback (0: a value)
   private fallbackLists: number[] = [];
-  // the lists written whole (C)
+  // the lists and the attributes of models written whole (C)
   private whole: number[] = [];
 
   /**
@@ -273,8 +273,10 @@ export class CommandWriter {
       }
       // an attribute added twice (add_attr of a name it has) : the text, which a JSON object cannot say
       if (repeated) return this.raw(id, keys.map((key, i) => `${key}:${children[i]}`).join(','));
+      this.whole.push(id);
       return this.json(this.modJ, ['C', id, 'A', obj], size);
     }
+    this.whole.push(id);
     this.mod.u8(17);
     this.mod.uv(id);
     this.mod.uv(keys.length);
@@ -353,21 +355,21 @@ export class CommandWriter {
     }
   }
 
-  /** the lists this batch changes by pushes and removes (A, X), or writes whole */
+  /** the lists this batch changes by pushes and removes (A, X), the ones and the attributes of models it writes whole */
   writtenLists(): number[] {
     return this.fallbackLists.filter((id) => id !== 0).concat(this.whole);
   }
 
   /**
-   * the creations and changes in the text (cre + mod) : a batch to send again is text. without: the lists left out
-   * (the others are written whole)
+   * the creations and changes in the text (cre + mod) : a batch to send again is text. without: the lists and
+   * the models left out (the others are written whole)
    */
   toText(without?: Set<number>): string {
     if (this.format === 'json') {
       return this.creJ
         .concat(this.modJ)
         .map((cmd) => {
-          if (without !== undefined && (cmd[0] === 'A' || cmd[0] === 'X' || cmd[2] === 'L') && without.has(cmd[1])) return '';
+          if (without !== undefined && (cmd[0] === 'A' || cmd[0] === 'X' || (cmd[0] === 'C' && (cmd[2] === 'L' || cmd[2] === 'A'))) && without.has(cmd[1])) return '';
           const fallback = this.jsonFallbacks.get(cmd);
           return fallback === undefined ? jsonToText(cmd) : wholeText(cmd[1], fallback);
         })
@@ -510,7 +512,7 @@ function jsonToText(cmd: any[]): string {
 
 /**
  * the commands a CommandWriter wrote, in the text; fallbacks: the whole values an A, X or I stands for, in order
- * (without them, the commands as they are); without: the lists left out when they are written whole
+ * (without them, the commands as they are); without: the lists and the models left out when they are written whole
  */
 export function binaryToText(data: Uint8Array, fallbacks?: (string | number[])[], without?: Set<number>): string {
   let next = 0;
@@ -579,7 +581,7 @@ export function binaryToText(data: Uint8Array, fallbacks?: (string | number[])[]
           const key = str();
           parts.push(`${key}:${uv()}`);
         }
-        out.push(`C ${id} ${parts.join(',')} `);
+        if (without === undefined || !without.has(id)) out.push(`C ${id} ${parts.join(',')} `);
         break;
       }
       case 18:

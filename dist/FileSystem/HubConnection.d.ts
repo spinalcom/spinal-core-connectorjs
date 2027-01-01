@@ -401,8 +401,8 @@ export declare class HubConnection {
      */
     private holdRecentChanges;
     /**
-     * The batch the hub did not answer goes again in the new session, in text: the lists this program changed are
-     * whole there, over what the other programs did in them since the hub restarted. The ones
+     * The batch the hub did not answer goes again in the new session, in text: the lists this program changed, and the
+     * attributes of a model, are whole there, over what the other programs did in them since the hub restarted. The ones
      * compared with the state of the hub (before this batch comes back, or since) are left out: settle makes these
      * changes again
      */
