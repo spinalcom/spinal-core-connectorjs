@@ -175,6 +175,13 @@ describe('two connections to one hub', { skip, timeout: 200000 }, () => {
 
   it('the one that writes closes, and the program goes on at once: its list in order, the additions of all counted', { skip: skipBefore('4.5.0') }, async () => {
     const url = `http://168:${hub.password}@127.0.0.1:${hub.port}/`;
+    // a hub that is not on this machine: changes are made between what it wrote and what the program reads of it
+    const slow = (conn) => {
+      conn._axiosInst.interceptors.request.use((config) => sleep(30).then(() => config));
+      conn._axiosInst.interceptors.response.use((response) => sleep(30).then(() => response));
+      return conn;
+    };
+    conns().forEach(slow);
     // (long enough for the changes to go on while the models are loaded back)
     for (let i = 0; i < 3000; i++) root.list.push(new Val(100000 + i));
     await quiet();
@@ -198,7 +205,7 @@ describe('two connections to one hub', { skip, timeout: 200000 }, () => {
         if (i === 20) {
           const [closed] = conns();
           closed.close();
-          const opened = spinalCore.connect(url);
+          const opened = slow(spinalCore.connect(url));
           if (closed === first) first = opened;
           else second = opened;
           spinalCore.load(opened, '/two', () => undefined, () => errors.push(new Error('no load')));

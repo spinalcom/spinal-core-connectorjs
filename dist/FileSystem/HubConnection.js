@@ -213,6 +213,8 @@ class HubConnection {
         this.held = new Map();
         /** the models held at the last new session (settled since, or not yet): see leaveOutLists */
         this.compared = new WeakSet();
+        /** the largest id this program knew when its session was dropped: see madeSince */
+        this.lastKnownId = 0;
         this.settled = { replayed: 0, merged: 0, kept: 0 };
         // the loads of the resync : they end the next batch, after every change made
         // before it leaves, so that the state the hub answers with includes them
@@ -1028,6 +1030,7 @@ class HubConnection {
             written: resent ? resent.written : written.length,
             writer,
             asWritten: resent ? resent.asWritten : undefined,
+            leftOut: resent ? resent.leftOut : undefined,
             registered: (resent ? resent.registered : []).concat(changes ? changes.registered : []),
             taken: (resent ? resent.taken : []).concat(changes && changes.taken ? changes.taken : []),
             timeout: resent ? resent.timeout : FileSystem_1.FileSystem.send_timeout > 0 ? Math.max(FileSystem_1.FileSystem.send_timeout, this.sendTimeout) : 0,
@@ -1930,6 +1933,9 @@ class HubConnection {
             this.disconnections++;
         this.lostAt = this.lostAt || Date.now();
         this.droppedSessionAnsweredAt = this.answeredAt;
+        this.lastKnownId = 0;
+        if (this.unanswered !== null)
+            FileSystem_1.FileSystem._models.forEach((_, id) => (this.lastKnownId = Math.max(this.lastKnownId, id)));
         this.deferring = true;
         // holds the requests until the new session is open, and drops the ones of
         // the old session that are still waiting : their data is sent again
@@ -2111,8 +2117,9 @@ class HubConnection {
      * changes again
      */
     leaveOutLists() {
-        var _a;
+        var _a, _b;
         const attempt = this.unanswered;
+        this.leftOut = attempt === null || attempt === void 0 ? void 0 : attempt.leftOut;
         // (the batch is the start of what is queued)
         if (attempt === null || attempt.written === 0 || !this.fs._data_to_send.startsWith(attempt.batch))
             return;
@@ -2124,10 +2131,42 @@ class HubConnection {
         if (attempt.asWritten !== undefined && wait.size === 0)
             return;
         const text = attempt.asWritten !== undefined ? attempt.asWritten.toText(wait) : (0, HubCommands_1.textWithout)(attempt.batch.slice(0, attempt.written), left);
+        this.leftOut = (_b = attempt.leftOut) !== null && _b !== void 0 ? _b : (attempt.leftOut = new Map());
+        (0, HubCommands_1.wholesIn)(attempt.batch.slice(0, attempt.written), left).forEach((value, id) => {
+            const model = FileSystem_1.FileSystem._models.get(id);
+            const created = new Set();
+            const named = (sid) => {
+                const made = FileSystem_1.FileSystem._tmp_objects[Number(sid)];
+                if (made !== undefined)
+                    created.add(made);
+                return made || FileSystem_1.FileSystem._models.get(Number(sid));
+            };
+            const parts = value === '' ? [] : value.split(',');
+            if (kindOf(model) === 'items')
+                attempt.leftOut.set(model, { state: { kind: 'items', items: parts.map(named) }, created });
+            else {
+                const attributes = {};
+                for (const part of parts)
+                    attributes[part.slice(0, part.lastIndexOf(':'))] = named(part.slice(part.lastIndexOf(':') + 1));
+                attempt.leftOut.set(model, { state: { kind: 'attributes', attributes }, created });
+            }
+        });
         const queued = this.fs._data_to_send.slice(attempt.batch.length);
         attempt.batch = text + attempt.batch.slice(attempt.written);
         this.fs._data_to_send = attempt.batch + queued;
         attempt.written = text.length;
+    }
+    /**
+     * a model made by a hub that started after the last answer of the dropped session: not by a request of before. A hub counts
+     * its ids from the second it started in (SpinalHub 4.2.19 and later: 2^21 ids a second since 2023-11-14, from 2^47). From 4.5.15
+     * on it may start further, after the ids it kept for the run before: above the ones this program knew then. false too when
+     * it cannot be told: an older hub, whose ids are addresses, or a clock far behind the one of here
+     */
+    madeSince(model) {
+        const id = model._server_id;
+        if (id < COUNTED_IDS || id < this.lastKnownId + IDS_A_SECOND || this.droppedSessionAnsweredAt === 0)
+            return false;
+        return Math.floor((id - COUNTED_IDS) / IDS_A_SECOND) + 1700000000 > Math.floor(this.droppedSessionAnsweredAt / 1000);
     }
     /**
      * The hub sent its state of a held model :
@@ -2141,7 +2180,7 @@ class HubConnection {
      * A model changed again since it was held was sent with that change, or waits with it (Held.waits).
      */
     settle(model, held) {
-        var _a;
+        var _a, _b, _c;
         const { state: mine, waits, added } = held;
         if (waits) {
             // what waits is in mine
@@ -2153,15 +2192,21 @@ class HubConnection {
         const theirs = snapshot(model);
         const theirFingerprint = fingerprint(theirs);
         const tracked = this.tracked.get(model);
-        const known = tracked === undefined || isOwn(tracked, theirs, theirFingerprint);
-        const settled = this.settledState(tracked, mine, theirs, theirFingerprint, known);
+        // the request the hub did not answer may have run: what it created is there under ids this program never got
+        const asked = (_a = this.leftOut) === null || _a === void 0 ? void 0 : _a.get(model);
+        const seen = asked === undefined ? theirs : withOwn(theirs, asked, tracked, mine, (made) => this.madeSince(made), (value) => this.tracked.get(value));
+        const seenFingerprint = seen === theirs ? theirFingerprint : fingerprint(seen);
+        const known = tracked === undefined || isOwn(tracked, seen, seenFingerprint);
+        // (nothing else to send: the models of here still go in the place of the ones it created)
+        const ranState = seen === theirs ? undefined : seenFingerprint === fingerprint(mine) ? mine : seen;
+        const settled = (_b = this.settledState(tracked, mine, seen, seenFingerprint, known, asked === null || asked === void 0 ? void 0 : asked.state)) !== null && _b !== void 0 ? _b : ranState;
         // the state of the hub, the base of the next changes
         if (tracked !== undefined) {
             // (changes of another program are in it: a second restart may bring back a state of before them, a known one)
             if (!known)
                 tracked.foreign = true;
             setBase(tracked, theirs.kind === 'items' || theirs.kind === 'attributes' ? theirs : NO_BASE, theirFingerprint);
-            tracked.own = mine.kind === 'items' && theirs.kind === 'items' ? (_a = tracked.own) === null || _a === void 0 ? void 0 : _a.compared(mine.items, theirs.items, HubConnection.batches) : undefined;
+            tracked.own = mine.kind === 'items' && theirs.kind === 'items' ? (_c = tracked.own) === null || _c === void 0 ? void 0 : _c.compared(mine.items, theirs.items, HubConnection.batches) : undefined;
         }
         if (settled === undefined) {
             if (waits && added !== 0)
@@ -2207,7 +2252,7 @@ class HubConnection {
         return true;
     }
     /** see settle : the state to send, undefined to keep the one of the hub */
-    settledState(tracked, mine, theirs, theirFingerprint, known) {
+    settledState(tracked, mine, theirs, theirFingerprint, known, asked) {
         if (theirFingerprint === fingerprint(mine))
             return undefined;
         // a value or a pointer: the hub has the last state written here, nothing of this program was lost. The state here
@@ -2228,7 +2273,7 @@ class HubConnection {
             merged = mergedList(tracked, base.items, mine, theirs.items, known);
         }
         else if (mine.kind === 'attributes' && theirs.kind === 'attributes' && base.kind === 'attributes') {
-            merged = { kind: 'attributes', attributes: mergeAttributes(base.attributes, mine.attributes, theirs.attributes) };
+            merged = { kind: 'attributes', attributes: mergeAttributes(base.attributes, mine.attributes, theirs.attributes, (asked === null || asked === void 0 ? void 0 : asked.kind) === 'attributes' ? asked.attributes : undefined) };
         }
         if (merged === undefined || fingerprint(merged) === theirFingerprint) {
             this.settled.kept++;
@@ -3076,11 +3121,98 @@ function pushesAndRemoves(theirs, wanted, mine) {
     }
     return { removed: theirs.filter((item) => !inWanted.has(item)), added };
 }
+/** see madeSince */
+const COUNTED_IDS = 2 ** 47;
+const IDS_A_SECOND = 2 ** 21;
+/**
+ * the state of the hub (theirs), the models of here in the place of the ones the request without an answer (asked) created
+ * there, when it ran; theirs itself when there is none. In a list: one of the same type with the same texts and values, each
+ * once, so that the equal item another program pushed too stays. One without any text or value (a pointer alone) is left: it
+ * may be of another program
+ */
+function withOwn(theirs, asked, tracked, mine, madeSince, changes) {
+    const { state, created } = asked;
+    if (created.size === 0)
+        return theirs;
+    if (theirs.kind === 'attributes' && state.kind === 'attributes') {
+        let attributes;
+        for (const name of Object.keys(state.attributes)) {
+            const own = state.attributes[name];
+            const there = theirs.attributes[name];
+            if (!created.has(own) || there === undefined || there === own || madeSince(there) || !(sameValues(there, own, changes) >= 0))
+                continue;
+            attributes !== null && attributes !== void 0 ? attributes : (attributes = { ...theirs.attributes });
+            attributes[name] = own;
+        }
+        return attributes === undefined ? theirs : { kind: 'attributes', attributes };
+    }
+    if (theirs.kind !== 'items' || state.kind !== 'items')
+        return theirs;
+    const here = new Set(theirs.items);
+    const lost = state.items.filter((item) => created.has(item) && !here.has(item));
+    if (lost.length === 0)
+        return theirs;
+    // the ones of the hub this program did not have
+    const had = new Set(state.items);
+    if (mine.kind === 'items')
+        mine.items.forEach((item) => had.add(item));
+    if ((tracked === null || tracked === void 0 ? void 0 : tracked.base.kind) === 'items')
+        tracked.base.items.forEach((item) => had.add(item));
+    const items = theirs.items.slice();
+    const free = [];
+    items.forEach((item, i) => !had.has(item) && !madeSince(item) && free.push(i));
+    let found = false;
+    for (const own of lost) {
+        const at = free.findIndex((i) => sameValues(items[i], own, changes) > 0);
+        if (at < 0)
+            continue;
+        items[free[at]] = own;
+        free.splice(at, 1);
+        found = true;
+    }
+    return found ? { kind: 'items', items } : theirs;
+}
+/**
+ * how many texts and values two models of the same type have the same; NaN: they are not the same. The one of here may have
+ * changed since (its older values, and the items its lists got): the one there has nothing this one never had
+ */
+function sameValues(there, here, changes, depth = 0) {
+    if (there === undefined || here === undefined || there.constructor !== here.constructor)
+        return NaN;
+    const kind = kindOf(here);
+    if (kind === 'value') {
+        const state = fingerprintOf(there);
+        const changed = changes(here);
+        return state === fingerprintOf(here) || (changed !== undefined && isKnown(changed, state)) ? 1 : NaN;
+    }
+    // (where a pointer goes: to a model created too, its id is not the same)
+    if (kind === 'pointer' || depth > 8)
+        return 0;
+    let same = 0;
+    if (kind === 'items') {
+        if (there.length > here.length)
+            return NaN;
+        for (let i = 0; i < there.length && same === same; i++)
+            same += sameValues(there[i], here[i], changes, depth + 1);
+        return same;
+    }
+    for (const name of there._attribute_names)
+        same += sameValues(there[name], here[name], changes, depth + 1);
+    return same;
+}
 /** the attributes of the hub (theirs), with the ones this program added, replaced or removed since base */
-function mergeAttributes(base, mine, theirs) {
+function mergeAttributes(base, mine, theirs, asked) {
     const result = { ...theirs };
-    const names = new Set([...Object.keys(base), ...Object.keys(mine)]);
+    const names = new Set([...Object.keys(base), ...Object.keys(mine), ...Object.keys(asked || {})]);
     for (const name of names) {
+        // changed by the request the hub did not answer, and as it wrote it there: it ran, what is here is newer
+        if (asked !== undefined && asked[name] !== base[name] && theirs[name] === asked[name]) {
+            if (mine[name] === undefined)
+                delete result[name];
+            else
+                result[name] = mine[name];
+            continue;
+        }
         // not changed by this program, or changed by another one too
         if (mine[name] === base[name] || theirs[name] !== base[name])
             continue;
