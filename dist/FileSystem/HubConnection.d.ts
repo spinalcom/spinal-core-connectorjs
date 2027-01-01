@@ -135,6 +135,10 @@ export declare class HubConnection {
     private readonly held;
     /** the models held at the last new session (settled since, or not yet): see leaveOutLists */
     private compared;
+    /** what the request without an answer wrote in the lists and the models left out of it (leaveOutLists) */
+    private leftOut;
+    /** the largest id this program knew when its session was dropped: see madeSince */
+    private lastKnownId;
     /**
      * the requests carrying changes that left, whichever connection of the program sent them: what tells the changes of a
      * list the hub has from the ones it lost
@@ -614,6 +618,13 @@ export declare class HubConnection {
      * changes again
      */
     private leaveOutLists;
+    /**
+     * a model made by a hub that started after the last answer of the dropped session: not by a request of before. A hub counts
+     * its ids from the second it started in (SpinalHub 4.2.19 and later: 2^21 ids a second since 2023-11-14, from 2^47). From 4.5.15
+     * on it may start further, after the ids it kept for the run before: above the ones this program knew then. false too when
+     * it cannot be told: an older hub, whose ids are addresses, or a clock far behind the one of here
+     */
+    private madeSince;
     /**
      * The hub sent its state of a held model :
      * - the same as the local one : nothing to do

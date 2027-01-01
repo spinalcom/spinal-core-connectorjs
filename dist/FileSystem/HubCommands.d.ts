@@ -125,6 +125,8 @@ export declare class CommandWriter {
      */
     toText(without?: Set<number>): string;
 }
+/** the whole values (C) a request in text writes, the last one of each of the models asked for */
+export declare function wholesIn(text: string, wanted: (id: number) => boolean): Map<number, string>;
 /** the changes of a request written in text (a hub before 4.4.0) without the whole values (C) of the models left out */
 export declare function textWithout(text: string, without: (id: number) => boolean): string;
 /**

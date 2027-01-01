@@ -8,10 +8,16 @@
   pushes and removes were, and only its own changes are made again. With the hubs before 4.5.0 too, where every list was
   written again whole.
   Limits: a list put in another order puts each of its items in it again, so one that another program took out comes back.
-  A **new** item whose request the hub ran and saved, without its answer arriving before the kill, is there twice: the hub
-  does not tell that it ran it (a push did that already, now an insertion too); `FileSystem.receipts = 'always'` tells it, from 4.7.1 on.
 - **The attributes of a model** (`add_attr`, `rem_attr`, `mod_attr`) changed just before the hub was killed: the same fault, with
   every hub, and the same correction.
+- **The hub ran a request, its answer was lost (the network, a proxy), and it restarted**: what the request created is there under
+  ids the program never got. Compared with that list, an item added was there twice, one added then taken out came back, and an
+  attribute added then set had its older value again. These models are recognised now, by their type and all their texts and
+  values, each once, and the ones of the program take their place: an equal item another program pushed stays too.
+  Limits: an item with no text nor value (a pointer alone) is not recognised, and is there twice. Two equal items pushed
+  at the same moment by two programs, one of the two requests lost and the other one never told to the first program: one is left.
+  With the hubs before 4.2.19 the same when the other program pushes its own after the restart.
+  Not for the hubs from 4.6.15 on (`list-delta`): an item is there twice, as before.
 - **A program that closes one of its connections to a hub and goes on writing at once**:
   - its lists could get another order, and the changes by place made next took other items: an older state of the list, given
     as the models are loaded back, was merged in place of being recognised as its own; the changes made meanwhile on the very list the hub gives leave as they are;

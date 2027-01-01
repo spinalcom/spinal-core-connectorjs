@@ -742,6 +742,16 @@ function binaryCommand(out: Bytes, cmd: any[]): void {
   }
 }
 
+/** the whole values (C) a request in text writes, the last one of each of the models asked for */
+export function wholesIn(text: string, wanted: (id: number) => boolean): Map<number, string> {
+  const words = text.split(' ');
+  const found = new Map<number, string>();
+  for (let i = 0; i < words.length && ARGS[words[i]] !== undefined; i += 1 + ARGS[words[i]].length) {
+    if (words[i] === 'C' && wanted(Number(words[i + 1]))) found.set(Number(words[i + 1]), words[i + 2]);
+  }
+  return found;
+}
+
 /** the changes of a request written in text (a hub before 4.4.0) without the whole values (C) of the models left out */
 export function textWithout(text: string, without: (id: number) => boolean): string {
   const words = text.split(' ');

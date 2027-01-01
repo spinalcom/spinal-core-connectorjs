@@ -28,6 +28,7 @@ exports.encodeName = encodeName;
 exports.nodeCommandText = nodeCommandText;
 exports.parseNodeCommand = parseNodeCommand;
 exports.encodeValue = encodeValue;
+exports.wholesIn = wholesIn;
 exports.textWithout = textWithout;
 exports.binaryToText = binaryToText;
 const CODE = { s: 1, S: 2, U: 3, E: 4, l: 5, L: 6, r: 7, R: 8, T: 9, h: 10, N: 11, Z: 30 };
@@ -764,6 +765,16 @@ function binaryCommand(out, cmd) {
             out.str(v);
         }
     }
+}
+/** the whole values (C) a request in text writes, the last one of each of the models asked for */
+function wholesIn(text, wanted) {
+    const words = text.split(' ');
+    const found = new Map();
+    for (let i = 0; i < words.length && ARGS[words[i]] !== undefined; i += 1 + ARGS[words[i]].length) {
+        if (words[i] === 'C' && wanted(Number(words[i + 1])))
+            found.set(Number(words[i + 1]), words[i + 2]);
+    }
+    return found;
 }
 /** the changes of a request written in text (a hub before 4.4.0) without the whole values (C) of the models left out */
 function textWithout(text, without) {
