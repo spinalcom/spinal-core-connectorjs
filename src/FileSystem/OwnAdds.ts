@@ -72,6 +72,8 @@ export class OwnAdds {
   /** another program made it larger, or smaller */
   private rose = false;
   private fell = false;
+  /** what was noted before the hub gave an older value of here, until it is known whether that one only came late */
+  private before?: { last: number; low: number; high: number; rose: boolean; fell: boolean };
 
   /** value: the one of the hub before the first addition; setAt: when this program wrote it whole before, if it did lately */
   constructor(
@@ -86,11 +88,25 @@ export class OwnAdds {
     this.list.push({ added, batch, at, before: this.last });
   }
 
-  /** the value the hub has now */
-  moved(value: number): void {
+  /** the value the hub has now. own: one this program had, maybe an older one in an answer that comes late */
+  moved(value: number, own: boolean): void {
+    if (this.before !== undefined && this.before.last === value) return this.putBack(value);
+    if (!own) this.before = undefined;
+    else if (this.before === undefined) this.before = { last: this.last, low: this.low, high: this.high, rose: this.rose, fell: this.fell };
     if (value > this.last) this.rose = true;
     else if (value < this.last) this.fell = true;
     this.keep(value);
+  }
+
+  /**
+   * the value the hub gave was an older one of here, in an answer that came late: this one is put back over it. No other
+   * program made it smaller, then larger
+   */
+  putBack(value: number): void {
+    if (this.before === undefined) return;
+    if (this.before.last === value) Object.assign(this, this.before);
+    else this.keep(value);
+    this.before = undefined;
   }
 
   private keep(value: number): void {
@@ -105,6 +121,13 @@ export class OwnAdds {
     if (one === undefined || one.after !== undefined) return;
     one.after = value;
     one.at = now;
+    const { before } = this;
+    this.before = undefined;
+    // (added to the value of before the older one: that one only came late)
+    if (before !== undefined && isSum(value, before.last + one.added, one.added) && !isSum(value, one.before + one.added, one.added)) {
+      Object.assign(this, before);
+      one.before = before.last;
+    }
     const mine = one.before + one.added;
     if (!isSum(value, mine, one.added)) {
       if (value > mine) this.rose = true;
