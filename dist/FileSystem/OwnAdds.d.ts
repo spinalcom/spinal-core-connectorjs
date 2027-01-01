@@ -1,0 +1,60 @@
+/**
+ * what a hub lacks: missing, for sure; doubts, what was added in requests without an answer, when its value does not tell.
+ * ran: the requests without an answer its value shows that it ran
+ */
+export interface Lacks {
+    missing: number;
+    doubts: {
+        added: number;
+        batch: number;
+    }[];
+    ran: number[];
+}
+/**
+ * The value of the hub is this one. The hub adds in decimal (0.2 + 0.1 is 0.3), a program in binary
+ * (0.30000000000000004): they differ by the last digits, never by a part of what was added that counts
+ */
+export declare function isSum(theirs: number | undefined, value: number, added: number): boolean;
+/**
+ * What this program added to a value lately (Val.add), and the values the hub had: what tells, after a restart, what the
+ * hub lacks of it. The whole value of here, sent again, went over what the other programs had added.
+ */
+export declare class OwnAdds {
+    private setAt?;
+    private readonly list;
+    /** the last value of the hub, without what it did not answer */
+    private last;
+    /** the lowest and the highest one of the hub since the first addition */
+    private low;
+    private high;
+    /** another program made it larger, or smaller */
+    private rose;
+    private fell;
+    /** value: the one of the hub before the first addition; setAt: when this program wrote it whole before, if it did lately */
+    constructor(value: number, setAt?: number);
+    /** a request leaves */
+    leave(added: number, batch: number, at: number): void;
+    /** the value the hub has now */
+    moved(value: number): void;
+    private keep;
+    /** the hub answers a request: it had this value just after it */
+    answered(batch: number, value: number, now: number): void;
+    /** a request without its answer */
+    waits(): boolean;
+    /** no other program changed it since the first addition */
+    alone(): boolean;
+    /** what has no answer (batch: in that request) is made again by something else, or never */
+    drop(batch?: number): void;
+    /** the hub starts from this value: nothing of before is to be made again */
+    restarted(value: number): OwnAdds;
+    /** before: the notes of another connection on the same value, begun earlier */
+    follow(before: OwnAdds): void;
+    /**
+     * What the hub that comes back with this value (theirs) lacks. What was answered before since (ms) is in its database;
+     * known: theirs is a state this program had; notRun: that request never reached the hub. No other program changed the
+     * value lately: it is one it had here. Else it proves less: one of them may have added as much, or taken out some. What
+     * was answered is then taken as there, unless every change went one way and its value is behind what it was: it was
+     * killed. undefined: the hub lost the value this program wrote whole before
+     */
+    lacks(theirs: number, since: number, known: boolean, notRun: (batch: number) => boolean): Lacks | undefined;
+}

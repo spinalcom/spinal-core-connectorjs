@@ -137,6 +137,9 @@ export declare class HubConnection {
     private compared;
     /** what the request without an answer wrote in the lists and the models left out of it (leaveOutLists) */
     private leftOut;
+    private leftOutOf;
+    /** see applyHere */
+    private restoring;
     /** the largest id this program knew when its session was dropped: see madeSince */
     private lastKnownId;
     /** the last id the hub gave to a model of this program in this session, 0: none yet */
@@ -147,6 +150,10 @@ export declare class HubConnection {
      */
     private static batches;
     private settled;
+    /** what was added in a request without an answer, when nothing told yet whether the hub ran it (settleAdds) */
+    private readonly doubts;
+    /** the requests without an answer known to have run (true) or not (HubConnection.batches) */
+    private readonly fates;
     private pendingLoads;
     /**
      * the loads and the reads of the program a hub answered, whose data did not come: it comes by the long poll of the
@@ -401,6 +408,12 @@ export declare class HubConnection {
     sendQueuedData(changes?: IFsData): Promise<void>;
     /** the requests of other connections that are not answered: an older state may come through this one meanwhile */
     private sendingElsewhere;
+    /**
+     * A request that added to values is answered (not before its answer is applied, nor after a push kept aside): what the
+     * hub has now is what tells later what it lost (OwnAdds), for each connection that follows these values. answered false:
+     * it is dropped
+     */
+    private addsAnswered;
     /** the request that carried these models is answered: the values of the pushes kept aside for them are applied, or dropped */
     private answeredHere;
     private readonly applyAside;
@@ -475,8 +488,8 @@ export declare class HubConnection {
     onRemoteChange(model: Model): void;
     /** false when onRemoteChange has nothing to do, whatever the model: none is tracked, none is held */
     watchesRemoteChanges(): boolean;
-    /** called by FileSystem._get_chan_data once a changed model is written to the hub */
-    onWritten(model: Model): void;
+    /** called by FileSystem._get_chan_data once a changed model is written to the hub. added: as an addition to its value */
+    onWritten(model: Model, added?: number): void;
     /** the hub refused the changes at an index of a list: they are written again, whole */
     onListRefused(list: Model): void;
     /** models changed shortly before a restart of the hub wait for its state */
@@ -503,6 +516,8 @@ export declare class HubConnection {
      * in the list of the hub, and a value that add() changed was written whole, over what the other programs had added
      */
     private restoreLocal;
+    /** puts a state of here back over the one of the hub: no change of another program (onRemoteChange) */
+    private applyHere;
     /**
      * A number sent and answered since, the hub gave an older one over it: put back here, and the hub is asked for the one
      * it has now (0 added to it: it answers with its value). Sent again, it was written whole, over what the other
@@ -617,7 +632,8 @@ export declare class HubConnection {
      * The batch the hub did not answer goes again in the new session, in text: the lists this program changed, and the
      * attributes of a model, are whole there, over what the other programs did in them since the hub restarted. The ones
      * compared with the state of the hub (before this batch comes back, or since) are left out: settle makes these
-     * changes again
+     * changes again. So are the values it adds to: only the whole value of here can be written in text, over what the other
+     * programs added (settleAdds)
      */
     private leaveOutLists;
     /** an id the hub gave to a model this program created, in this session */
@@ -643,6 +659,20 @@ export declare class HubConnection {
      * added: what was added to a value since, and never left
      */
     private settle;
+    /**
+     * A number this program added to lately: what the hub lacks of it is added to the value it has (OwnAdds.lacks), which
+     * keeps what the other programs added. What a request without an answer added waits when that value does not tell
+     * whether the hub ran it: what else it changed may (doubts, decided in releaseHeld). added: never left.
+     * false: the hub lost a value written whole, it is for settledState
+     */
+    private settleAdds;
+    /**
+     * Before the request without an answer goes in the new session, when it added to a number: another program may have added
+     * to it too, and it does not tell whether the hub ran the request. The values it set do, as long as nobody writes them
+     * again. Read in a session of its own, that asks nothing else. Nothing tells: taken as not run, when others add to that
+     * number (a hub that stops answers what it ran)
+     */
+    private readWhatRan;
     /**
      * The list the hub gives (theirs) is the one the changes that wait were made on: made on it, they give the one of here
      * (mine). Nobody else changed it: they leave as they are, at their places, and the list of here stays. Compared, an item

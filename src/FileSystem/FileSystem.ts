@@ -2747,9 +2747,10 @@ export class FileSystem {
           if (wrote !== undefined) out.wrote.push(wrote);
         }
         if (FileSystem.replay_window > 0) {
+          const added = out.ops !== undefined && out.ops.length > mark.ops ? out.ops.slice(mark.ops).find((op) => op.model === model)?.added : undefined;
           for (const k in FileSystem._insts) {
             const hub = FileSystem._insts[k]._hub;
-            if (hub) hub.onWritten?.(model);
+            if (hub) hub.onWritten?.(model, added);
           }
         }
       } catch (error) {

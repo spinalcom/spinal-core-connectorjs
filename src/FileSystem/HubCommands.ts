@@ -248,7 +248,7 @@ export class CommandWriter {
   // items joined 20,000 ids for a request of 28 bytes, at each batch (a third of the cost of the push on the client)
   private fallbacks: (string | number[])[] = [];
   private jsonFallbacks = new Map<any[], string | number[]>();
-  // the list of each fallback (0: a value)
+  // the list of each fallback, or the value an I adds to (negative)
   private fallbackLists: number[] = [];
   // the lists and the attributes of models written whole (C)
   private whole: number[] = [];
@@ -444,7 +444,7 @@ export class CommandWriter {
   /** I id n: n added to the value on the hub; value: the value now */
   add(id: number, n: number, value: number): void {
     const fallback = `C ${id} ${String(value)} `;
-    this.fallbackLists.push(0);
+    this.fallbackLists.push(-id);
     if (this.format === 'json') {
       const cmd = ['I', id, n];
       this.jsonFallbacks.set(cmd, fallback);
@@ -506,12 +506,17 @@ export class CommandWriter {
 
   /** the lists this batch changes by pushes and removes (A, X), the ones and the attributes of models it writes whole */
   writtenLists(): number[] {
-    return this.fallbackLists.filter((id) => id !== 0).concat(this.whole);
+    return this.fallbackLists.filter((id) => id > 0).concat(this.whole);
+  }
+
+  /** the values this batch adds to (I) */
+  addedValues(): number[] {
+    return this.fallbackLists.filter((id) => id < 0).map((id) => -id);
   }
 
   /**
-   * the creations and changes in the text (cre + mod) : a batch to send again is text. without: the lists and
-   * the models left out (the others are written whole)
+   * the creations and changes in the text (cre + mod) : a batch to send again is text. without: the lists, the
+   * models and the values added to left out (the others are written whole)
    */
   toText(without?: Set<number>): string {
     if (this.format === 'json') {
@@ -520,7 +525,7 @@ export class CommandWriter {
         .map((cmd) => {
           // (the changes of a list made on a version: left out, see changedLists)
           if (cmd[0] === 'D') return '';
-          if (without !== undefined && (cmd[0] === 'A' || cmd[0] === 'X' || (cmd[0] === 'C' && (cmd[2] === 'L' || cmd[2] === 'A'))) && without.has(cmd[1])) return '';
+          if (without !== undefined && (cmd[0] === 'A' || cmd[0] === 'X' || cmd[0] === 'I' || (cmd[0] === 'C' && (cmd[2] === 'L' || cmd[2] === 'A'))) && without.has(cmd[1])) return '';
           const fallback = this.jsonFallbacks.get(cmd);
           return fallback === undefined ? jsonToText(cmd) : wholeText(cmd[1], fallback);
         })
@@ -528,7 +533,7 @@ export class CommandWriter {
     }
     return binaryToText(this.cre.view()) + binaryToText(
       this.mod.view(),
-      without === undefined ? this.fallbacks : this.fallbacks.map((fallback, i) => (without.has(this.fallbackLists[i]) ? '' : fallback)),
+      without === undefined ? this.fallbacks : this.fallbacks.map((fallback, i) => (without.has(Math.abs(this.fallbackLists[i])) ? '' : fallback)),
       without
     );
   }

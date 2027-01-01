@@ -119,9 +119,11 @@ export declare class CommandWriter {
     body(session: string, commands: string): Uint8Array | string | undefined;
     /** the lists this batch changes by pushes and removes (A, X), the ones and the attributes of models it writes whole */
     writtenLists(): number[];
+    /** the values this batch adds to (I) */
+    addedValues(): number[];
     /**
-     * the creations and changes in the text (cre + mod) : a batch to send again is text. without: the lists and
-     * the models left out (the others are written whole)
+     * the creations and changes in the text (cre + mod) : a batch to send again is text. without: the lists, the
+     * models and the values added to left out (the others are written whole)
      */
     toText(without?: Set<number>): string;
 }

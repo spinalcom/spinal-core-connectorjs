@@ -37,6 +37,7 @@ import { textWithout, wholesIn } from './HubCommands';
 import type { CommandWriter } from './HubCommands';
 import { readAnswer, type HubAnswer } from './HubAnswer';
 import { ChangeOrder } from './ChangeOrder';
+import { OwnAdds, isSum } from './OwnAdds';
 import { OwnChanges, type Own } from './OwnChanges';
 import { ResyncCheck } from './ResyncCheck';
 import { HUB_REFUSED } from './HubRefusedError';
@@ -136,6 +137,8 @@ const SURELY_WRITTEN = 60000;
 // the hub writes its changes in blocks of 500 models, the new models (the receipts too) before the changed ones: from
 // that many in the last requests on, it may have been killed between two blocks, with receipts of changes it lost
 const SEVERAL_BLOCKS = 400;
+// the values read to tell whether a request ran, at most (readWhatRan)
+const READ_AT_MOST = 20;
 // a new session refused within that long (ms) after it was opened, twice in a row: the next one waits, longer each time
 const REFUSED_AT_ONCE = 1000;
 // the recent changes older than the replay window are forgotten at most every FORGET_INTERVAL ms
@@ -192,6 +195,10 @@ interface Tracked {
   // a change of another program came from the hub in the window: the known states may differ by more than the changes
   // made here
   foreign?: boolean;
+  // a value: the hub gave one this program never had (foreign: also one of its own, given back after a restart)
+  others?: boolean;
+  // a number: what add() added to it lately, since it was last written whole
+  adds?: OwnAdds;
 }
 /** a model changed shortly before a restart: its state here, what add() added to it that never left */
 interface Held {
@@ -268,6 +275,10 @@ interface Unanswered {
   controller?: AbortController;
   // what it adds to values, the pushes and removes of lists
   ops?: Wrote[];
+  // it may have come to the hub, which did not answer
+  reached?: boolean;
+  // the values it adds to that are left out of its text (leaveOutLists)
+  addsOut?: Set<number>;
   // its models are those a connection left (apart): how many times they were tried before
   left?: number;
   // another connection waits for it
@@ -419,6 +430,9 @@ export class HubConnection {
   private compared = new WeakSet<Model>();
   /** what the request without an answer wrote in the lists and the models left out of it (leaveOutLists) */
   private leftOut: Unanswered['leftOut'];
+  private leftOutOf = 0;
+  /** see applyHere */
+  private restoring = false;
   /** the largest id this program knew when its session was dropped: see madeSince */
   private lastKnownId = 0;
   /** the last id the hub gave to a model of this program in this session, 0: none yet */
@@ -429,6 +443,10 @@ export class HubConnection {
    */
   private static batches = 0;
   private settled = { replayed: 0, merged: 0, kept: 0 };
+  /** what was added in a request without an answer, when nothing told yet whether the hub ran it (settleAdds) */
+  private readonly doubts = new Map<Model, { added: number; batch: number }[]>();
+  /** the requests without an answer known to have run (true) or not (HubConnection.batches) */
+  private readonly fates = new Map<number, boolean>();
   // the loads of the resync : they end the next batch, after every change made
   // before it leaves, so that the state the hub answers with includes them
   private pendingLoads = '';
@@ -750,7 +768,7 @@ export class HubConnection {
     if (this.changesInFlight > 0 || (this.unanswered !== null && carriesChanges(this.unanswered))) return true;
     // (that never left, and wait for the state of the hub after a restart: no longer in FileSystem._objects_to_send)
     for (const held of this.held.values()) if (held.unsaved === true) return true;
-    return false;
+    return this.doubts.size > 0;
   }
 
   /** the models loaded back after a new session are answered with their state on the hub */
@@ -1083,6 +1101,7 @@ export class HubConnection {
     this.applyResponse(answer, attempt.protectFrom);
     this.listsAnswered(attempt.writer || attempt.asWritten);
     this.nodesAnswered(attempt);
+    this.addsAnswered(attempt);
     this.answeredHere(attempt.taken);
     for (const other of this.sameHubConnections()) other.answeredHere(attempt.taken);
     for (const model of attempt.taken) apart.delete(model);
@@ -1212,6 +1231,7 @@ export class HubConnection {
     // (what add() added, the pushes and the removes are made again: the hub did not run them)
     const ops = new Map<Model, Wrote>();
     if (fate === 'lost') for (const wrote of attempt.ops || []) ops.set(wrote.model, wrote);
+    if (fate === 'lost') this.fates.set(attempt.number, false);
     const only = new Set<Model>();
     const old: Model[] = [];
     const noOps: Model[] = [];
@@ -1219,8 +1239,10 @@ export class HubConnection {
       if (left.by !== this || attempt.left !== undefined) apart.set(model, { tries: refused ? attempt.left : tries, at, most, by: apart.get(model)?.by || left.by, said: enough || apart.get(model)?.said });
       const op = this.held.has(model) ? undefined : ops.get(model);
       if (op !== undefined && (op.ops !== undefined ? !(model._merge_ops === null || hasPlaces(model._merge_ops || [])) : model._added !== null)) {
-        if (op.ops === undefined) model._added = (model._added || 0) + op.added;
-        else sendOpsAgain(model, op.ops);
+        if (op.ops === undefined) {
+          model._added = (model._added || 0) + op.added;
+          this.tracked.get(model)?.adds?.drop(attempt.number);
+        } else sendOpsAgain(model, op.ops);
         this.tracked.get(model)?.own?.lost(attempt.number);
         FileSystem._objects_to_send.set(model.model_id, model);
         continue;
@@ -1312,6 +1334,9 @@ export class HubConnection {
       this.held.set(model, held);
       this.compared.add(model);
     });
+    left.doubts.forEach((some, model) => this.doubts.set(model, (this.doubts.get(model) || []).concat(some)));
+    left.fates.forEach((ran, batch) => this.fates.set(batch, ran));
+    left.doubts.clear();
     left.tracked.clear();
     left.recentChanges.clear();
     left.held.clear();
@@ -1569,6 +1594,8 @@ export class HubConnection {
       at: resent !== null && resent.at !== undefined ? resent.at : Date.now(),
       steadyAt: resent !== null && resent.at !== undefined ? resent.steadyAt : steadyNow(),
       ops: (resent && resent.ops) || (changes && changes.ops),
+      reached: resent !== null ? resent.reached : undefined,
+      addsOut: resent !== null ? resent.addsOut : undefined,
       rejected: resent !== null ? resent.rejected : undefined,
       left,
     };
@@ -1584,6 +1611,7 @@ export class HubConnection {
       this.changesInFlight++;
       this.sending = attempt;
     }
+    const leftAt = Date.now();
     let responseText: HubAnswer;
     try {
       responseText = await this.request('post', '', body, attempt.timeout, contentType, request && request.number,
@@ -1595,6 +1623,8 @@ export class HubConnection {
             : 0, false, attempt);
     } catch (error) {
       if (opening && (error as any)?.idle) this.openingIdled = true;
+      // (a copy of it may have come: postWithCopies)
+      if (!neverCame(error) || Date.now() - leftAt >= (FileSystem.stuck_request_timeout || Infinity)) attempt.reached = true;
       if (carries) {
         this.changesInFlight--;
         this.sending = null;
@@ -1640,6 +1670,7 @@ export class HubConnection {
     this.forgetAsked();
     this.listsAnswered(attempt.writer);
     this.nodesAnswered(attempt);
+    this.addsAnswered(attempt);
     this.answeredHere(attempt.taken);
     if (attempt.taken.length > 0) for (const other of this.sameHubConnections()) other.answeredHere(attempt.taken);
     if (!opening) return;
@@ -1664,6 +1695,25 @@ export class HubConnection {
   private sendingElsewhere(): void {
     const sent = [...this.sameHubConnections().map((other) => other.sending || other.unanswered), ...this.leftHere().map((left) => left.attempt)];
     for (const attempt of sent) if (attempt && attempt.taken.length > 0) this.order.alsoSending(attempt.taken);
+  }
+
+  /**
+   * A request that added to values is answered (not before its answer is applied, nor after a push kept aside): what the
+   * hub has now is what tells later what it lost (OwnAdds), for each connection that follows these values. answered false:
+   * it is dropped
+   */
+  private addsAnswered(attempt: Unanswered, answered = true): void {
+    for (const { model, added } of attempt.ops || []) {
+      if (added === undefined) continue;
+      const waiting: number | null | undefined = (model as any)._added;
+      for (const hub of FileSystem._open_hubs()) {
+        const adds = hub.tracked?.get(model)?.adds;
+        if (adds === undefined || hub.held.has(model)) continue;
+        // (its text wrote the whole value; or it was set since: that value of the hub is not known)
+        if (!answered || attempt.writer === undefined || waiting === null) adds.drop(attempt.number);
+        else adds.answered(attempt.number, (model as any).get() - (waiting || 0), this.answeredAt);
+      }
+    }
   }
 
   /** the request that carried these models is answered: the values of the pushes kept aside for them are applied, or dropped */
@@ -1896,6 +1946,8 @@ export class HubConnection {
     }
     if (this.resyncing || this.toRead.size > 0) this.localChanges.set(model, ++this.tick);
     if (this.held.size > 0 || this.resyncing) this.changedWhileHeld(model);
+    // (set since: the last word)
+    if (this.doubts.size > 0 && (model as any)._added === null) this.doubts.delete(model);
     if (this.check) this.check.localChange(model);
   }
 
@@ -2011,6 +2063,11 @@ export class HubConnection {
     tracked.rebase = true;
     // (a list: when its base is taken, rebase. A load gives the one this program wrote too)
     if (tracked.base.kind !== 'items') tracked.foreign = true;
+    if (this.restoring) return;
+    if (tracked.base.kind === 'value' && tracked.others !== true && !isKnown(tracked, fingerprintOf(model))) tracked.others = true;
+    // (the answer to an addition: see addsAnswered)
+    const { adds } = tracked;
+    if (adds !== undefined && !adds.waits() && (model as any)._added !== null) adds.moved((model as any).get() - ((model as any)._added || 0));
   }
 
   /** false when onRemoteChange has nothing to do, whatever the model: none is tracked, none is held */
@@ -2018,10 +2075,15 @@ export class HubConnection {
     return this.tracked.size > 0 || this.held.size > 0;
   }
 
-  /** called by FileSystem._get_chan_data once a changed model is written to the hub */
-  onWritten(model: Model): void {
+  /** called by FileSystem._get_chan_data once a changed model is written to the hub. added: as an addition to its value */
+  onWritten(model: Model, added?: number): void {
     const tracked = this.tracked.get(model);
     if (tracked !== undefined) {
+      if (added === undefined) tracked.adds = undefined;
+      else {
+        if (tracked.adds === undefined) tracked.adds = new OwnAdds((model as any).get() - added, tracked.writtenAt);
+        tracked.adds.leave(added, HubConnection.batches + 1, Date.now());
+      }
       const written = fingerprintOf(model);
       addKnown(tracked, written);
       tracked.written = written;
@@ -2151,6 +2213,16 @@ export class HubConnection {
     if (askAgain && isOnHub(model) && theirs !== fingerprintOf(model)) this.fs.send(`Z ${model._server_id} `, true);
   }
 
+  /** puts a state of here back over the one of the hub: no change of another program (onRemoteChange) */
+  private applyHere(put: () => void): void {
+    this.restoring = true;
+    try {
+      FileSystem._apply_from_hub(put);
+    } finally {
+      this.restoring = false;
+    }
+  }
+
   /**
    * A number sent and answered since, the hub gave an older one over it: put back here, and the hub is asked for the one
    * it has now (0 added to it: it answers with its value). Sent again, it was written whole, over what the other
@@ -2161,7 +2233,7 @@ export class HubConnection {
     if (FileSystem._objects_to_send.has(model.model_id) || !this.fs._hub_has('add')) return false;
     if (fingerprintOf(model) === fingerprint(state)) return true;
     this.onBeforeChange(model);
-    FileSystem._apply_from_hub(() => restoreState(model, state));
+    this.applyHere(() => restoreState(model, state));
     const tracked = this.tracked.get(model);
     if (tracked !== undefined) tracked.rebase = false;
     this.fs.send(`I ${model._server_id} 0 `, true);
@@ -2200,7 +2272,7 @@ export class HubConnection {
     }
     // the state of the hub is the one the next changes are made on
     this.onBeforeChange(model);
-    FileSystem._apply_from_hub(() => restoreState(model, back));
+    this.applyHere(() => restoreState(model, back));
     const tracked = this.tracked.get(model);
     if (tracked !== undefined) tracked.rebase = false;
   }
@@ -2431,6 +2503,7 @@ export class HubConnection {
     failLoads(attempt.batch);
     for (const model of attempt.registered) forget(model);
     this.nodesDropped(attempt);
+    this.addsAnswered(attempt, false);
     if (attempt.sent !== undefined) this.ledger.dropped(attempt.sent);
     if (attempt.lists !== undefined) this.writeListsAgain(attempt.lists);
   }
@@ -2645,6 +2718,8 @@ export class HubConnection {
         );
         // what the hub that took over has of what the other was sent, before anything else is sent to it
         const plan = await this.readLedger(answer);
+        if (plan === undefined) await this.readWhatRan(generation);
+        if (this.closed) break;
         this.onHubAnswered();
         this.fs.send_data_eval(answer);
         if (isOpenSession(this.fs._session_num)) {
@@ -3042,6 +3117,12 @@ export class HubConnection {
     if (this.unrecorded !== undefined && this.unrecorded.at >= this.droppedSessionAnsweredAt - LOST_AT_MOST) {
       for (const model of this.unrecorded.models) if (isOnHub(model)) known.add(model);
     }
+    // (what was added is told above)
+    for (const [model, tracked] of this.tracked) {
+      if (tracked.adds === undefined) continue;
+      if (known.has(model)) tracked.adds.drop();
+      else tracked.adds = tracked.adds.restarted((model as any).get() - ((model as any)._added || 0));
+    }
     this.rebaseOnMade(kept, known);
     // (the ones of the requests that cannot be told too, as after a restart)
     this.holdRecentChanges(known, madeBatch);
@@ -3192,7 +3273,7 @@ export class HubConnection {
         if (this.unanswered !== null) tracked.own.lost(this.unanswered.number);
         foldOwn(tracked, sure);
       }
-      this.held.set(model, { state: snapshot(model), added: typeof model._added === 'number' ? model._added : 0, unsaved: FileSystem._objects_to_send.has(model.model_id) });
+      this.held.set(model, { state: snapshot(model), added: typeof model._added === 'number' ? model._added : 0, unsaved: FileSystem._objects_to_send.has(model.model_id) || tracked.adds?.waits() === true });
       this.dropWaiting(model);
       this.compared.add(model);
       held++;
@@ -3231,11 +3312,13 @@ export class HubConnection {
    * The batch the hub did not answer goes again in the new session, in text: the lists this program changed, and the
    * attributes of a model, are whole there, over what the other programs did in them since the hub restarted. The ones
    * compared with the state of the hub (before this batch comes back, or since) are left out: settle makes these
-   * changes again
+   * changes again. So are the values it adds to: only the whole value of here can be written in text, over what the other
+   * programs added (settleAdds)
    */
   private leaveOutLists(): void {
     const attempt = this.unanswered;
     this.leftOut = attempt?.leftOut;
+    this.leftOutOf = attempt === null ? 0 : attempt.number;
     // (the batch is the start of what is queued)
     if (attempt === null || attempt.written === 0 || !this.fs._data_to_send.startsWith(attempt.batch)) return;
     const left = (id: number): boolean => {
@@ -3243,6 +3326,12 @@ export class HubConnection {
       return model !== undefined && this.compared.has(model) && (kindOf(model) === 'items' || kindOf(model) === 'attributes');
     };
     const wait = new Set(attempt.asWritten?.writtenLists().filter(left));
+    for (const id of attempt.asWritten?.addedValues() || []) {
+      const model = FileSystem._models.get(id);
+      // (set since: that value leaves after it)
+      if (model !== undefined && (this.compared.has(model) || (model as any)._added === null)) (attempt.addsOut ??= new Set()).add(id);
+    }
+    attempt.addsOut?.forEach((id) => wait.add(id));
     if (attempt.asWritten !== undefined && wait.size === 0) return;
     const text = attempt.asWritten !== undefined ? attempt.asWritten.toText(wait) : textWithout(attempt.batch.slice(0, attempt.written), left);
     this.leftOut = attempt.leftOut ??= new Map();
@@ -3311,6 +3400,8 @@ export class HubConnection {
     const seen = asked === undefined ? theirs : withOwn(theirs, asked, tracked, mine, (made) => this.madeSince(made), (value) => this.tracked.get(value));
     const seenFingerprint = seen === theirs ? theirFingerprint : fingerprint(seen);
     const known = tracked === undefined || isOwn(tracked, seen, seenFingerprint);
+    if (asked !== undefined && (seen !== theirs || (tracked !== undefined && lastWritten(tracked, theirFingerprint)))) this.fates.set(this.leftOutOf, true);
+    if (tracked?.adds !== undefined && this.settleAdds(model, tracked, theirFingerprint, known, added)) return;
     // (nothing else to send: the models of here still go in the place of the ones it created)
     const ranState = seen === theirs ? undefined : seenFingerprint === fingerprint(mine) ? mine : seen;
     const settled =
@@ -3320,7 +3411,7 @@ export class HubConnection {
     // the state of the hub, the base of the next changes
     if (tracked !== undefined) {
       // (changes of another program are in it: a second restart may bring back a state of before them, a known one)
-      if (!known) tracked.foreign = true;
+      if (!known) tracked.foreign = tracked.others = true;
       setBase(tracked, theirs.kind === 'items' || theirs.kind === 'attributes' ? theirs : NO_BASE, theirFingerprint);
       tracked.own = mine.kind === 'items' && theirs.kind === 'items' ? tracked.own?.compared(mine.items, theirs.items, HubConnection.batches) : undefined;
     }
@@ -3340,6 +3431,65 @@ export class HubConnection {
       if (settled.kind === 'items') (model as any)._merge_ops = null;
       restoreState(model, settled);
     });
+  }
+
+  /**
+   * A number this program added to lately: what the hub lacks of it is added to the value it has (OwnAdds.lacks), which
+   * keeps what the other programs added. What a request without an answer added waits when that value does not tell
+   * whether the hub ran it: what else it changed may (doubts, decided in releaseHeld). added: never left.
+   * false: the hub lost a value written whole, it is for settledState
+   */
+  private settleAdds(model: any, tracked: Tracked, theirs: Fingerprint, known: boolean, added: number): boolean {
+    if (typeof theirs !== 'number' || typeof model.get() !== 'number') return false;
+    const since = (this.droppedSessionAnsweredAt || Date.now()) - LOST_AT_MOST;
+    const lacks = tracked.adds.lacks(theirs, since, known, (batch) => this.fates.get(batch) === false);
+    if (lacks === undefined) return false;
+    for (const batch of lacks.ran) this.fates.set(batch, true);
+    if (lacks.doubts.length > 0) this.doubts.set(model, (this.doubts.get(model) || []).concat(lacks.doubts));
+    if (!known) tracked.foreign = true;
+    setBase(tracked, NO_BASE, theirs);
+    tracked.adds = tracked.adds.restarted(theirs);
+    if (lacks.missing !== 0) this.settled.replayed++;
+    else if (!known) this.settled.kept++;
+    if (lacks.missing + added !== 0) model.add(lacks.missing + added);
+    return true;
+  }
+
+  /**
+   * Before the request without an answer goes in the new session, when it added to a number: another program may have added
+   * to it too, and it does not tell whether the hub ran the request. The values it set do, as long as nobody writes them
+   * again. Read in a session of its own, that asks nothing else. Nothing tells: taken as not run, when others add to that
+   * number (a hub that stops answers what it ran)
+   */
+  private async readWhatRan(generation: number): Promise<void> {
+    const attempt = this.unanswered;
+    if (attempt === null || attempt.writer === undefined || this.account() === undefined) return;
+    if (!attempt.reached) return void this.fates.set(attempt.number, false);
+    if (!attempt.taken.some((model) => this.tracked.get(model)?.adds?.waits())) return;
+    const set = new Map<string, Tracked>();
+    for (const model of attempt.taken) {
+      const tracked = this.tracked.get(model);
+      if (!isOnHub(model) || kindOf(model) !== 'value' || tracked === undefined || tracked.adds !== undefined) continue;
+      if (lastWritten(tracked, tracked.written) && set.size < READ_AT_MOST) set.set(String(model._server_id), tracked);
+    }
+    if (set.size === 0) return;
+    try {
+      const opened = await this.request('post', '', `U ${this.userid} ${this.password} S 0 E `, 0, undefined, undefined, ASK_LIMIT, 'text');
+      const session = /_session_num\s*=\s*'?([\w-]+)/.exec(String(opened));
+      if (session === null || session[1].startsWith('-')) return;
+      const loads = Array.from(set.keys()).map((id) => `l ${NEVER_RAN} ${id} `).join('');
+      const answer = await this.request('post', '', `s ${session[1]} ${loads}E `, 0, undefined, undefined, ASK_LIMIT, 'text');
+      if (generation !== this.generation) return;
+      for (const [, id, text, value] of Array.from(String(answer).matchAll(/FSo\[(\d+)\]\.set\((?:dUriC\('([^']*)'\)|([^)']*))\)/g))) {
+        const tracked = set.get(id);
+        if (tracked === undefined) continue;
+        const theirs = text !== undefined ? valueFingerprint(decodeURIComponent(text)) : typeof tracked.written === 'boolean' ? Number(value) !== 0 : Number(value);
+        if (theirs === tracked.written) return void this.fates.set(attempt.number, true);
+        if (isKnown(tracked, theirs)) this.fates.set(attempt.number, false);
+      }
+    } catch (error) {
+      console.warn(`[hub] what became of the last request could not be read (${describe(error)})`);
+    }
   }
 
   /**
@@ -3439,6 +3589,12 @@ export class HubConnection {
       replayed++;
     });
     this.held.clear();
+    this.doubts.forEach((some, model: any) => {
+      const added = some.reduce((total, one) => (this.fates.get(one.batch) === true ? total : total + one.added), 0);
+      if (added !== 0 && isOnHub(model)) safely(() => model.add(added), 'adding again what the hub did not answer');
+    });
+    this.doubts.clear();
+    this.fates.clear();
     // (what the hub has already of what connections left)
     apart.forEach((_, model) => FileSystem._objects_to_send.has(model.model_id) || apart.delete(model));
     if (replayed > 0) FileSystem._send_data_to_hub_debounced();
@@ -4108,6 +4264,13 @@ function isOwn(tracked: Tracked, state: LocalState, stateFingerprint: Fingerprin
   return isKnown(tracked, stateFingerprint) || isOwnState(tracked, state);
 }
 
+/** state is the last one this program wrote, it had another one before, and nobody else changed it: the hub ran that request */
+function lastWritten(tracked: Tracked, state: Fingerprint): boolean {
+  const { known, written } = tracked;
+  const others = tracked.base.kind === 'value' ? tracked.others : tracked.foreign;
+  return written !== undefined && state === written && others !== true && known !== undefined && known.length > 1 && known[known.length - 1] === written;
+}
+
 function isKnown(tracked: Tracked, state: Fingerprint): boolean {
   return tracked.known === undefined ? state === tracked.baseFingerprint : tracked.known.indexOf(state) >= 0;
 }
@@ -4199,6 +4362,12 @@ function startEarlier(tracked: Tracked, before: Tracked): void {
   }
   tracked.known = [tracked.baseFingerprint];
   for (const state of states) addKnown(tracked, state);
+  if (before.others) tracked.others = true;
+  if (before.adds !== undefined) {
+    if (tracked.adds !== undefined) tracked.adds.follow(before.adds);
+    // (nothing written since)
+    else if (tracked.written === undefined) tracked.adds = before.adds;
+  }
   if (before.own !== undefined) {
     if (tracked.own === undefined) tracked.own = new OwnChanges();
     tracked.own.follow(before.own);
@@ -4497,16 +4666,6 @@ export function lostOf(all: Addition[], theirs: number | undefined, here: number
   );
 }
 
-/**
- * The value of the hub is this one. The hub adds in decimal (0.2 + 0.1 is 0.3), a program in binary
- * (0.30000000000000004): they differ by the last digits, never by a part of what was added that counts
- */
-function isSum(theirs: number | undefined, value: number, added: number): boolean {
-  if (theirs === value) return true;
-  const most = Math.max(Math.abs(value), Math.abs(value - added), Math.abs(added));
-  return Math.abs(theirs - value) <= Math.min(Math.abs(added) / 1000, most * 1e-12);
-}
-
 /** a model the hub does not have: created again by what holds it. Gives the id it had, 0 a temporary one; undefined: no id */
 function uncreate(model: any): number | undefined {
   const id = model._server_id;
@@ -4696,6 +4855,11 @@ function opensOnly(written: string, queued: string): boolean {
 /** the opening carries loads: run again, the hub loads them again (bug hunt 2026-12-19, round 14) */
 function hasLoads(queued: string): boolean {
   return /(?:^| )[Ll] \d+ /.test(queued);
+}
+
+/** the request did not come to a hub that runs it: no connection, a hub that does not write, or does not know its session */
+function neverCame(error: any): boolean {
+  return notWriter(error) === 'before' || classify(error) === 'rejected' || ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH'].includes(error?.code);
 }
 
 /** the hub still runs the first copy of a numbered batch sent again (503 request_running) */

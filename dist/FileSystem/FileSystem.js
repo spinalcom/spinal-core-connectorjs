@@ -1867,7 +1867,7 @@ class FileSystem {
         return false;
     }
     static _get_chan_data(budget, writer, takers = []) {
-        var _a;
+        var _a, _b;
         const out = {
             cre: '',
             mod: '',
@@ -1915,10 +1915,11 @@ class FileSystem {
                         out.wrote.push(wrote);
                 }
                 if (FileSystem.replay_window > 0) {
+                    const added = out.ops !== undefined && out.ops.length > mark.ops ? (_a = out.ops.slice(mark.ops).find((op) => op.model === model)) === null || _a === void 0 ? void 0 : _a.added : undefined;
                     for (const k in FileSystem._insts) {
                         const hub = FileSystem._insts[k]._hub;
                         if (hub)
-                            (_a = hub.onWritten) === null || _a === void 0 ? void 0 : _a.call(hub, model);
+                            (_b = hub.onWritten) === null || _b === void 0 ? void 0 : _b.call(hub, model, added);
                     }
                 }
             }
