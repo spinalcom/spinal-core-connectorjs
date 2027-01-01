@@ -215,6 +215,8 @@ class HubConnection {
         this.compared = new WeakSet();
         /** the largest id this program knew when its session was dropped: see madeSince */
         this.lastKnownId = 0;
+        /** the last id the hub gave to a model of this program in this session, 0: none yet */
+        this.lastCreatedId = 0;
         this.settled = { replayed: 0, merged: 0, kept: 0 };
         // the loads of the resync : they end the next batch, after every change made
         // before it leaves, so that the state the hub answers with includes them
@@ -1933,9 +1935,8 @@ class HubConnection {
             this.disconnections++;
         this.lostAt = this.lostAt || Date.now();
         this.droppedSessionAnsweredAt = this.answeredAt;
-        this.lastKnownId = 0;
-        if (this.unanswered !== null)
-            FileSystem_1.FileSystem._models.forEach((_, id) => (this.lastKnownId = Math.max(this.lastKnownId, id)));
+        this.lastKnownId = this.lastCreatedId = 0;
+        FileSystem_1.FileSystem._models.forEach((_, id) => (this.lastKnownId = Math.max(this.lastKnownId, id)));
         this.deferring = true;
         // holds the requests until the new session is open, and drops the ones of
         // the old session that are still waiting : their data is sent again
@@ -2156,15 +2157,22 @@ class HubConnection {
         this.fs._data_to_send = attempt.batch + queued;
         attempt.written = text.length;
     }
+    /** an id the hub gave to a model this program created, in this session */
+    noteCreated(id) {
+        this.lastCreatedId = id;
+    }
     /**
      * a model made by a hub that started after the last answer of the dropped session: not by a request of before. A hub counts
-     * its ids from the second it started in (SpinalHub 4.2.19 and later: 2^21 ids a second since 2023-11-14, from 2^47). From 4.5.15
-     * on it may start further, after the ids it kept for the run before: above the ones this program knew then. false too when
-     * it cannot be told: an older hub, whose ids are addresses, or a clock far behind the one of here
+     * its ids from the second it started in (SpinalHub 4.2.19 and later: 2^21 ids a second since 2023-11-14, from 2^47). From
+     * 4.5.15 on it starts further when it restarts soon, after the ids it kept for the run before: so above the ones this program
+     * knew then, and not far below the ones it gives now. false too when it cannot be told: an older hub, whose ids are
+     * addresses, or a clock far behind the one of here
      */
     madeSince(model) {
         const id = model._server_id;
-        if (id < COUNTED_IDS || id < this.lastKnownId + IDS_A_SECOND || this.droppedSessionAnsweredAt === 0)
+        if (id < COUNTED_IDS || id < this.lastKnownId + IDS_A_SECOND || id < this.lastCreatedId - IDS_A_SECOND)
+            return false;
+        if (this.droppedSessionAnsweredAt === 0)
             return false;
         return Math.floor((id - COUNTED_IDS) / IDS_A_SECOND) + 1700000000 > Math.floor(this.droppedSessionAnsweredAt / 1000);
     }

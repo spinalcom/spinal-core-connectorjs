@@ -1447,6 +1447,7 @@ export class FileSystem {
             _c.push([cb, id, error]);
           },
           tmpId: (tmp, id) => {
+            this._hub?.noteCreated?.(id);
             void FileSystem._tmp_id_to_real(tmp, id);
           },
           session: (inst, session) => {

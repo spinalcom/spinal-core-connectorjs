@@ -805,6 +805,8 @@ class FileSystem {
                         _c.push([cb, id, error]);
                     },
                     tmpId: (tmp, id) => {
+                        var _a, _b;
+                        (_b = (_a = this._hub) === null || _a === void 0 ? void 0 : _a.noteCreated) === null || _b === void 0 ? void 0 : _b.call(_a, id);
                         void FileSystem._tmp_id_to_real(tmp, id);
                     },
                     session: (inst, session) => {
