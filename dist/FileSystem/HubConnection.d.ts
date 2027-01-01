@@ -185,6 +185,8 @@ export declare class HubConnection {
     healthy(): boolean;
     /** the connection that goes on after this one: one the hub answers; waiting: else one that waits for the hub */
     private successor;
+    /** closed, and another connection to the hub loads the models back: what this one received before is older */
+    passedOn(): boolean;
     /** what this connection knew goes to another one, which follows the models in memory from now on */
     private passOn;
     /** the requests connections to this hub left, that nobody knows the end of */
@@ -362,6 +364,12 @@ export declare class HubConnection {
     private applyResponse;
     /** an answer of the hub put its state over a model changed here since: the local change comes back */
     private restoreLocal;
+    /**
+     * A number sent and answered since, the hub gave an older one over it: put back here, and the hub is asked for the one
+     * it has now (0 added to it: it answers with its value). Sent again, it was written whole, over what the other
+     * programs had added. false: a hub that does not add, or nothing of the kind: as before
+     */
+    private askForValue;
     /** the local changes up to tick were answered: no answer of the hub can carry a state older than them anymore */
     private forgetAnswered;
     /** applied with a push: the models changed locally after tick get their local state back (undefined: none) */

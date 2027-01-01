@@ -36,7 +36,7 @@ export type RequestFormat = 'binary' | 'json' | 'text';
 
 const CODE = { s: 1, S: 2, U: 3, E: 4, l: 5, L: 6, r: 7, R: 8, T: 9, h: 10, N: 11 } as const;
 // arguments of the text commands, in order : n a number, s a word (as for the hub)
-const ARGS: { [letter: string]: string } = { C: 'ns', N: 'ns', L: 'ns', U: 'ns', R: 'ns', T: 'ns', l: 'nn', r: 'nn', h: 'nnss', H: 'nns', s: 's', S: 'n', E: '' };
+const ARGS: { [letter: string]: string } = { C: 'ns', N: 'ns', L: 'ns', U: 'ns', R: 'ns', T: 'ns', l: 'nn', r: 'nn', h: 'nnss', H: 'nns', s: 's', S: 'n', I: 'nn', E: '' };
 
 /**
  * encodeURI, which throws on half of a surrogate pair (an emoji cut in two) : the half is sent as U+FFFD.
@@ -418,6 +418,13 @@ function binaryCommand(out: Bytes, cmd: any[]): void {
     out.u8(18);
     out.uv(cmd[1]);
     out.str(cmd[3]);
+    return;
+  }
+  if (letter === 'I') {
+    // what askForValue asks: an addition of 0
+    out.u8(23);
+    out.uv(cmd[1]);
+    out.f64(cmd[2]);
     return;
   }
   if (letter === 'H') {

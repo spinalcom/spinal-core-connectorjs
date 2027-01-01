@@ -719,6 +719,7 @@ class FileSystem {
         // the models that keep their state: with changes another connection to the hub still has to send
         const kept = (_b = (_a = this._hub) === null || _a === void 0 ? void 0 : _a.changedElsewhere) === null || _b === void 0 ? void 0 : _b.call(_a, fromPush && typeof responseText === 'string');
         const _c = []; // callbacks
+        let setSince; // the values of its own changes it gives, changed here again
         const created = [];
         const fresh = []; // the models this answer creates
         // the models it sends, for the connection settling the changes held through a restart of the hub
@@ -837,12 +838,16 @@ class FileSystem {
                         else {
                             const model = FileSystem._models.get(id);
                             order.changeAnswered(id, n, model);
+                            // (set since the request left: that value leaves with the next one. An addition waits beside it, Val._set)
+                            if (model !== undefined && '_data' in model && typeof model._added !== 'number' && FileSystem._objects_to_send.has(model.model_id)) {
+                                (setSince !== null && setSince !== void 0 ? setSince : (setSince = new Set())).add(model);
+                            }
                             (_e = (_d = this._hub).tellAnswered) === null || _e === void 0 ? void 0 : _e.call(_d, id, n, model);
                         }
                     },
                     values: (id) => {
                         const m = FileSystem._models.get(id);
-                        if (kept !== undefined && kept.has(m))
+                        if ((kept !== undefined && kept.has(m)) || (setSince === null || setSince === void 0 ? void 0 : setSince.has(m)))
                             return ChangeOrder_1.DROPPED;
                         return order === undefined ? m : order.values(id, m);
                     },
@@ -921,6 +926,7 @@ class FileSystem {
         }
     }
     async make_channel_loop() {
+        var _a, _b;
         if (this._session_num <= 0) {
             // wait for the end of the 1st response from the server
             await SpinalEventEmitter_1.SpinalEventEmitter.getInstance().waitEvt(EventConnectorJS.SEND_RESPONSE_END);
@@ -935,7 +941,9 @@ class FileSystem {
             if (FileSystem._sending_data === true) {
                 await SpinalEventEmitter_1.SpinalEventEmitter.getInstance().waitEvt(EventConnectorJS.SEND_RESPONSE_END);
             }
-            this.make_channel_eval(data, afterEval());
+            // (closed while it waited: another connection follows the models, and has newer states of them)
+            if (((_b = (_a = this._hub).passedOn) === null || _b === void 0 ? void 0 : _b.call(_a)) !== true)
+                this.make_channel_eval(data, afterEval());
             FileSystem._in_mk_chan_eval = false;
             SpinalEventEmitter_1.SpinalEventEmitter.getInstance().emit(EventConnectorJS.SUBCRIBE_RESPONSE_END);
         }

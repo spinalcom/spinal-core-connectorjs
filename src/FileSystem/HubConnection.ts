@@ -562,6 +562,11 @@ export class HubConnection {
     return others.find((other) => other.healthy?.()) || (waiting ? others.find((other) => other.state !== 'refused') : undefined);
   }
 
+  /** closed, and another connection to the hub loads the models back: what this one received before is older */
+  passedOn(): boolean {
+    return this.closed && this.successor(true) !== undefined;
+  }
+
   /** what this connection knew goes to another one, which follows the models in memory from now on */
   private passOn(): void {
     const next = this.successor(true);
@@ -1492,7 +1497,10 @@ export class HubConnection {
     if (this.held.has(model)) return;
     const tracked = this.tracked.get(model);
     // taken when needed : a list the hub sends changes item by item
-    if (tracked !== undefined) tracked.rebase = tracked.foreign = true;
+    if (tracked === undefined) return;
+    tracked.rebase = true;
+    // (a list: when its base is taken, rebase. A load gives the one this program wrote too)
+    if (tracked.base.kind !== 'items') tracked.foreign = true;
   }
 
   /** false when onRemoteChange has nothing to do, whatever the model: none is tracked, none is held */
@@ -1602,8 +1610,9 @@ export class HubConnection {
       // in the list of the hub
       let items: Model[] = Array.from(model as ArrayLike<Model>);
       const known = this.tracked.get(model);
+      const older = known !== undefined && known.base.kind === 'items' && known.foreign !== true && isKnown(known, itemsFingerprint(items, items.length));
       // (a state of before what was sent since: with it, the ones that wait aside)
-      if (known !== undefined && lacksSent(known, state.items, items)) {
+      if (!older && known !== undefined && lacksSent(known, state.items, items)) {
         const waiting = new Set(ops.filter((change: any) => change.op === 'A').map((change: any) => change.item));
         items = mergeItems((known.base as { items: Model[] }).items, known.own, state.items.filter((item) => !waiting.has(item)), items);
       }
@@ -1614,7 +1623,8 @@ export class HubConnection {
         } else if (at >= 0) items.splice(at, 1);
       }
       this.onBeforeChange(model);
-      FileSystem._apply_from_hub(() => restoreState(model, { kind: 'items', items }));
+      // (older: a state of this list, that only this program changed. An item moved since is in both, elsewhere)
+      FileSystem._apply_from_hub(() => restoreState(model, older ? state : { kind: 'items', items }));
       const tracked = this.tracked.get(model);
       if (tracked !== undefined) tracked.rebase = false;
       return;
@@ -1635,12 +1645,30 @@ export class HubConnection {
       followed.rebase = false;
       return;
     }
+    if (held === undefined && this.askForValue(model, state)) return;
     if (state.kind === 'items' && fingerprintOf(model) !== fingerprint(state)) {
       // sent already: the hub has the items, they are not pushed once more
       model._merge_ops = null;
       this.tracked.get(model)?.own?.lostUnless(Array.from(model as ArrayLike<Model>));
     }
     asPutBack(() => restoreState(model, state));
+  }
+
+  /**
+   * A number sent and answered since, the hub gave an older one over it: put back here, and the hub is asked for the one
+   * it has now (0 added to it: it answers with its value). Sent again, it was written whole, over what the other
+   * programs had added. false: a hub that does not add, or nothing of the kind: as before
+   */
+  private askForValue(model: any, state: LocalState): boolean {
+    if (state.kind !== 'value' || typeof state.value !== 'number' || !isOnHub(model)) return false;
+    if (FileSystem._objects_to_send.has(model.model_id) || !this.fs._hub_has('add')) return false;
+    if (fingerprintOf(model) === fingerprint(state)) return true;
+    this.onBeforeChange(model);
+    FileSystem._apply_from_hub(() => restoreState(model, state));
+    const tracked = this.tracked.get(model);
+    if (tracked !== undefined) tracked.rebase = false;
+    this.fs.send(`I ${model._server_id} 0 `, true);
+    return true;
   }
 
   /** the local changes up to tick were answered: no answer of the hub can carry a state older than them anymore */
@@ -2103,7 +2131,7 @@ export class HubConnection {
     const theirs = snapshot(model);
     const theirFingerprint = fingerprint(theirs);
     const tracked = this.tracked.get(model);
-    const known = tracked === undefined || isKnown(tracked, theirFingerprint) || isOwnState(tracked, theirs);
+    const known = tracked === undefined || isOwn(tracked, theirs, theirFingerprint);
     const settled = this.settledState(tracked, mine, theirs, theirFingerprint, known);
     // the state of the hub, the base of the next changes
     if (tracked !== undefined) {
@@ -2797,7 +2825,9 @@ function hash(text: string): string {
 function rebase(tracked: Tracked, model: Model): void {
   if (mergesWithBase(model)) {
     const base = snapshot(model);
-    setBase(tracked, base, fingerprint(base));
+    const state = fingerprint(base);
+    if (base.kind === 'items' && !isOwn(tracked, base, state)) tracked.foreign = true;
+    setBase(tracked, base, state);
   } else setBase(tracked, NO_BASE, fingerprintOf(model));
 }
 
@@ -2827,6 +2857,11 @@ function setBase(tracked: Tracked, base: LocalState, baseFingerprint: Fingerprin
   tracked.baseFingerprint = baseFingerprint;
   tracked.rebase = false;
   addKnown(tracked, baseFingerprint);
+}
+
+/** a state this program had, or with a part only of what it changed: nothing of another program in it */
+function isOwn(tracked: Tracked, state: LocalState, stateFingerprint: Fingerprint): boolean {
+  return isKnown(tracked, stateFingerprint) || isOwnState(tracked, state);
 }
 
 function isKnown(tracked: Tracked, state: Fingerprint): boolean {
@@ -2949,7 +2984,8 @@ const MAX_OWN = 1024;
 function startEarlier(tracked: Tracked, before: Tracked): void {
   const states = (before.known || [before.baseFingerprint]).concat(tracked.known || [tracked.baseFingerprint]);
   tracked.at = before.at;
-  if (before.foreign) tracked.foreign = true;
+  // (the states it had not seen yet, rebase: changes of others in them)
+  if (before.foreign || (before.rebase && !tracked.rebase && !isOwn(before, tracked.base, tracked.baseFingerprint))) tracked.foreign = true;
   if (!tracked.rebase && !before.rebase) {
     tracked.base = before.base;
     tracked.baseFingerprint = before.baseFingerprint;

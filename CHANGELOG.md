@@ -12,6 +12,14 @@
   does not tell that it ran it (a push did that already, now an insertion too).
 - **The attributes of a model** (`add_attr`, `rem_attr`, `mod_attr`) changed just before the hub was killed: the same fault, with
   every hub, and the same correction.
+- **A program that closes one of its connections to a hub and goes on writing at once**:
+  - its lists could get another order, and the changes by place made next took other items: an older state of the list, given
+    as the models are loaded back, was merged in place of being recognised as its own;
+  - a value it `add()`s to was written whole, over what the other programs had added. It is put back without being sent, and
+    the hub is asked for the value it has (hubs from 4.5.0 on; with the older ones an `add()` is a whole value anyway);
+  - a push the closed connection had received before, still waiting, is not applied after the other one took over.
+  A value set while an `add()` of it is on its way is not replaced by the answer.
+  Limit: until the hub answers, the program may see its counter without the last additions.
 
 ## Not released (opt/restart-fix-beta, opt/stale-beta)
 
