@@ -2063,11 +2063,12 @@ export class HubConnection {
     tracked.rebase = true;
     // (a list: when its base is taken, rebase. A load gives the one this program wrote too)
     if (tracked.base.kind !== 'items') tracked.foreign = true;
-    if (this.restoring) return;
+    const { adds } = tracked;
+    const told = adds !== undefined && !adds.waits() && (model as any)._added !== null ? (model as any).get() - ((model as any)._added || 0) : undefined;
+    if (this.restoring) return told === undefined ? undefined : adds.putBack(told);
     if (tracked.base.kind === 'value' && tracked.others !== true && !isKnown(tracked, fingerprintOf(model))) tracked.others = true;
     // (the answer to an addition: see addsAnswered)
-    const { adds } = tracked;
-    if (adds !== undefined && !adds.waits() && (model as any)._added !== null) adds.moved((model as any).get() - ((model as any)._added || 0));
+    if (told !== undefined) adds.moved(told, isKnown(tracked, told));
   }
 
   /** false when onRemoteChange has nothing to do, whatever the model: none is tracked, none is held */

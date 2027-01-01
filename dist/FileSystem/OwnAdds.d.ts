@@ -30,12 +30,19 @@ export declare class OwnAdds {
     /** another program made it larger, or smaller */
     private rose;
     private fell;
+    /** what was noted before the hub gave an older value of here, until it is known whether that one only came late */
+    private before?;
     /** value: the one of the hub before the first addition; setAt: when this program wrote it whole before, if it did lately */
     constructor(value: number, setAt?: number);
     /** a request leaves */
     leave(added: number, batch: number, at: number): void;
-    /** the value the hub has now */
-    moved(value: number): void;
+    /** the value the hub has now. own: one this program had, maybe an older one in an answer that comes late */
+    moved(value: number, own: boolean): void;
+    /**
+     * the value the hub gave was an older one of here, in an answer that came late: this one is put back over it. No other
+     * program made it smaller, then larger
+     */
+    putBack(value: number): void;
     private keep;
     /** the hub answers a request: it had this value just after it */
     answered(batch: number, value: number, now: number): void;

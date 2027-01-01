@@ -35,6 +35,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spinalCore, FileSystem, Model } = require('..');
+const { OwnAdds } = require('../dist/FileSystem/OwnAdds');
 const { Hub, skipBefore, sleep, until, freePort } = require('./realHub');
 
 // (a hub before 4.5.0 does not add: each program writes its whole value)
@@ -172,6 +173,49 @@ for (const [title, cases, mode] of [
     });
   });
 }
+
+describe('add(): an older value of here comes late, then the hub is killed', () => {
+  // the hub had 5 then 12, and comes back with 5: 7 are lost
+  const twelve = () => {
+    const adds = new OwnAdds(0);
+    adds.leave(5, 1, 1000);
+    adds.answered(1, 5, 1010);
+    adds.leave(7, 2, 1100);
+    adds.answered(2, 12, 1110);
+    return adds;
+  };
+  const missing = (adds, value) => {
+    const { missing, doubts } = adds.lacks(value, 0, true, () => false);
+    return [missing, doubts.length];
+  };
+  it('the value of here is put back over it', () => {
+    const adds = twelve();
+    adds.moved(5, true);
+    adds.putBack(12);
+    assert.deepEqual(missing(adds, 5), [7, 0]);
+  });
+  it('the hub gives the newer one again', () => {
+    const adds = twelve();
+    adds.moved(5, true);
+    adds.moved(12, true);
+    assert.deepEqual(missing(adds, 5), [7, 0]);
+  });
+  it('the next answer is the newer one and what was added', () => {
+    const adds = twelve();
+    adds.moved(5, true);
+    adds.leave(2, 3, 1200);
+    adds.answered(3, 14, 1210);
+    assert.deepEqual(missing(adds, 5), [9, 0]);
+    assert.ok(adds.alone());
+  });
+  it('another program did make it smaller: the next answer tells', () => {
+    const adds = twelve();
+    adds.moved(5, true);
+    adds.leave(2, 3, 1200);
+    adds.answered(3, 7, 1210);
+    assert.ok(!adds.alone());
+  });
+});
 
 describe('programs that add all the time, and a hub that restarts', { skip, timeout: 180000 }, () => {
   for (const [count, kill, away] of [[1, false, 0], [3, false, 0], [3, false, 4000], [1, true, 0], [3, true, 0]]) {
