@@ -312,7 +312,7 @@ class CommandWriter {
     /** I id n: n added to the value on the hub; value: the value now */
     add(id, n, value) {
         const fallback = `C ${id} ${String(value)} `;
-        this.fallbackLists.push(0);
+        this.fallbackLists.push(-id);
         if (this.format === 'json') {
             const cmd = ['I', id, n];
             this.jsonFallbacks.set(cmd, fallback);
@@ -364,7 +364,11 @@ class CommandWriter {
     }
     /** the lists this batch changes by pushes and removes (A, X), the ones and the attributes of models it writes whole */
     writtenLists() {
-        return this.fallbackLists.filter((id) => id !== 0).concat(this.whole);
+        return this.fallbackLists.filter((id) => id > 0).concat(this.whole);
+    }
+    /** the values this batch adds to (I) */
+    addedValues() {
+        return this.fallbackLists.filter((id) => id < 0).map((id) => -id);
     }
     /**
      * the creations and changes in the text (cre + mod) : a batch to send again is text. without: the lists and
@@ -375,14 +379,14 @@ class CommandWriter {
             return this.creJ
                 .concat(this.modJ)
                 .map((cmd) => {
-                if (without !== undefined && (cmd[0] === 'A' || cmd[0] === 'X' || (cmd[0] === 'C' && (cmd[2] === 'L' || cmd[2] === 'A'))) && without.has(cmd[1]))
+                if (without !== undefined && (cmd[0] === 'A' || cmd[0] === 'X' || cmd[0] === 'I' || (cmd[0] === 'C' && (cmd[2] === 'L' || cmd[2] === 'A'))) && without.has(cmd[1]))
                     return '';
                 const fallback = this.jsonFallbacks.get(cmd);
                 return fallback === undefined ? jsonToText(cmd) : wholeText(cmd[1], fallback);
             })
                 .join('');
         }
-        return binaryToText(this.cre.view()) + binaryToText(this.mod.view(), without === undefined ? this.fallbacks : this.fallbacks.map((fallback, i) => (without.has(this.fallbackLists[i]) ? '' : fallback)), without);
+        return binaryToText(this.cre.view()) + binaryToText(this.mod.view(), without === undefined ? this.fallbacks : this.fallbacks.map((fallback, i) => (without.has(Math.abs(this.fallbackLists[i])) ? '' : fallback)), without);
     }
 }
 exports.CommandWriter = CommandWriter;

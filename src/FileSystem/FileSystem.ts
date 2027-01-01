@@ -2146,9 +2146,10 @@ export class FileSystem {
         while (out.deferred.length > 0) out.deferred.pop()._get_fs_data(out);
         // (not one the batch had no room for: its state is not one the hub had)
         if (FileSystem.replay_window > 0 && out.later.indexOf(model, mark.later) < 0) {
+          const added = out.ops !== undefined && out.ops.length > mark.ops ? out.ops.slice(mark.ops).find((op) => op.model === model)?.added : undefined;
           for (const k in FileSystem._insts) {
             const hub = FileSystem._insts[k]._hub;
-            if (hub) hub.onWritten?.(model);
+            if (hub) hub.onWritten?.(model, added);
           }
         }
       } catch (error) {

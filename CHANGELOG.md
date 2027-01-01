@@ -1,5 +1,22 @@
 # Changelog
 
+## Not released (opt/addfix-beta)
+
+- **Several programs `add()` to the same number and the hub restarts**: additions were lost, up to half of them after an outage of
+  12 s. The request without an answer went again in text, where an `add()` is the whole value of the program, and after the
+  comparison with the hub that whole value was put back: over what the other programs had added. The program now keeps what it
+  added in its last requests and the values the hub answered, and adds only what the hub lacks. Nothing is lost after a clean
+  stop or a lost link; after a kill, at most the last half second the hub had answered. Hubs from 4.5.0 on.
+  The same for a planned switch of a pair of hubs (about 100 additions lost by three programs at each one).
+  The hub ran the request and its answer was lost: not added twice when something tells that it ran: the number itself when no
+  other program changed it, or another change of the same request (a value set, a list, an attribute). When a new session is
+  opened, up to 20 of these values are read first, in a session of its own (two requests more, only then).
+  `set()` is as before: the last word.
+  Limits: a request with nothing but `add()`s to numbers the other programs add to as well, run by the hub, its answer lost, and
+  the hub restarted before the program came back: these are added twice. The same request never run, and another program adds
+  exactly as much, for the first time, before the program is back: taken as run, these are not added. A hub before 4.5.0 does not add: each program writes its
+  whole value, and several programs undo each other even without a restart.
+
 ## Not released (opt/listfix-beta-20270101)
 
 - **A list changed by place just before the hub was killed** (`pop`, `shift`, `splice`, `insert`, `clear`, `set`, emptied and
