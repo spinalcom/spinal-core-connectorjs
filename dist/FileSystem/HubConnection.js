@@ -741,7 +741,8 @@ class HubConnection {
             if (op !== undefined && (op.ops !== undefined ? model._merge_ops !== null : model._added !== null)) {
                 if (op.ops === undefined) {
                     model._added = (model._added || 0) + op.added;
-                    (_g = (_f = this.tracked.get(model)) === null || _f === void 0 ? void 0 : _f.adds) === null || _g === void 0 ? void 0 : _g.drop(attempt.number);
+                    for (const hub of [this, ...this.sameHubConnections()])
+                        (_g = (_f = hub.tracked.get(model)) === null || _f === void 0 ? void 0 : _f.adds) === null || _g === void 0 ? void 0 : _g.drop(attempt.number);
                 }
                 else
                     sendOpsAgain(model, op.ops);
@@ -1180,7 +1181,8 @@ class HubConnection {
             if (added === undefined)
                 continue;
             const waiting = model._added;
-            for (const hub of FileSystem_1.FileSystem._open_hubs()) {
+            // (this one may be closed: what it noted goes to another one later, takeOver)
+            for (const hub of new Set([...FileSystem_1.FileSystem._open_hubs(), this])) {
                 const adds = (_b = (_a = hub.tracked) === null || _a === void 0 ? void 0 : _a.get(model)) === null || _b === void 0 ? void 0 : _b.adds;
                 if (adds === undefined || hub.held.has(model))
                     continue;
@@ -1577,7 +1579,7 @@ class HubConnection {
         var _a;
         const tracked = this.tracked.get(model);
         if (tracked !== undefined) {
-            if (added === undefined)
+            if (added === undefined || !this.countsAdds())
                 tracked.adds = undefined;
             else {
                 if (tracked.adds === undefined)
@@ -1585,6 +1587,7 @@ class HubConnection {
                 tracked.adds.leave(added, HubConnection.batches + 1, Date.now());
             }
             const written = fingerprintOf(model);
+            tracked.changed = written !== (tracked.known === undefined ? tracked.baseFingerprint : tracked.known[tracked.known.length - 1]);
             addKnown(tracked, written);
             tracked.written = written;
             tracked.writtenAt = Date.now();
@@ -2219,7 +2222,7 @@ class HubConnection {
         for (const id of ((_b = attempt.asWritten) === null || _b === void 0 ? void 0 : _b.addedValues()) || []) {
             const model = FileSystem_1.FileSystem._models.get(id);
             // (set since: that value leaves after it)
-            if (model !== undefined && (this.compared.has(model) || model._added === null))
+            if (model !== undefined && this.countsAdds() && (this.compared.has(model) || model._added === null))
                 ((_c = attempt.addsOut) !== null && _c !== void 0 ? _c : (attempt.addsOut = new Set())).add(id);
         }
         (_d = attempt.addsOut) === null || _d === void 0 ? void 0 : _d.forEach((id) => wait.add(id));
@@ -2332,6 +2335,13 @@ class HubConnection {
             restoreState(model, settled);
         });
     }
+    /**
+     * What the hub lacks of the numbers is added to them (settleAdds). Not when the program has several connections to this hub:
+     * each of them compares the models with the hub after a restart, and each one would add it. The whole value is put back then
+     */
+    countsAdds() {
+        return this.sameHubConnections().length === 0;
+    }
     /** what the hub answered since (ms) in the dropped session may be lost */
     maybeLostSince() {
         return (this.droppedSessionAnsweredAt || Date.now()) - LOST_AT_MOST;
@@ -2343,7 +2353,10 @@ class HubConnection {
      * false: the hub lost a value written whole, it is for settledState
      */
     settleAdds(model, tracked, theirs, known, added) {
-        if (typeof theirs !== 'number' || typeof model.get() !== 'number')
+        // (the whole value goes back: nothing of what was noted is to be made again)
+        if (!this.countsAdds())
+            tracked.adds = undefined;
+        if (tracked.adds === undefined || typeof theirs !== 'number' || typeof model.get() !== 'number')
             return false;
         const lacks = tracked.adds.lacks(theirs, this.maybeLostSince(), known, (batch) => this.fates.get(batch) === false);
         if (lacks === undefined)
@@ -3124,7 +3137,7 @@ function isOwn(tracked, state, stateFingerprint) {
 function lastWritten(tracked, state) {
     const { known, written } = tracked;
     const others = tracked.base.kind === 'value' ? tracked.others : tracked.foreign;
-    return written !== undefined && state === written && others !== true && known !== undefined && known.length > 1 && known[known.length - 1] === written;
+    return written !== undefined && state === written && others !== true && tracked.changed === true && known !== undefined && known[known.length - 1] === written;
 }
 function isKnown(tracked, state) {
     return tracked.known === undefined ? state === tracked.baseFingerprint : tracked.known.indexOf(state) >= 0;

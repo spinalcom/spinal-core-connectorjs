@@ -208,7 +208,8 @@ export class OwnAdds {
     const ran = this.last + sum(waiting);
     if (this.alone()) {
       // (the last state first: a value that goes up and down was the same twice)
-      if (waiting.length > 0 && is(ran)) return needs(never, [], maybe);
+      // (a small addition beside a large one: both may be near enough)
+      if (waiting.length > 0 && is(ran) && Math.abs(theirs - ran) <= Math.abs(theirs - this.last)) return needs(never, [], maybe);
       if (is(this.last)) return needs(waiting);
       for (let i = answered.length - 1; i >= 0; i--) if (is(answered[i].before)) return needs(answered.slice(i).concat(waiting));
     }

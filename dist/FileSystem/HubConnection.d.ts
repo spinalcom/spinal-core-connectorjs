@@ -459,6 +459,11 @@ export declare class HubConnection {
      * A model changed again since it was held was sent with that change, or waits with it (Held.waits).
      */
     private settle;
+    /**
+     * What the hub lacks of the numbers is added to them (settleAdds). Not when the program has several connections to this hub:
+     * each of them compares the models with the hub after a restart, and each one would add it. The whole value is put back then
+     */
+    private countsAdds;
     /** what the hub answered since (ms) in the dropped session may be lost */
     private maybeLostSince;
     /**
