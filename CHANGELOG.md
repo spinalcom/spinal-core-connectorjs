@@ -38,7 +38,9 @@
     `add()`), here and on the hub; an item whose push came at that moment stayed an empty object.
   - `request_late` is counted again from zero after a change is dropped, and after a request that proves to have run: the next change
     was dropped the first time.
+  - A value `set()` then refused by a 403, the program adds to it, then a new session: only what was added was kept (2 in place of 42).
   - A change refused by a 403 through two connections in turn was counted at each turn, and given up though the proxy let nothing pass.
+  Limit, as before: a load a proxy refuses each time (403) holds back what is changed after it, until it passes.
 - Test: `test/gatewayRefuses.test.js`, `test/requestLate.test.js`, `test/nodeRefused.test.js`, `test/graphNodeLate.test.js`, and two cases of `test/closeFaults.test.js`.
 
 ## Not released (opt/addfix-alpha)

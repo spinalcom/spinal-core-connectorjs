@@ -5922,7 +5922,8 @@ function forget(model) {
 function writeWhole(model) {
     if (kindOf(model) === 'items')
         model._merge_ops = null;
-    else if (typeof model._added === 'number')
+    // (an add() made before it leaves would take the place of it)
+    else if (typeof model.add === 'function')
         model._added = null;
     FileSystem_1.FileSystem._objects_to_send.set(model.model_id, model);
 }
