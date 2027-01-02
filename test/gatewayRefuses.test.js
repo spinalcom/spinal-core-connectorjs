@@ -181,7 +181,8 @@ describe('a gateway refuses for a while (403)', { skip: skip || skipBefore('4.2.
       proxy.rule = () => undefined;
       ahead += 31000;
       flush();
-      assert.ok(await rest(), 'sent');
+      // (a try on its way just then was refused still: the next one is 30 s later, on a clock that does not jump)
+      assert.ok(await rest(45000), 'sent');
       await has();
       assert.deepEqual(await read([side.v]), [more]);
       assert.deepEqual(lost, []);
@@ -214,7 +215,8 @@ describe('a gateway refuses for a while (403)', { skip: skip || skipBefore('4.2.
       proxy.rule = () => undefined;
       ahead += 31000;
       flush();
-      assert.ok(await rest(), 'sent');
+      // (a try on its way just then was refused still: the next one is 30 s later, on a clock that does not jump)
+      assert.ok(await rest(45000), 'sent');
       assert.deepEqual(await read([root.one]), [1]);
     } finally {
       other.close();
