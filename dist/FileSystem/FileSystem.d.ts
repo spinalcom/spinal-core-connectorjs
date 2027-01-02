@@ -69,6 +69,12 @@ export interface GraphHooks {
         info: Model | undefined;
         element: Model | undefined;
     }[];
+    /** the children these commands put in a relation, home: its id, or the node itself when it is a new one too */
+    links(ops: unknown[]): {
+        child: Model;
+        home: number | Model;
+        name: string;
+    }[];
     /** the nodes the hub had before these commands, whose links tell what it did of them */
     homes(ops: unknown[]): number[];
     /** the relations these commands put children in */

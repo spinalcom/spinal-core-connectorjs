@@ -1240,11 +1240,23 @@ export class HubConnection {
         const ids = new Map<Model, number>();
         const nodes = new Map<number, ReadNode>();
         const created = graph.created(attempt.registered);
+        const registered = placesOf(attempt.registered);
         for (let i = 0; i < created.length; i += READ_NODES) {
           const part = created.slice(i, i + READ_NODES);
           const told = await ask(session, `J ${NEVER_RAN} 0 ${part.map(({ staticId }) => encodeName(staticId)).join(',')} `);
           // (one the program has already is another node)
-          const found = part.map((_none, n) => (told?.found[n] || []).find((id) => FileSystem._models.get(id) === undefined) || 0);
+          const all = part.map((_none, n) => (told?.found[n] || []).filter((id) => FileSystem._models.get(id) === undefined));
+          if (!all.some((some) => some.length > 0)) continue;
+          const load = async (list: number[]): Promise<Read | undefined> => {
+            if (list.length === 0) return undefined;
+            const read = await ask(session, list.map((id) => `l ${NEVER_RAN} ${id} `).join(''));
+            read?.nodes.forEach((node, id) => nodes.set(id, node));
+            return read;
+          };
+          // (before anything else: a session is given the state of a model once)
+          const read = own ? undefined : await load(all.reduce((ids, some) => ids.concat(some), []));
+          const mine = await madeNodes(part, all, attempt, ids, (commands) => ask(session, commands), own ? undefined : nodes);
+          const found = part.map(({ node }) => mine.get(node) || 0);
           if (!found.some((id) => id > 0)) continue;
           if (own) {
             await idsInOrder(part.map(({ node }) => node), found, attempt.registered, ids, (commands) => ask(session, commands));
@@ -1253,20 +1265,13 @@ export class HubConnection {
             }
             continue;
           }
-          const load = async (list: number[]): Promise<Read | undefined> => {
-            if (list.length === 0) return undefined;
-            const read = await ask(session, list.map((id) => `l ${NEVER_RAN} ${id} `).join(''));
-            read?.nodes.forEach((node, id) => nodes.set(id, node));
-            return read;
-          };
-          const read = await load(found.filter((id) => id > 0));
-          const more = await load(part.filter(({ element }) => element !== undefined && attempt.registered.indexOf(element) >= 0).map((one) => nodes.get(found[part.indexOf(one)])?.element).filter((id) => id > 0));
+          const more = await load(part.filter(({ element }) => registered.has(element)).map(({ node }) => nodes.get(mine.get(node))?.element).filter((id) => id > 0));
           part.forEach(({ node, info, element }, n) => {
             const there = nodes.get(found[n]);
             if (there === undefined) return;
             ids.set(node, found[n]);
-            sameIds(info, there.info, read, attempt.registered, ids);
-            if (more !== undefined) sameIds(element, there.element, more, attempt.registered, ids);
+            sameIds(info, there.info, read, registered, ids);
+            if (more !== undefined) sameIds(element, there.element, more, registered, ids);
           });
         }
         if (own) {
@@ -5336,10 +5341,9 @@ function isBeingCreated(model: Model): boolean {
   return typeof sid === 'number' && (sid & 3) !== 0 && FileSystem._tmp_objects[sid] === model;
 }
 
-/** a model the hub gave an id */
 /** own, made by a request, is the model id of the hub, with what it holds: the ids of these */
-function sameIds(own: any, id: number, read: Read, registered: Model[], ids: Map<Model, number>, depth = 0): void {
-  if (own === undefined || !(id > 0) || ids.has(own) || registered.indexOf(own) < 0 || FileSystem._models.get(id) !== undefined || depth > 8) return;
+function sameIds(own: any, id: number, read: Read, registered: Map<Model, number>, ids: Map<Model, number>, depth = 0): void {
+  if (own === undefined || !(id > 0) || ids.has(own) || !registered.has(own) || FileSystem._models.get(id) !== undefined || depth > 8) return;
   const kind = kindOf(own);
   const items = kind === 'items' ? read.lists.get(id) || [] : [];
   // (a list changed since: made again)
@@ -5348,6 +5352,84 @@ function sameIds(own: any, id: number, read: Read, registered: Model[], ids: Map
   items.forEach((item, i) => sameIds(own[i], item, read, registered, ids, depth + 1));
   const attributes = kind === 'attributes' ? read.attributes.get(id) || {} : {};
   for (const name of Object.keys(attributes)) sameIds(own[name], attributes[name], read, registered, ids, depth + 1);
+}
+
+/** the place of each */
+function placesOf(models: Model[]): Map<Model, number> {
+  return new Map(models.map((model, i): [Model, number] => [model, i]));
+}
+
+/** own and what it holds of made */
+function familyIn(own: any, made: Map<Model, number>, family = new Set<any>()): any[] {
+  if (made.has(own) && !family.has(own)) {
+    family.add(own);
+    for (const child of childrenOf(own)) familyIn(child, made, family);
+  }
+  return Array.from(family);
+}
+
+/**
+ * Of the nodes the hub has with the static ids of these new ones (all), the one the request made. Another program may have a
+ * node with the same static id: taken, its texts were written over by the ones of here, and its links were the ones of both.
+ * The request's own is in the relation it was put in, with the same info under the id it was given (or changed here since).
+ * One it put nowhere, or of two there: the one with the same info, none when several have it
+ */
+async function madeNodes(created: { node: Model; info: Model | undefined }[], all: number[][], attempt: Unanswered, before: Map<Model, number>, ask: (commands: string) => Promise<Read | undefined>, nodes?: Map<number, ReadNode>): Promise<Map<Model, number>> {
+  const out = new Map<Model, number>();
+  const at = placesOf(attempt.registered);
+  let text = '';
+  const infos = new Map<number, number>();
+  const changed = new Set<Model>();
+  created.forEach(({ node, info }, n) => {
+    if (info === undefined || !at.has(info)) return;
+    const family = familyIn(info, at);
+    if (family.some((model) => FileSystem._objects_to_send.has(model.model_id))) changed.add(node);
+    const temporary = family.map((model) => model._server_id);
+    for (const id of all[n].slice(-20)) {
+      family.forEach((model) => (model._server_id = id + 4 * (at.get(model) - at.get(node))));
+      try {
+        const walk = new BranchWalk(Infinity);
+        text += `H ${NEVER_RAN} ${info._server_id} check,${info._server_id}:${hashHex(walk.hashOf(walk.walk(info)))} `;
+        infos.set(id, info._server_id);
+      } finally {
+        family.forEach((model, i) => (model._server_id = temporary[i]));
+      }
+    }
+  });
+  const same = text === '' ? undefined : (await ask(text))?.same;
+  const equal = (some: number[]): number => {
+    const these = some.filter((id) => same?.has(infos.get(id)));
+    return these.length === 1 ? these[0] : 0;
+  };
+  const byNode = new Map(created.map(({ node }, n): [Model, number[]] => [node, all[n]]));
+  let links = FileSystem._graph.links(attempt.nodeOps).filter(({ child }) => byNode.has(child));
+  const linked = new Set(links.map(({ child }) => child));
+  created.forEach(({ node }, n) => linked.has(node) || out.set(node, equal(all[n])));
+  // (a node in a new one: once that one is known)
+  for (;;) {
+    const ready: typeof links = [];
+    const later: typeof links = [];
+    for (const link of links) (typeof link.home === 'number' || out.get(link.home) > 0 || before.get(link.home) > 0 ? ready : later).push(link);
+    if (ready.length === 0) break;
+    links = later;
+    for (let i = 0; i < ready.length; i += READ_NODES) {
+      const part = ready.slice(i, i + READ_NODES).map(({ child, home, name }) => ({ child, home: typeof home === 'number' ? home : out.get(home) || before.get(home), name }));
+      // (the nodes that were read tell their parents, the session that made them is told the children only)
+      const key = (home: number, name: string): string => `${home} ${encodeName(name)}`;
+      const asked = nodes !== undefined ? [] : Array.from(new Set(part.map(({ home, name }) => key(home, name))));
+      const read = asked.length === 0 ? undefined : await ask(asked.map((one, n) => `M ${n + 1} ${one},0,100000,0 `).join(''));
+      const children = new Map<string, Set<number>>();
+      read?.nodes.forEach(({ relations }) => relations.forEach((relation) => children.set(asked[Number(relation.name) - 1], new Set(relation.children))));
+      for (const { child, home, name } of part) {
+        if (out.get(child) > 0) continue;
+        const there = byNode.get(child).filter((id) =>
+          nodes !== undefined ? nodes.get(id)?.parents.some((link) => link.id === home && link.relation === name) : children.get(key(home, name))?.has(id)
+        );
+        if (there.length > 0) out.set(child, there.length === 1 && changed.has(child) ? there[0] : equal(there));
+      }
+    }
+  }
+  return out;
 }
 
 /** the models a model with items or attributes holds */
@@ -5363,24 +5445,27 @@ function childrenOf(model: any): Model[] {
  */
 async function idsInOrder(nodes: Model[], found: number[], registered: Model[], ids: Map<Model, number>, ask: (commands: string) => Promise<Read | undefined>): Promise<void> {
   const sure = new Map<number, number>();
+  const places = placesOf(registered);
+  const given = new Map(nodes.map((node, n): [Model, number] => [node, found[n]]));
   const wanted = new Set<Model>();
   const take = (model: Model, depth = 0): void => {
-    if (model === undefined || wanted.has(model) || registered.indexOf(model) < 0 || depth > 8) return;
+    if (model === undefined || wanted.has(model) || !places.has(model) || depth > 8) return;
     wanted.add(model);
     for (const child of childrenOf(model)) take(child, depth + 1);
   };
   nodes.forEach((node, n) => {
-    if (found[n] > 0) sure.set(registered.indexOf(node), found[n]);
+    if (found[n] > 0) sure.set(places.get(node), found[n]);
   });
   for (const { node, info, element } of FileSystem._graph.created(nodes)) {
-    if (!(found[nodes.indexOf(node)] > 0)) continue;
+    if (!(given.get(node) > 0)) continue;
     wanted.add(node);
     take(info);
     take(element);
   }
   const starts = Array.from(sure.keys()).sort((a, b) => a - b);
+  let from = starts[0];
   const expected = registered.map((_none, i) => {
-    const from = starts.filter((at) => at <= i).pop() ?? starts[0];
+    if (sure.has(i)) from = i;
     return sure.get(from) + 4 * (i - from);
   });
   const temporary = registered.map((model) => model._server_id);
@@ -5389,7 +5474,7 @@ async function idsInOrder(nodes: Model[], found: number[], registered: Model[], 
   try {
     const walk = new BranchWalk(Infinity);
     for (const model of Array.from(wanted)) {
-      if (nodes.indexOf(model) >= 0) continue;
+      if (given.has(model)) continue;
       text += `H ${NEVER_RAN} ${model._server_id} check,${model._server_id}:${hashHex(walk.hashOf(walk.walk(model)))} `;
     }
   } finally {
@@ -5433,6 +5518,7 @@ function textAfter(text: string, ran: RanNodes | undefined): string {
   return out;
 }
 
+/** a model the hub gave an id */
 function isOnHub(model: Model): boolean {
   const sid = model._server_id;
   return typeof sid === 'number' && FileSystem._models.get(sid) === model;

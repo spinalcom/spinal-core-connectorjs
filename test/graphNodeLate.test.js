@@ -33,6 +33,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { spawnSync } = require('child_process');
 const { spinalCore, FileSystem, Model } = require('..');
 const { GraphNode } = require('../graph');
 const { Hub, skip, skipBefore, sleep, until, freePort } = require('./realHub');
@@ -109,9 +110,47 @@ describe('the nodes a request made are the ones of the program, its answer lost'
             process.stdout.write('@@' + JSON.stringify({ more: more.length, name: child.info.name.get(), kids: (await child.loadChildren('has')).nodes.map((one) => one.info.id.get()) }));
             process.exit(0);
           });`;
-        const { stdout } = require('child_process').spawnSync(process.execPath, ['-e', script], { cwd: path.join(__dirname, '..'), env: { ...process.env, HUB: `http://168:${hub.password}@127.0.0.1:${hub.port}/` }, encoding: 'utf8', timeout: 20000 });
+        const { stdout } = spawnSync(process.execPath, ['-e', script], { cwd: path.join(__dirname, '..'), env: { ...process.env, HUB: `http://168:${hub.password}@127.0.0.1:${hub.port}/` }, encoding: 'utf8', timeout: 20000 });
 
         assert.deepEqual(JSON.parse(stdout.split('@@')[1]), { more: 0, name: 'renamed', kids: what.startsWith('new nodes') ? [`k${made}`, `next${made}`] : [`next${made}`] });
+      });
+    }
+  }
+
+  // another program has a node with the same static id, in another relation: taken for the one of here, its name was written over
+  for (const how of ['credentials', 'no credentials']) {
+    for (const ran of [true, false]) {
+      it(`request_late, ${ran ? 'it had run' : 'it had not run'}, ${how}: the node of another program with the same static id stays its own`, async () => {
+        await open(how === 'no credentials');
+        const program = (code) => {
+          const script = `const { spinalCore } = require('.'); const { GraphNode } = require('./graph');
+            spinalCore.load(spinalCore.connect(process.env.HUB), '/other${made}', async (other) => { ${code} });`;
+          const { stdout } = spawnSync(process.execPath, ['-e', script], { cwd: path.join(__dirname, '..'), env: { ...process.env, HUB: `http://168:${hub.password}@127.0.0.1:${hub.port}/` }, encoding: 'utf8', timeout: 20000 });
+          return JSON.parse(stdout.split('@@')[1]);
+        };
+        const theirs = program(`const n = new GraphNode({ id: 'twin${made}', name: 'theirs' }); await other.addChildren('has', [n]);
+          setTimeout(() => { process.stdout.write('@@' + n._server_id); process.exit(0); }, 700);`);
+        let number;
+        proxy.rule = (one) => {
+          if (one.method !== 'POST' || !one.number || (number !== undefined && one.number !== number)) return undefined;
+          const first = number === undefined;
+          number = one.number;
+          return first && ran ? 'cut' : LATE;
+        };
+        const mine = new GraphNode({ id: `twin${made}`, name: 'mine' });
+        await top.addChildren('has', [mine]);
+        assert.ok(await rest());
+        proxy.rule = () => undefined;
+        mine.info.name.set('renamed');
+        await mine.addChildren('has', [node(`next${made}`)]);
+        assert.ok(await rest());
+        await sleep(600);
+        assert.notEqual(mine._server_id, theirs);
+        assert.match(await hub.change(`l 1 ${mine.info.name._server_id} `), /renamed/);
+        assert.deepEqual((await top.loadChildren('has')).nodes.map((one) => one._server_id), [mine._server_id]);
+        const seen = program(`const [n, ...more] = (await other.loadChildren('has')).nodes;
+          process.stdout.write('@@' + JSON.stringify([n._server_id, n.info.name.get(), more.length, (await n.loadChildren('has')).total])); process.exit(0);`);
+        assert.deepEqual(seen, [theirs, 'theirs', 0, 0]);
       });
     }
   }

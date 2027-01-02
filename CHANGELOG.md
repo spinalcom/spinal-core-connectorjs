@@ -32,6 +32,7 @@
   - A node made in a graph whose request ran and whose answer was lost (a new session, `request_late`, a restart, a connection closed)
     was made again and refused by the hub: the promise rejected, and the program went on with a node that is not the one of the graph, its
     next changes answered "made" and seen by nobody. The hub is asked first what ran: the promise resolves, the node is the one there.
+    A node of another program with the same static id is never taken for it.
   - Two requests in a row without an answer, or a hub that restarted in between: an item pushed could be there twice. What each
     request took is kept until the lists come back.
   - Without credentials, while what a request left is compared: a push of another program replaced the changes of this one (items,

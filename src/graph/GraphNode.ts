@@ -3285,6 +3285,16 @@ const hooks: GraphHooks = {
     return out;
   },
 
+  links(ops): { child: Model; home: number | Model; name: string }[] {
+    const out = [];
+    for (const { home, cmd } of ops as Op[]) {
+      if (cmd.kind !== 'a') continue;
+      const id = idNow(home);
+      for (const child of cmd.refs) if (typeof child !== 'number') out.push({ child, home: isReal(id) ? id : home, name: cmd.relation });
+    }
+    return out;
+  },
+
   homes(ops): number[] {
     return Array.from(new Set((ops as Op[]).map(({ home }) => idNow(home)).filter(isReal)));
   },
