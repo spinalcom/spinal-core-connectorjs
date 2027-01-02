@@ -7,21 +7,29 @@
   way. Refused again, it was taken for a change of the connection still open, and tried every 30 s, each time with one more
   session on the hub. It is given up as the others, with one line `LOST`, and the program takes the state of the hub back.
   A change given up is no longer sent again by the answer of a load that was on its way.
-- **The connection that stays open gives up too**: a change refused alone by a 403 ten times, 30 s apart (about 5 min), is given
-  up, with one line `LOST`. Before: tried as long as the program ran. A proxy that refuses for less than that loses nothing.
-  Refused as too large (413), or without an answer: kept as before.
+- **The connection that stays open gives up too, when the hub takes its other changes**: a change refused alone by a 403 ten
+  times, 30 s apart (5 min or more), another change taken between two of them, is given up with one line `LOST`. Before: tried as
+  long as the program ran. A proxy that refuses everything, or every change, loses nothing however long it does: nothing tells
+  then that it is this change, it waits. Refused as too large (413), or without an answer: kept as before.
+- **A proxy that refuses what changes something (403) and lets the rest pass**: no new session at each try any more (20 s of it
+  was about 1,700 requests and 400 sessions). After a few refusals in a row one request is tried for all, every 30 s.
+- **A value refused for longer than `replay_window`, set again, then a new session**: the old value of the hub was taken for a
+  change of another program and replaced the one of here, without a word. What did not leave yet is no longer forgotten.
+- **An `add()` made while the one before waits for the state of the hub, that cannot be read**: the one before was lost.
 - **A change of a graph node a proxy refuses (401, 403)** was sent again about 80 times a second, for ever, and no other change of the
-  program was saved. It is tried about 30 s, then given up with one line `LOST`: its promise rejects (`dropped`), the nodes are
-  asked to the hub, and the rest goes on.
+  program was saved. It leaves alone, and is given up as the other changes are, when others pass: one line `LOST`, its promise
+  rejects (`dropped`), the nodes are asked to the hub. The changes of the same nodes wait for it, the rest goes on.
 - **500 with `X-Spinal-Error: request_late`** (hubs to come: a numbered request that comes after a later one of its session is not
   run). Received for a request still waited for, that request was dropped with a line in the log; a pushed item was lost or left
   a hole in the list (beta). Now a new session reads everything again: what ran is not made twice, what did not run is made,
   the loads are asked again. A session given to the program (no credentials) is kept, its changes are compared with the
   hub. At most 3 times in a row, then the request is dropped as before.
-  Limit: a value another program changed since keeps the value of the other one.
+  Limit: a value another program changed since keeps the value of the other one. Limit, as after any lost answer and a new
+  session: a **new** node whose `addChildren` had run is made again, the hub refuses it (`refused`, status 1), and the node object
+  of the program is no longer the one in the graph: what is changed in it is seen by nobody. Load the children again.
 - **An item pushed, its request run but its answer lost, then a new session: twice in the list** with the hubs from 4.6.15 on
   (`list-delta`). It is recognised now, as with the other hubs.
-- Test: `test/requestLate.test.js`, `test/nodeRefused.test.js`, and two cases of `test/closeFaults.test.js`.
+- Test: `test/gatewayRefuses.test.js`, `test/requestLate.test.js`, `test/nodeRefused.test.js`, and two cases of `test/closeFaults.test.js`.
 
 ## Not released (opt/addfix-alpha)
 

@@ -81,6 +81,13 @@ export declare class HubConnection {
     private refusedAtOnce;
     /** sessions left in a row because the hub said request_late of a request still waited for (onLate) */
     private lateSessions;
+    private lateAt;
+    /** the requests with changes the hub took through this connection */
+    private changesTaken;
+    /** those a proxy refused in a row (403), none taken meanwhile; fresh: the ones that carried changes just made */
+    private refusedInRow;
+    /** nothing that changes passes: the changes just made are not tried before this date, those refused are (leftTurn) */
+    private static freshAt;
     /** the wait after the last refusal of the credentials (0: none since the last session opened) */
     private loginDelay;
     private retryAt;
@@ -365,6 +372,14 @@ export declare class HubConnection {
      * poll and is kept aside; without one, what a closed connection left is given up: written, it could go over a newer one
      */
     private readHeld;
+    /**
+     * The request a proxy refused (403) changes the links of nodes: they leave in requests of their own, half of them at a
+     * time (the result), down to the one that is refused. That one is tried every KEPT_WAIT, and given up as the other
+     * changes: its promise rejects, its nodes are asked to the hub. What touches the same nodes waits after it
+     */
+    private nodesRefused;
+    /** the changes of nodes a proxy refused wait for their turn (leftTurn) */
+    private nodesWait;
     /** the changes of a request that was left, to be compared with the state of the hub, or written again */
     private takeChanges;
     /** what another connection left, or a 403 refuses for good, cannot be sent: said once, the program takes the state of the hub back */
@@ -378,6 +393,16 @@ export declare class HubConnection {
         tries: number;
         has: (model: Model) => boolean;
     } | undefined;
+    /** a change left alone and was refused (403): counted when another one was taken since the time before, see Refusals */
+    private refusedAlone;
+    /** the proxy refuses every change, as far as is known */
+    private allRefused;
+    /** a request with changes was refused by a 403, the hub knows the session: when none passes, they are tried slowly, one for all */
+    private changeRefused;
+    /** the hub took a request with changes */
+    private changeTaken;
+    /** changes pass again, or may: those refused while all of them were are tried now */
+    private changesPass;
     /** what a closed connection knew of the models in memory: their states before the last changes, what waits for the hub */
     private takeOver;
     /** the models in memory are all of this hub: they can be loaded back through this connection */
@@ -550,11 +575,12 @@ export declare class HubConnection {
      */
     private onLate;
     /**
-     * The request refused in a new session too (401, 403) changes the links of nodes: these cannot leave in parts. It is tried
-     * again in the same session, about 30 s, then these changes are given up (their promises reject, the nodes are asked to the
-     * hub) and the rest of it goes on. Given back to the graph at each try, they left again at once, for ever, and nothing else did
+     * A numbered request answered 403 (the hub says 401 of a session, a proxy says this one): the hub is asked whether it knows
+     * the session. Not known, or a 403 again: nothing tells that it is this request, a new session is opened as soon as one
+     * can be, and it goes again as it was. Known: what it changes leaves in requests of its own from now on, in the same
+     * session, cut in two down to the change that is refused; a request that changes nothing is tried again, slower and slower
      */
-    private nodesRefused;
+    private onForbidden;
     /** the batch waits in front of what is queued */
     private keepUnanswered;
     /**

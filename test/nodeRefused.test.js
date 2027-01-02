@@ -22,8 +22,9 @@
  * <http://resources.spinalcom.com/licenses.pdf>.
  */
 
-// A proxy refuses (403) the requests that change the children of a graph node: for some seconds, nothing is lost; for ever,
-// the change is given up, said once, and what else the program changes is saved. Runs the built dist, a hub 4.7.0 or later.
+// A proxy refuses (403) the requests that change the children of a graph node: for some seconds, nothing is lost; for ever
+// while other changes pass, the change is given up after 10 tries, 30 s apart, said once, and what else the program changes
+// is saved; for ever and nothing else passes, it waits. Runs the built dist, a hub 4.7.0 or later.
 //
 //   SPINALHUB_BIN=/path/to/spinalhub npm test
 
@@ -68,26 +69,52 @@ describe('a proxy refuses a change of a graph node', { skip: skipBefore('4.7.0')
     assert.equal(await saved(), '1');
   });
 
-  it('for ever: about 30 s, then given up and said once, the other changes are saved', async () => {
-    const from = proxy.posts.length;
-    const lost = [];
-    const { error } = console;
-    console.error = (...text) => (/LOST/.test(text[0]) ? lost.push(text[0]) : 0, error(...text));
-    try {
-      proxy.rule = ({ method, text }) => (method === 'POST' && text.includes('hasPOISON') ? { status: 403 } : undefined);
-      const told = root.addChildren('hasPOISON', [new GraphNode({ id: 'two', name: 'two' })]).then(() => 'made', (reason) => reason.code);
-      await sleep(300);
-      side.v.set(5);
-      assert.equal(await Promise.race([told, sleep(60000).then(() => 'still waits')]), 'dropped');
-      assert.ok(await until(() => !FileSystem.hasPendingChanges(), 10000));
-      const tries = proxy.posts.slice(from).filter(({ text }) => text.includes('hasPOISON')).length;
-      assert.ok(tries <= 10, `${tries} tries`);
-      assert.equal(await saved(), '5');
-      assert.equal(lost.length, 1, lost.join('\n'));
-      // (and the next change of that node goes)
-      await root.addChildren('hasFIRST', [new GraphNode({ id: 'three', name: 'three' })]);
-    } finally {
-      console.error = error;
-    }
-  });
+  for (const others of [true, false]) {
+    it(`for ever, ${others ? 'the others pass: given up after 10 tries, said once, the other changes are saved' : 'nothing else is changed: it waits, and is made once it passes'}`, async () => {
+      const from = proxy.posts.length;
+      const relation = others ? 'hasPOISON' : 'hasPOISONtoo';
+      const lost = [];
+      const { error } = console;
+      const { now } = Date;
+      let ahead = 0;
+      let code;
+      console.error = (...text) => (/LOST/.test(text[0]) ? lost.push(text[0]) : 0, error(...text));
+      try {
+        Date.now = () => now() + ahead;
+        proxy.rule = ({ method, text }) => (method === 'POST' && text.includes(relation) ? { status: 403 } : undefined);
+        const told = root.addChildren(relation, [new GraphNode({ id: relation, name: 'two' })]).then(() => 'made', (reason) => reason.code).then((how) => (code = how));
+        let v = 10;
+        // (every 30 s: the clock goes on by itself)
+        for (let i = 0; i < 20 && code === undefined; i++) {
+          if (others) side.v.set(++v);
+          await sleep(300);
+          await until(() => !conn._hub.sending, 1000);
+          ahead += 31000;
+          FileSystem._send_data_to_hub_debounced.flush();
+          await sleep(150);
+        }
+        const tries = proxy.posts.slice(from).filter(({ text }) => text.includes(relation)).length;
+        if (!others) {
+          assert.equal(code, undefined);
+          assert.deepEqual(lost, []);
+          proxy.rule = () => undefined;
+          ahead += 31000;
+          FileSystem._send_data_to_hub_debounced.flush();
+          assert.equal(await Promise.race([told, sleep(20000).then(() => 'still waits')]), 'made');
+          assert.equal((await root.loadChildren(relation)).total, 1);
+          return;
+        }
+        assert.equal(code, 'dropped');
+        assert.ok(tries >= 10 && tries <= 14, `${tries} tries`);
+        assert.ok(await until(() => !FileSystem.hasPendingChanges(), 10000));
+        assert.equal(await saved(), String(v));
+        assert.equal(lost.length, 1, lost.join('\n'));
+        // (and the next change of that node goes)
+        await root.addChildren('hasFIRST', [new GraphNode({ id: 'three', name: 'three' })]);
+      } finally {
+        Date.now = now;
+        console.error = error;
+      }
+    });
+  }
 });

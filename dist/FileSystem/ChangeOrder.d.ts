@@ -42,6 +42,8 @@ export declare class ChangeOrder {
      * keeps each aside again, for a hub that cannot be asked
      */
     notAnswered(taken: Model[]): Map<Model, () => void>;
+    /** a push waits for this model */
+    keepsAside(model: Model): boolean;
     /** the answer to a POST: the number of a change of this client */
     changeAnswered(id: number, order: number, model?: Model): void;
     /** a local change the hub has not answered yet: still queued, or in the request in flight */

@@ -127,9 +127,19 @@ export interface GraphHooks {
   /**
    * another hub of the pair took over: it has the changes made (never answered), it does not have the ones lost
    * (answered or not), which are made again; again: the models it does not have either, created again, with the
-   * server id each had (0: none)
+   * server id each had (0: none). refused: a proxy refused the lost ones, they leave in requests of their own, so many
+   * at most, not before a date (parked)
    */
-  moved(fs: FileSystem, made: unknown[], lost: unknown[], again: Map<Model, number>): void;
+  moved(fs: FileSystem, made: unknown[], lost: unknown[], again: Map<Model, number>, refused?: { at: number; most: number; alone?: boolean }): void;
+  /** the ones of these commands that are changes of their own: not the info written with a new node (not on the hub anymore) */
+  asked(ops: unknown[]): unknown[];
+  /** stands in the changed models for these, and when the first of them may leave (a date, Infinity: none) */
+  parked: Model;
+  parkedAt(): number;
+  /** they wait until at least then; 0: they may leave now */
+  parkedWait(at: number): void;
+  /** some passed: twice as many at a time, but for those refused alone */
+  parkedMore(): void;
   /** the connection asked the hub again (Z) for the model id, that did not come: one more whole node to come */
   askedAgain(fs: FileSystem, id: number): void;
 }

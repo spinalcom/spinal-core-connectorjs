@@ -166,6 +166,11 @@ interface Op {
     verify?: boolean;
     seq: number;
     late?: boolean;
+    park?: {
+        at: number;
+        most: number;
+        alone?: boolean;
+    };
 }
 interface Effect {
     op: Op;
@@ -488,6 +493,7 @@ export declare const graph: {
     _internals: {
         hooks: GraphHooks;
         queue: Fifo<Op>;
+        parked: Fifo<Op>;
         flying: Fifo<Op>;
         watch: Map<HubNode, number>;
         sentinel: NodeQueue;

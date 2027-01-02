@@ -174,6 +174,10 @@ class ChangeOrder {
         }
         return back;
     }
+    /** a push waits for this model */
+    keepsAside(model) {
+        return model._server_id != null && this.held.has(model._server_id);
+    }
     /** the answer to a POST: the number of a change of this client */
     changeAnswered(id, order, model) {
         const known = this.answeredOrder(id);

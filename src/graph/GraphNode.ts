@@ -196,6 +196,9 @@ interface Op {
   // written after changes made after it (it waited for its node to be put in the graph): the nodes it changed are
   // asked once the hub answered
   late?: boolean;
+  // a proxy refused a request with it: it leaves with so many others like it at most, not before a date (see parked)
+  // alone: refused on its own already
+  park?: { at: number; most: number; alone?: boolean };
 }
 
 // what a command does to one node the program holds
@@ -338,6 +341,11 @@ let flatTimer: ReturnType<typeof setTimeout> | undefined;
 const flatKeep = (): number => Math.max(10000, 3 * nodeWait);
 // the changes made on nodes the hub knows, in the order made, to write in the next request
 const queue = new Fifo<Op>();
+/**
+ * the changes a proxy refuses (403), in the order made: they leave in requests of their own (parkedSentinel), and a change
+ * of a node they touch waits in the queue after them. The others go on
+ */
+const parked = new Fifo<Op>();
 // written, not answered yet, in the order written
 const flying = new Fifo<Op>();
 // the nodes waiting for the hub: since when
@@ -1509,6 +1517,32 @@ function writeOp(out: IFsData, made: Op): boolean {
   return true;
 }
 
+/** what a change touches: a node the hub knows by its id */
+function touched(made: Op): (number | HubNode | Model)[] {
+  const refs: Ref[] = [made.home, ...(made.cmd.refs || [])];
+  if (made.cmd.ref) refs.push(made.cmd.ref);
+  for (const effect of made.effects) refs.push(effect.node);
+  return refs.map((ref) => (typeof ref !== 'number' && isReal(ref._server_id) ? ref._server_id : ref));
+}
+
+/** goes over the parked changes that may leave, and with queued over the ones of the queue: these touch no node of one that stays. visit: false, it stays */
+function eachFree(queued: boolean, visit: (made: Op) => boolean): void {
+  const stays = new Set<unknown>();
+  const look = (made: Op, may: boolean): void => {
+    const nodes = touched(made);
+    if (!may || nodes.some((node) => stays.has(node)) || !visit(made)) for (const node of nodes) stays.add(node);
+  };
+  parked.forEach((made) => look(made, !queued));
+  if (queued) queue.forEach((made) => look(made, true));
+}
+
+/** when a parked change may leave (a date), Infinity: none waits */
+function parkedAt(): number {
+  let at = Infinity;
+  eachFree(false, (made) => ((at = Math.min(at, made.park.at)), false));
+  return at;
+}
+
 /** stands in the changed models of the connector for the changes of nodes waiting: written with the next request */
 class NodeQueue extends Model {
   public static _constructorName: string = 'GraphNodeQueue';
@@ -1517,6 +1551,7 @@ class NodeQueue extends Model {
       for (let made = queue.shift(); made !== undefined; made = queue.shift()) fail(made, unsupported());
       return;
     }
+    if (parked.length > 0) return writeFree(out, true);
     while (queue.length > 0) {
       if (out.budget !== undefined && FileSystem._written_size(out) >= out.budget) {
         out.later.push(this);
@@ -1542,6 +1577,62 @@ class NodeQueue extends Model {
   }
 }
 const sentinel = new NodeQueue();
+
+/** the same for the parked changes: in requests of their own (HubConnection, apart) */
+class ParkedQueue extends Model {
+  public static _constructorName: string = 'GraphNodeParked';
+  public _get_fs_data(out: IFsData): void {
+    if (out.graph === undefined) {
+      for (let made = parked.shift(); made !== undefined; made = parked.shift()) fail(made, unsupported());
+      return;
+    }
+    writeFree(out, false);
+    if (parked.length > 0) out.later.push(this);
+  }
+}
+const parkedSentinel = new ParkedQueue();
+
+/** writes the changes of the queue no parked one holds back, or (queued false) the parked ones whose turn it is */
+function writeFree(out: IFsData, queued: boolean): void {
+  const now = Date.now();
+  const from = queued ? queue : parked;
+  const gone: Op[] = [];
+  let most = Infinity;
+  let full = false;
+  let failed: unknown;
+  eachFree(queued, (made) => {
+    if (full || failed !== undefined || gone.length >= most) return false;
+    if (!queued) {
+      most = Math.min(most, made.park.most);
+      if (made.park.at > now || gone.length >= most) return false;
+    }
+    if (out.budget !== undefined && FileSystem._written_size(out) >= out.budget) return !(full = true);
+    try {
+      if (!writeOp(out, made)) return !(full = true);
+    } catch (error) {
+      failed = error;
+      fail(made, error);
+    }
+    gone.push(made);
+    // (changes made after it left before it)
+    if (!queued) made.late = true;
+    return true;
+  });
+  for (const made of gone) from.remove(made);
+  if (failed !== undefined) {
+    if (queue.length + parked.length > 0) setTimeout(() => (kick(), park()), 0);
+    throw failed;
+  }
+  // (and what these held back, once they are answered)
+  if (queued ? full : gone.length > 0 && queue.length > 0) out.later.push(sentinel);
+}
+
+/** the parked changes wait for their turn */
+function park(): void {
+  if (parked.length > 0) FileSystem._objects_to_send.set(parkedSentinel.model_id, parkedSentinel);
+  // (what they held back)
+  if (queue.length > 0) FileSystem._objects_to_send.set(sentinel.model_id, sentinel);
+}
 
 /** a request leaves soon with what waits (after the current task of the program, as for what it asks) */
 function kick(model: Model = sentinel): void {
@@ -1604,6 +1695,7 @@ function eachNode(fn: (node: HubNode) => void): void {
     if (made.cmd.refs !== undefined) for (const ref of made.cmd.refs) fresh(ref);
   };
   queue.forEach(waiting);
+  parked.forEach(waiting);
   flying.forEach(waiting);
 }
 
@@ -3160,11 +3252,34 @@ const hooks: GraphHooks = {
     });
   },
 
-  moved(fs, made, lost, again): void {
+  moved(fs, made, lost, again, refused): void {
     fromHub(() => {
+      const waiting = parked.items.slice(parked.head);
+      while (parked.length > 0) parked.shift();
+      if (waiting.length > 0) queue.unshift(waiting);
       for (const op of made as Op[]) madeBefore(op);
+      if (refused !== undefined) for (const op of lost as Op[]) op.park = refused;
       madeAgain(lost as Op[], again);
+      // (those a proxy refused, now or before)
+      const aside = queue.items.slice(queue.head).filter((op) => op.park !== undefined);
+      if (aside.length === 0) return;
+      for (const op of aside) queue.remove(op);
+      parked.unshift(aside.sort((a, b) => a.seq - b.seq));
+      park();
     });
+  },
+
+  asked(ops): unknown[] {
+    return (ops as Op[]).filter(({ home, cmd, resolve }) => !(cmd.kind === 'i' && resolve === null && home instanceof HubNode && home._server_id == null));
+  },
+
+  parked: parkedSentinel,
+  parkedAt,
+  parkedWait(at): void {
+    parked.forEach((op) => (op.park = { ...op.park, at: at > 0 ? Math.max(op.park.at, at) : 0 }));
+  },
+  parkedMore(): void {
+    parked.forEach((op) => op.park.alone || (op.park = { ...op.park, most: op.park.most * 2 }));
   },
 };
 
@@ -3302,6 +3417,7 @@ export const graph = {
   _internals: {
     hooks,
     queue,
+    parked,
     flying,
     watch,
     sentinel,
@@ -3368,7 +3484,7 @@ export const nodeInternals = {
   /** no change of links is waiting to leave nor waiting for its answer (those of a node the hub does not have yet,
    * and that nothing sent names, wait with the node: they are not counted) */
   idle(): boolean {
-    return queue.length === 0 && flying.length === 0;
+    return queue.length === 0 && parked.length === 0 && flying.length === 0;
   },
   onNode: undefined as ((node: HubNode) => void) | undefined,
 };
