@@ -2345,7 +2345,8 @@ export class HubConnection {
     // (a 400 of a proxy on the way of this one: the way of another one is tried before the changes are dropped, stepBack)
     if (kind === 'malformed' && headerOf(error.response, 'powerby') === undefined && !opening && !this.unnumbered() && this.successor() !== undefined) kind = 'http';
     const late = !opening && isRequestLate(error);
-    if (late && Math.max(this.lateSessions, attempt.late || 0) < LATE_TRIES) kind = 'http';
+    const reads = late && Math.max(this.lateSessions, attempt.late || 0) < LATE_TRIES;
+    if (reads) kind = 'http';
     // a request with a number goes again as it was to the same hub, which knows it; one with a receipt too, or it is
     // dropped once another one took over (recover). Its text would write whole the lists and the values it changed by a
     // push or an add(), over what the other programs did in them since
@@ -2417,7 +2418,7 @@ export class HubConnection {
       this.keepUnanswered(attempt);
       return this.giveUp(4);
     }
-    if (late && kind === 'http' && this.onLate(attempt)) return;
+    if (reads && this.onLate(attempt)) return;
     if (late) kind = 'hub_error';
     if (kind === 'malformed' || kind === 'hub_error') {
       // the hub answers but will never take this batch : sent again and again, it blocked every change after
@@ -2442,6 +2443,7 @@ export class HubConnection {
     if (!this.unnumbered() && carriesChanges(attempt) && (kind === 'too_large' || attempt.rejected > 1 || (kind === 'rejected' && error.response.status === 403))) {
       for (const model of attempt.taken) if (!apart.has(model)) apart.set(model, { tries: 0, at: 0, most: Infinity, by: this });
       if (attempt.rejected > 1) {
+        if (this.nodesRefused(attempt, error)) return;
         attempt.left = 0;
         attempt.refused = { kind: 'refused', error };
         const left: Left = { by: this, attempt, asking: false };
@@ -2539,7 +2541,27 @@ export class HubConnection {
     const left: Left = { by: this, attempt, asking: false };
     lefts.add(left);
     this.decided(left, 'unknown');
+    this.onHubAnswered();
     return true;
+  }
+
+  /**
+   * The request refused in a new session too (401, 403) changes the links of nodes: these cannot leave in parts. It is tried
+   * again in the same session, about 30 s, then these changes are given up (their promises reject, the nodes are asked to the
+   * hub) and the rest of it goes on. Given back to the graph at each try, they left again at once, for ever, and nothing else did
+   */
+  private nodesRefused(attempt: Unanswered, error: any): boolean {
+    if ((attempt.nodeOps || []).length === 0) return false;
+    if (attempt.rejected <= APART_TRIES) {
+      this.noteFailure(error, 'the hub, or a proxy, refuses a request that changes nodes of a graph');
+      attempt.notBefore = steadyNow() + Math.min(APART_WAIT, 250 * 2 ** attempt.rejected);
+      this.keepUnanswered(attempt);
+      FileSystem._send_data_to_hub_debounced();
+      return true;
+    }
+    console.error(`[hub] ${this.hubUrl}: ${attempt.nodeOps.length} changes of the nodes of a graph are LOST, the hub did not take them (${describe(error)}, ${attempt.rejected} times)`);
+    this.nodesDropped(attempt);
+    return false;
   }
 
   /** the batch waits in front of what is queued */

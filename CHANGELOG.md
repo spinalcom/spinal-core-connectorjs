@@ -10,6 +10,9 @@
 - **The connection that stays open gives up too**: a change refused alone by a 403 ten times, 30 s apart (about 5 min), is given
   up, with one line `LOST`. Before: tried as long as the program ran. A proxy that refuses for less than that loses nothing.
   Refused as too large (413), or without an answer: kept as before.
+- **A change of a graph node a proxy refuses (401, 403)** was sent again about 80 times a second, for ever, and no other change of the
+  program was saved. It is tried about 30 s, then given up with one line `LOST`: its promise rejects (`dropped`), the nodes are
+  asked to the hub, and the rest goes on.
 - **500 with `X-Spinal-Error: request_late`** (hubs to come: a numbered request that comes after a later one of its session is not
   run). Received for a request still waited for, that request was dropped with a line in the log; a pushed item was lost or left
   a hole in the list (beta). Now a new session reads everything again: what ran is not made twice, what did not run is made,
@@ -18,7 +21,7 @@
   Limit: a value another program changed since keeps the value of the other one.
 - **An item pushed, its request run but its answer lost, then a new session: twice in the list** with the hubs from 4.6.15 on
   (`list-delta`). It is recognised now, as with the other hubs.
-- Test: `test/requestLate.test.js`, and two cases of `test/closeFaults.test.js`.
+- Test: `test/requestLate.test.js`, `test/nodeRefused.test.js`, and two cases of `test/closeFaults.test.js`.
 
 ## Not released (opt/addfix-alpha)
 

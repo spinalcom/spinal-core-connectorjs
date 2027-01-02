@@ -549,6 +549,12 @@ export declare class HubConnection {
      * session, what it changed is compared with what the hub sends. false: neither can be done
      */
     private onLate;
+    /**
+     * The request refused in a new session too (401, 403) changes the links of nodes: these cannot leave in parts. It is tried
+     * again in the same session, about 30 s, then these changes are given up (their promises reject, the nodes are asked to the
+     * hub) and the rest of it goes on. Given back to the graph at each try, they left again at once, for ever, and nothing else did
+     */
+    private nodesRefused;
     /** the batch waits in front of what is queued */
     private keepUnanswered;
     /**

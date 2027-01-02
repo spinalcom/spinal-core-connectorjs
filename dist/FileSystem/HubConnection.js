@@ -2332,7 +2332,8 @@ class HubConnection {
         if (kind === 'malformed' && (0, HubList_1.headerOf)(error.response, 'powerby') === undefined && !opening && !this.unnumbered() && this.successor() !== undefined)
             kind = 'http';
         const late = !opening && isRequestLate(error);
-        if (late && Math.max(this.lateSessions, attempt.late || 0) < LATE_TRIES)
+        const reads = late && Math.max(this.lateSessions, attempt.late || 0) < LATE_TRIES;
+        if (reads)
             kind = 'http';
         // a request with a number goes again as it was to the same hub, which knows it; one with a receipt too, or it is
         // dropped once another one took over (recover). Its text would write whole the lists and the values it changed by a
@@ -2413,7 +2414,7 @@ class HubConnection {
             this.keepUnanswered(attempt);
             return this.giveUp(4);
         }
-        if (late && kind === 'http' && this.onLate(attempt))
+        if (reads && this.onLate(attempt))
             return;
         if (late)
             kind = 'hub_error';
@@ -2445,6 +2446,8 @@ class HubConnection {
                 if (!apart.has(model))
                     apart.set(model, { tries: 0, at: 0, most: Infinity, by: this });
             if (attempt.rejected > 1) {
+                if (this.nodesRefused(attempt, error))
+                    return;
                 attempt.left = 0;
                 attempt.refused = { kind: 'refused', error };
                 const left = { by: this, attempt, asking: false };
@@ -2543,7 +2546,27 @@ class HubConnection {
         const left = { by: this, attempt, asking: false };
         lefts.add(left);
         this.decided(left, 'unknown');
+        this.onHubAnswered();
         return true;
+    }
+    /**
+     * The request refused in a new session too (401, 403) changes the links of nodes: these cannot leave in parts. It is tried
+     * again in the same session, about 30 s, then these changes are given up (their promises reject, the nodes are asked to the
+     * hub) and the rest of it goes on. Given back to the graph at each try, they left again at once, for ever, and nothing else did
+     */
+    nodesRefused(attempt, error) {
+        if ((attempt.nodeOps || []).length === 0)
+            return false;
+        if (attempt.rejected <= APART_TRIES) {
+            this.noteFailure(error, 'the hub, or a proxy, refuses a request that changes nodes of a graph');
+            attempt.notBefore = steadyNow() + Math.min(APART_WAIT, 250 * 2 ** attempt.rejected);
+            this.keepUnanswered(attempt);
+            FileSystem_1.FileSystem._send_data_to_hub_debounced();
+            return true;
+        }
+        console.error(`[hub] ${this.hubUrl}: ${attempt.nodeOps.length} changes of the nodes of a graph are LOST, the hub did not take them (${describe(error)}, ${attempt.rejected} times)`);
+        this.nodesDropped(attempt);
+        return false;
     }
     /** the batch waits in front of what is queued */
     keepUnanswered(attempt) {
