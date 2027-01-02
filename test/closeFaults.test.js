@@ -157,6 +157,101 @@ describe('a connection leaves, the network fails', { skip, timeout: 600000 }, ()
     }
   }
 
+  // (the marks of what was refused were lost when the models were loaded back while a request was on its way: with little
+  // processor it was the case of the two tests above, the change was tried for ever)
+  for (const there of [false, true]) {
+    it(`a proxy forbids it (403), closed at any moment of the tries: given up, said once, ${there ? 'another connection there' : 'the next connection made then'}`, async () => {
+      opened[0].close();
+      const wrong = [];
+      for (const after of [60, 80, 100, 120, 160, 180, 200, 220, 230, 240, 260, 300]) {
+        proxy.rule = () => undefined;
+        lost.length = 0;
+        name = `/faults-${made}-${after}`;
+        const a = connect('a');
+        root = new Model({ sum: 0, v: 0, w: 0, big: 'x', list: new Lst([1, 2, 3]) });
+        await new Promise((resolve, reject) => spinalCore.store(a, root, name, resolve, reject));
+        let b = there ? connect('b') : undefined;
+        if (there) await load(b);
+        assert.ok(await rest());
+        const from = proxy.posts.length;
+        proxy.rule = ({ method, text }) => (method === 'POST' ? { wait: 30, then: text.includes('POISON') ? { status: 403 } : undefined } : undefined);
+        root.sum.add(1);
+        root.big.set(`POISON${'y'.repeat(2000)}`);
+        flush();
+        await sleep(after);
+        a.close();
+        if (!there) b = connect('b');
+        await load(b);
+        root.v.set(5);
+        const ended = (await until(() => !FileSystem.hasPendingChanges() && FileSystem._objects_to_send.size === 0, 8000)) && (await sleep(500), !FileSystem.hasPendingChanges());
+        const tries = proxy.posts.slice(from).filter(({ text }) => text.includes('POISON')).length;
+        if (!ended || lost.length !== 1 || root.big.get() !== 'x' || tries > 6) {
+          wrong.push(`closed after ${after} ms: ${ended ? 'ended' : 'never ends'}, ${tries} tries, ${lost.length} LOST, ${root.big.get().slice(0, 6)}`);
+          // (what waits is taken from now on)
+          proxy.rule = () => undefined;
+          root.big.set('x');
+        }
+        const { sum, v } = await same();
+        assert.deepEqual([sum, v], [1, 5]);
+        b.close();
+      }
+      assert.deepEqual(wrong, []);
+    });
+  }
+
+  for (const [what, tries] of [['for ever: given up after 10 tries, said once', Infinity], ['for 2 min: sent then', 4]]) {
+    it(`it stays open, a proxy forbids one of its changes (403) ${what}`, async () => {
+      const { now } = Date;
+      let ahead = 0;
+      let refused = 0;
+      const said = [];
+      const before = console.error;
+      console.error = (...text) => (said.push(String(text[0])), before(...text));
+      try {
+        Date.now = () => now() + ahead;
+        proxy.rule = ({ method, text }) => (method === 'POST' && text.includes('POISON') ? (refused++, { status: 403 }) : undefined);
+        root.sum.add(1);
+        root.big.set(`POISON${'y'.repeat(2000)}`);
+        flush();
+        assert.ok(await until(() => said.some((text) => /tried again every/.test(text)), 10000), 'it is kept');
+        assert.equal((await read()).sum, 1, 'what was beside it is saved');
+        const first = refused;
+        // (every 30 s: the clock goes on by itself)
+        for (let i = 1; i < 20 && FileSystem.hasPendingChanges(); i++) {
+          if (i >= tries) proxy.rule = () => undefined;
+          await sleep(500);
+          const count = refused;
+          ahead += 31000;
+          root.v.set(i);
+          flush();
+          await until(() => refused > count || !FileSystem.hasPendingChanges(), 3000);
+          await sleep(300);
+        }
+        if (tries !== Infinity) {
+          await sleep(300);
+          assert.ok(await rest());
+          assert.equal(root.big.get().length, 2006);
+          assert.ok((await hub.change(`l 0 ${root.big._server_id} `)).includes('POISON'), 'the hub has it');
+          assert.deepEqual(lost, []);
+          return;
+        }
+        const { sum } = await same();
+        assert.equal(sum, 1);
+        assert.equal(root.big.get(), 'x', 'the program has the state of the hub back');
+        assert.equal(refused - first, 9, 'nine tries after the first one alone');
+        assert.equal(lost.length, 1, lost.join('\n'));
+        assert.equal(said.filter((text) => /tried again every/.test(text)).length, 1);
+        // (changed again: sent as any other)
+        root.big.set('z');
+        assert.ok(await rest());
+        assert.match(await hub.change(`l 0 ${root.big._server_id} `), /dUriC\('z'\)|'z'/);
+      } finally {
+        Date.now = now;
+        console.error = before;
+      }
+    });
+  }
+
   for (const does of ['cut', 'half', 'hang', 'reset']) {
     it(`its last request is lost once (${does}): made once, within 2 s`, async () => {
       const [a] = opened;

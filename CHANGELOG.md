@@ -1,5 +1,23 @@
 # Changelog
 
+## Not released (fix/refused-beta)
+
+- **A change a proxy always refuses (403) was tried for ever** when its connection closed while the models were loaded back (often
+  with little processor): the mark that says it was refused, and for which connection, was dropped while its request was on its
+  way. Refused again, it was taken for a change of the connection still open, and tried every 30 s, each time with one more
+  session on the hub. It is given up as the others, with one line `LOST`, and the program takes the state of the hub back.
+  A change given up is no longer sent again by the answer of a load that was on its way.
+- **The connection that stays open gives up too**: a change refused alone by a 403 ten times, 30 s apart (about 5 min), is given
+  up, with one line `LOST`. Before: tried as long as the program ran. A proxy that refuses for less than that loses nothing.
+  Refused as too large (413), or without an answer: kept as before.
+- **500 with `X-Spinal-Error: request_late`** (hubs to come: a numbered request that comes after a later one of its session is not
+  run). Received for a request still waited for, that request was dropped with a line in the log; a pushed item was lost or left
+  a hole in the list (beta). Now a new session reads everything again: what ran is not made twice, what did not run is made,
+  the loads are asked again. A session given to the program (no credentials) is kept, its changes are compared with the
+  hub. At most 3 times in a row, then the request is dropped as before.
+  Limit: a value another program changed since keeps the value of the other one.
+- Test: `test/requestLate.test.js`, and two cases of `test/closeFaults.test.js`.
+
 ## Not released (opt/addfix-beta)
 
 - **Several programs `add()` to the same number and the hub restarts**: additions were lost, up to half of them after an outage of
@@ -107,7 +125,7 @@
     lists and values, and one that closes gives nothing to the others. As before;
   - these changes leave in requests of their own. Refused (413, 403), they are cut in two down to the model that is
     refused; without an answer, tried 8 times (about 30 s). Then they are given up, with one line `LOST` in the log, and the
-    program takes the state of the hub back. The connection still open keeps what it could not send, tried every 30 s;
+    program takes the state of the hub back. The connection still open keeps what it could not send, tried every 30 s (refused by a 403: 10 times);
   - **an open connection whose requests fail** steps back after 0.5 s: another one to the same hub writes in its place, until
     the hub answers it again. A request refused in session after session (401, 403) no longer opens a new session for
     each try, for ever;
