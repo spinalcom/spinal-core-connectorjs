@@ -49,7 +49,8 @@ describe('a hub killed between two blocks of a round', { skip: skipBefore('4.8.0
     FileSystem.receipts = 'always';
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'spinal-cut-'));
     hub = new Hub(dir, await freePort(), await freePort());
-    await hub.start({ SPINAL_TEST_DUMP_ROUND_HOLD: path.join(dir, 'hold') });
+    // (a round of less than a million models is one block since 2026-12-28: blocks of about 501 models as before)
+    await hub.start({ SPINAL_TEST_DUMP_ROUND_HOLD: path.join(dir, 'hold'), SPINAL_TEST_ROUND_BLOCK_BYTES: '16000' });
     conn = spinalCore.connect(`http://168:${hub.password}@127.0.0.1:${hub.port}/`);
     Object.assign(gate, { lose: false, closed: false });
     conn._axiosInst.interceptors.request.use(async (config) => {

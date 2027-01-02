@@ -502,12 +502,14 @@ describe('files of the Path models', { skip, timeout: 240000 }, () => {
     // more than the buffers of the sockets on the way hold, else the whole file leaves at once
     const data = bytes(24000000);
     proxy.throttle = 4000; // bytes per ms : 6 s
+    let watching;
+    let peek;
     try {
       const p = new Path(data);
       const values = new Set();
-      const watching = setInterval(() => values.add(p.remaining.get()), 20);
+      watching = setInterval(() => values.add(p.remaining.get()), 20);
       let hubSaw;
-      const peek = setInterval(async () => {
+      peek = setInterval(async () => {
         const id = p.remaining._server_id;
         if (hubSaw === undefined && typeof id === 'number' && !(id & 3)) {
           const v = await hub.value(id).catch(() => undefined);
@@ -516,12 +518,13 @@ describe('files of the Path models', { skip, timeout: 240000 }, () => {
       }, 150);
       await store(p, 'progress.bin');
       assert.ok(await until(() => p.remaining.get() === 0 && p.file === undefined, 30000));
-      clearInterval(watching);
-      clearInterval(peek);
       const between = [...values].filter((v) => v > 0 && v < data.length);
       assert.ok(between.length >= 2, `remaining went ${[...values].join(', ')}`);
       assert.ok(hubSaw !== undefined, 'the hub had a value between the size and 0');
     } finally {
+      // (left, they kept the process of a test that failed alive)
+      clearInterval(watching);
+      clearInterval(peek);
       proxy.throttle = 0;
     }
   });
