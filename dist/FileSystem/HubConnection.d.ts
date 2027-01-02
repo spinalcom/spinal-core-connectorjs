@@ -79,6 +79,8 @@ export declare class HubConnection {
     /** when the last new session was opened, and how many in a row were refused at once */
     private reopenedAt;
     private refusedAtOnce;
+    /** sessions left in a row because the hub said request_late of a request still waited for (onLate) */
+    private lateSessions;
     /** the wait after the last refusal of the credentials (0: none since the last session opened) */
     private loginDelay;
     private retryAt;
@@ -365,7 +367,7 @@ export declare class HubConnection {
     private readHeld;
     /** the changes of a request that was left, to be compared with the state of the hub, or written again */
     private takeChanges;
-    /** what another connection left cannot be sent: said once, the program takes the state of the hub back */
+    /** what another connection left, or a 403 refuses for good, cannot be sent: said once, the program takes the state of the hub back */
     private giveUpLeft;
     /**
      * The models of the next request: only those connections left (has), when it is their turn, so many at most; or all the others
@@ -540,6 +542,13 @@ export declare class HubConnection {
     private receiptTells;
     /** a request that waits as it was (its receipt was to tell what became of it): in text for a new session, as the others */
     private unansweredInText;
+    /**
+     * The hub answers request_late to a request still waited for: it ran a later one of the session, and does not run this
+     * one (again). It may have run it before, or not, and what it had to say of it is lost. As after a restart: a new session
+     * reads everything again, and only what the hub does not have is made again. A connection without credentials keeps its
+     * session, what it changed is compared with what the hub sends. false: neither can be done
+     */
+    private onLate;
     /** the batch waits in front of what is queued */
     private keepUnanswered;
     /**
@@ -661,6 +670,11 @@ export declare class HubConnection {
      * added: what was added to a value since, and never left
      */
     private settle;
+    /**
+     * a list the request without an answer changed on its version, left out of its text: what it asked for is the list of
+     * here, with what it put in it that was taken out since
+     */
+    private deltaAsked;
     /**
      * What the hub lacks of the numbers is added to them (settleAdds). Not when the program has several connections to this hub:
      * each of them compares the models with the hub after a restart, and each one would add it. The whole value is put back then
