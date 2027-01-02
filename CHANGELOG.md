@@ -22,6 +22,8 @@
   the loads are asked again. A session given to the program (no credentials) is kept, its changes are compared with the
   hub. At most 3 times in a row, then the request is dropped as before.
   Limit: a value another program changed since keeps the value of the other one.
+  Limit: without credentials, an item pushed while the models of a connection just closed are loaded back, whose request had
+  run, may stay an empty object in this program (the hub has it right). `test/requestLate.test.js` may fail on it.
 - Test: `test/gatewayRefuses.test.js`, `test/requestLate.test.js`, and two cases of `test/closeFaults.test.js`.
 
 ## Not released (opt/addfix-beta)
