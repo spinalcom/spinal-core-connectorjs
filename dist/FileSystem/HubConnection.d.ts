@@ -81,6 +81,8 @@ export declare class HubConnection {
     private refusedAtOnce;
     /** sessions left in a row because the hub said request_late of a request still waited for (onLate) */
     private lateSessions;
+    /** the models whose changes were dropped for it: dropped at once when it is said of them again, the others have tries of their own */
+    private lateDropped;
     private lateAt;
     /** the requests with changes the hub took through this connection */
     private changesTaken;
@@ -144,11 +146,23 @@ export declare class HubConnection {
     private readonly held;
     /** the models held at the last new session (settled since, or not yet): see leaveOutLists */
     private compared;
-    /** what the request without an answer wrote in the lists and the models left out of it (leaveOutLists) */
-    private leftOut;
-    private leftOutOf;
-    /** the lists it changed on their version, and the models it created */
-    private leftDeltas?;
+    /** the held models wait for what the pushes tell of them: see heldTold */
+    private waitsTold;
+    /** counts the comparisons (readHeld) */
+    private turn;
+    /** the state of the ones an answer changes, before it, while it is applied */
+    private readonly before;
+    /** what requests that may have run made, in their order, to be found in what the hub sends: see recognize */
+    private remade;
+    /**
+     * what requests without an answer wrote in the lists and the models left out of them (leaveOutLists), until the state
+     * of the hub is there (settle): several requests when the session was lost again before
+     */
+    private readonly leftOut;
+    /** the hub did not restart since the requests compared now were sent: it knew their session when it said request_late */
+    private sameRun;
+    /** the lists they changed on their version, and the models they created */
+    private leftDeltas;
     /** see applyHere */
     private restoring;
     /** the largest id this program knew when its session was dropped: see madeSince */
@@ -356,6 +370,17 @@ export declare class HubConnection {
     private toldOf;
     /** the hub does not have a request that was left (lost), or it cannot be told (unknown) */
     private decided;
+    /** a request without an answer changes nodes of a graph: made a second time, the hub refuses to link them, and the program went on with new nodes nobody else sees */
+    private hasNodes;
+    /**
+     * What the hub has of the new nodes of these requests, by their static id (Unanswered.ran): asked in a session of its own,
+     * the one that is open is not sent what it made. Without credentials, in this one (idsInOrder)
+     */
+    private readNodes;
+    /** the request without an answer that goes again made nodes the hub has: without them */
+    private ranBefore;
+    /** the new nodes the hub has are the ones of here from now on, the commands it ran are made: only the rest is left in the request */
+    private takeRan;
     /**
      * What a request that was left changed goes on through another connection. The hub may have run it (unknown): the state it
      * has tells it, for all but a model the request made (made again: the hub keeps the first one, that nothing holds, unless
@@ -365,13 +390,32 @@ export declare class HubConnection {
     private giveBack;
     /** what connections left is compared with the state of the hub (a connection loading its models back does it at the end) */
     private compareAgain;
+    /** the pushes that tell the state of the held models, when it cannot be read */
+    private waitTold;
+    /** a request without an answer had run: the hub took its changes (request_late is counted from there again) */
+    private hasRun;
+    /** called before an answer or a push of the hub changes a model */
+    beforeTold(model: Model): void;
+    /**
+     * called once it is applied: the state of the hub of the held models that wait for it is kept for later (readHeld). The
+     * lists and the models with attributes stay as they are here meanwhile, with what is changed in them
+     */
+    heldTold(): void;
+    /**
+     * The hub does not send a session what it made: a model a request of here made, its answer lost, comes as an id only in
+     * the list that holds it (a stand-in). Told from one of another program by its hash, in the order they were made. One
+     * changed here since has another hash: taken by its place, when there are as many
+     */
+    private recognize;
     /**
      * The state the hub has of the models that wait for it. A session is given the state of a model once: this one follows
      * them already, they are read in a session of their own, that asks nothing else (the hub forgets it). It cannot be read
      * (no password, or not the right one anymore, READ_TRIES failed): the value another program set since came by the long
      * poll and is kept aside; without one, what a closed connection left is given up: written, it could go over a newer one
      */
+    /** true: done. false: another request was left meanwhile, the comparison started for it does this one too */
     private readHeld;
+    private readOrWait;
     /**
      * The request a proxy refused (403) changes the links of nodes: they leave in requests of their own, half of them at a
      * time (the result), down to the one that is refused. That one is tried every KEPT_WAIT, and given up as the other
@@ -679,6 +723,7 @@ export declare class HubConnection {
      * programs added (settleAdds)
      */
     private leaveOutLists;
+    private leaveOutOfText;
     /** an id the hub gave to a model this program created, in this session */
     noteCreated(id: number): void;
     /**
@@ -707,6 +752,8 @@ export declare class HubConnection {
      * here, with what it put in it that was taken out since
      */
     private deltaAsked;
+    /** what the requests without an answer wrote in model, in their order: the state of the hub is there, asked once */
+    private takeAsked;
     /**
      * What the hub lacks of the numbers is added to them (settleAdds). Not when the program has several connections to this hub:
      * each of them compares the models with the hub after a restart, and each one would add it. The whole value is put back then

@@ -1,5 +1,5 @@
 import type { Model } from '../Models/Model';
-import { type HubAnswer } from './HubAnswer';
+import { type HubAnswer, type NodeParent, type NodeRelation } from './HubAnswer';
 /**
  * What this program sent to the hub that writes, kept a while with a proof of what that hub did: used once, when
  * another hub of the pair takes over (HubConnection.recover).
@@ -188,6 +188,25 @@ export interface Read {
     filled: Set<number>;
     /** the loads answered: the id, 0 when the hub did not give the model */
     loads: Map<number, number>;
+    /** the ids of the attributes */
+    attributes: Map<number, {
+        [name: string]: number;
+    }>;
+    /** the nodes of a graph, when they are asked as such, and the ids of the static ids asked (J) */
+    nodes: Map<number, ReadNode>;
+    found: number[][];
+    /** the branches the hub has the same (H) */
+    same: Set<number>;
+}
+/** a node of a graph, by ids */
+export interface ReadNode {
+    info: number;
+    element: number;
+    contexts: number[];
+    parents: NodeParent[];
+    relations: NodeRelation[];
+    /** these relations are all that is known of it (M), with info and element when not 0 */
+    partial?: boolean;
 }
 /** reads a binary or JSON answer aside; undefined for the JavaScript of a hub that answers with it */
 export declare function readAside(answer: HubAnswer): Read | undefined;

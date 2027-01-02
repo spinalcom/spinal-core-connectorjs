@@ -23,6 +23,7 @@
  */
 
 import { FileSystem, type GraphHooks } from '../FileSystem/FileSystem';
+import type { ReadNode } from '../FileSystem/HubLedger';
 import type { NodeChange, NodeParent, NodeRelation } from '../FileSystem/HubAnswer';
 import { encodeName, nodeCommandText, type NodeCommand } from '../FileSystem/HubCommands';
 import type { IFsData } from '../interfaces/IFsData';
@@ -3273,6 +3274,39 @@ const hooks: GraphHooks = {
     return (ops as Op[]).filter(({ home, cmd, resolve }) => !(cmd.kind === 'i' && resolve === null && home instanceof HubNode && home._server_id == null));
   },
 
+  created(models): { node: Model; staticId: string; info: Model | undefined; element: Model | undefined }[] {
+    const out = [];
+    for (const node of models) {
+      if (!(node instanceof HubNode) || node._node_is_models()) continue;
+      const staticId = staticIdOf(node);
+      const element = data(node).st.element;
+      if (staticId) out.push({ node, staticId, info: node.info, element: element && typeof element !== 'number' ? element : undefined });
+    }
+    return out;
+  },
+
+  homes(ops): number[] {
+    return Array.from(new Set((ops as Op[]).map(({ home }) => idNow(home)).filter(isReal)));
+  },
+
+  relations(ops, ids): { home: number; name: string }[] {
+    return (ops as Op[]).filter(({ cmd }) => cmd.kind === 'a').map(({ home, cmd }) => ({ home: (typeof home !== 'number' && ids.get(home)) || idNow(home), name: cmd.relation }));
+  },
+
+  shown(ops, nodes, ids): unknown[] {
+    const out: Op[] = [];
+    const left = new Set<number>();
+    const id = (ref: Ref | 0): number => (typeof ref !== 'number' && ids.get(ref)) || idNow(ref);
+    for (const made of ops as Op[]) {
+      if (made.state !== 1) continue;
+      const { cmd } = made;
+      const links = [id(made.home)].concat(cmd.kind === 'a' || cmd.kind === 'x' ? cmd.refs.map(id) : []);
+      if (!links.some((one) => left.has(one)) && shows(nodes, cmd, id(made.home), id)) out.push(made);
+      else for (const one of links) left.add(one);
+    }
+    return out;
+  },
+
   parked: parkedSentinel,
   parkedAt,
   parkedWait(at): void {
@@ -3282,6 +3316,42 @@ const hooks: GraphHooks = {
     parked.forEach((op) => op.park.alone || (op.park = { ...op.park, most: op.park.most * 2 }));
   },
 };
+
+/** the nodes of the hub are as this command leaves them */
+function shows(nodes: Map<number, ReadNode>, cmd: Cmd, home: number, id: (ref: Ref | 0) => number): boolean {
+  const node = nodes.get(home);
+  const rel = node?.relations.find(({ name }) => name === cmd.relation);
+  // (and a relation in a context: not known)
+  if (node?.partial && ['i', 'e'].indexOf(cmd.kind) < 0 && !(cmd.kind === 'a' && rel !== undefined && !cmd.ref)) return false;
+  const refs = (cmd.refs || []).map(id);
+  const linked = (child: number): boolean | undefined =>
+    (nodes.get(child)?.partial ? undefined : nodes.get(child)?.parents.some((link) => link.id === home && link.relation === cmd.relation)) ??
+    (node === undefined || (rel !== undefined && rel.children === undefined) ? undefined : rel !== undefined && rel.children.indexOf(child) >= 0);
+  if (cmd.kind === 'a' && refs.length > 0) return refs.every((child) => linked(child) === true);
+  if (cmd.kind === 'x') return refs.every((child) => linked(child) === false);
+  if (node === undefined) return false;
+  const all = (list: number[], there: boolean): boolean => refs.every((one) => list.indexOf(one) >= 0 === there);
+  switch (cmd.kind) {
+    case 'i':
+      return node.info === id(cmd.ref);
+    case 'e':
+      return node.element === id(cmd.ref || 0) && (node.element > 0 || !node.partial);
+    case 'a':
+    case 'm':
+      return rel !== undefined && (!cmd.ref || rel.contexts.indexOf(id(cmd.ref)) >= 0);
+    case 'r':
+      return rel === undefined;
+    case 'c':
+    case 'd':
+      return all(node.contexts, cmd.kind === 'c');
+    case 'C':
+      return rel !== undefined && all(rel.contexts, true);
+    case 'D':
+      return rel === undefined || all(rel.contexts, false);
+    default:
+      return node.parents.length === 0 && node.relations.length === 0;
+  }
+}
 
 /** the hub of before made a change and never answered it: it is in the nodes the hub that took over sends */
 function madeBefore(made: Op): void {

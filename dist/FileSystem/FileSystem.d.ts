@@ -12,6 +12,7 @@ import { HubList, type HubAddress } from './HubList';
 import { ModelTable } from './ModelTable';
 import { type AnswerFormat, type FoundData, type FoundMeta, type HubAnswer, type NodeChange, type NodeParent, type NodeRelation } from './HubAnswer';
 import { type RequestFormat } from './HubCommands';
+import type { ReadNode } from './HubLedger';
 import { AxiosInstance } from 'axios';
 import { type IHubTlsOptions } from '../Utils/hubTls';
 import { type IDebounced } from '../Utils/debounced';
@@ -61,6 +62,25 @@ export interface GraphHooks {
     }): void;
     /** the ones of these commands that are changes of their own: not the info written with a new node (not on the hub anymore) */
     asked(ops: unknown[]): unknown[];
+    /** of the models a request created: the new nodes, with the text of info.id */
+    created(models: Model[]): {
+        node: Model;
+        staticId: string;
+        info: Model | undefined;
+        element: Model | undefined;
+    }[];
+    /** the nodes the hub had before these commands, whose links tell what it did of them */
+    homes(ops: unknown[]): number[];
+    /** the relations these commands put children in */
+    relations(ops: unknown[], ids: Map<Model, number>): {
+        home: number;
+        name: string;
+    }[];
+    /**
+     * the ones of these commands whose outcome the hub shows (not one made after another of the same nodes it does not show):
+     * nodes: what it has, ids: the ids it gave to the new ones
+     */
+    shown(ops: unknown[], nodes: Map<number, ReadNode>, ids: Map<Model, number>): unknown[];
     /** stands in the changed models for these, and when the first of them may leave (a date, Infinity: none) */
     parked: Model;
     parkedAt(): number;

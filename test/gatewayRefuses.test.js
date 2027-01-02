@@ -189,6 +189,38 @@ describe('a gateway refuses for a while (403)', { skip: skip || skipBefore('4.2.
     });
   }
 
+  it('to what changes something, two connections open to the hub, one or the other sends: nothing is lost', async () => {
+    const other = proxy.name(spinalCore.connect(url()), 'b');
+    try {
+      await new Promise((resolve, reject) => spinalCore.load(other, name, resolve, reject));
+      assert.ok(await rest());
+      const by = new Set();
+      proxy.rule = ({ method, number, who }) => {
+        const hub = who === 'b' ? other._hub : conn._hub;
+        if (method !== 'POST' || number === undefined || String(hub.sending?.request?.number) !== number) return undefined;
+        by.add(who);
+        return { status: 403 };
+      };
+      root.one.set(1);
+      for (let i = 0; i < 30; i++) {
+        // the one that sent is slower to come back: the other one sends
+        for (const hub of [conn._hub, other._hub]) hub.retryAt = 0;
+        (i % 2 ? conn : other)._hub.retryAt = Date.now() + 600000;
+        await minutes(1);
+      }
+      for (const hub of [conn._hub, other._hub]) hub.retryAt = 0;
+      assert.equal(by.size, 2, 'both were refused');
+      assert.deepEqual(lost, []);
+      proxy.rule = () => undefined;
+      ahead += 31000;
+      flush();
+      assert.ok(await rest(), 'sent');
+      assert.deepEqual(await read([root.one]), [1]);
+    } finally {
+      other.close();
+    }
+  });
+
   it('to everything, again and again, one change passes between two: it is not given up', async () => {
     proxy.rule = (one) => (one.text.includes('POISON') ? { status: 403 } : undefined);
     for (let i = 1; i < 8; i++) {

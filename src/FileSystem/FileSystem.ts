@@ -59,7 +59,7 @@ import {
 } from './HubAnswer';
 import { DROPPED } from './ChangeOrder';
 import { CommandWriter, type RequestFormat } from './HubCommands';
-import type { Wrote } from './HubLedger';
+import type { ReadNode, Wrote } from './HubLedger';
 
 import axios, { AxiosInstance } from 'axios';
 import { effectiveTls, hubHttpAgent, hubHttpsAgent, type IHubTlsOptions } from '../Utils/hubTls';
@@ -133,6 +133,17 @@ export interface GraphHooks {
   moved(fs: FileSystem, made: unknown[], lost: unknown[], again: Map<Model, number>, refused?: { at: number; most: number; alone?: boolean }): void;
   /** the ones of these commands that are changes of their own: not the info written with a new node (not on the hub anymore) */
   asked(ops: unknown[]): unknown[];
+  /** of the models a request created: the new nodes, with the text of info.id */
+  created(models: Model[]): { node: Model; staticId: string; info: Model | undefined; element: Model | undefined }[];
+  /** the nodes the hub had before these commands, whose links tell what it did of them */
+  homes(ops: unknown[]): number[];
+  /** the relations these commands put children in */
+  relations(ops: unknown[], ids: Map<Model, number>): { home: number; name: string }[];
+  /**
+   * the ones of these commands whose outcome the hub shows (not one made after another of the same nodes it does not show):
+   * nodes: what it has, ids: the ids it gave to the new ones
+   */
+  shown(ops: unknown[], nodes: Map<number, ReadNode>, ids: Map<Model, number>): unknown[];
   /** stands in the changed models for these, and when the first of them may leave (a date, Infinity: none) */
   parked: Model;
   parkedAt(): number;
@@ -1991,7 +2002,9 @@ export class FileSystem {
           values: (id) => {
             const m = FileSystem._models.get(id);
             if ((kept !== undefined && kept.has(m)) || setSince?.has(m)) return DROPPED;
-            return order === undefined ? m : order.values(id, m);
+            const to = order === undefined ? m : order.values(id, m);
+            if (sent !== undefined && m !== undefined && to === m) this._hub.beforeTold?.(m);
+            return to;
           },
           listEpoch: () => epoch,
           listStale: (id) => {
@@ -2051,6 +2064,7 @@ export class FileSystem {
     }
     // before the callbacks : the program holds none of their arrays yet
     for (let i = 0; i < fresh.length; i++) ModelArrays.compact(fresh[i]);
+    if (sent !== undefined) FileSystem._safely(() => this._hub.heldTold?.());
     if (afterEval) FileSystem._safely(afterEval);
     if (sent !== undefined && sent.length > 0) FileSystem._safely(() => this._hub.onHubModels?.(sent));
     for (const { cb, _obj } of created) FileSystem._safely(() => cb(_obj));

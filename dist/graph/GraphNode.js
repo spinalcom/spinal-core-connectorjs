@@ -3185,6 +3185,41 @@ const hooks = {
     asked(ops) {
         return ops.filter(({ home, cmd, resolve }) => !(cmd.kind === 'i' && resolve === null && home instanceof HubNode && home._server_id == null));
     },
+    created(models) {
+        const out = [];
+        for (const node of models) {
+            if (!(node instanceof HubNode) || node._node_is_models())
+                continue;
+            const staticId = staticIdOf(node);
+            const element = data(node).st.element;
+            if (staticId)
+                out.push({ node, staticId, info: node.info, element: element && typeof element !== 'number' ? element : undefined });
+        }
+        return out;
+    },
+    homes(ops) {
+        return Array.from(new Set(ops.map(({ home }) => idNow(home)).filter(isReal)));
+    },
+    relations(ops, ids) {
+        return ops.filter(({ cmd }) => cmd.kind === 'a').map(({ home, cmd }) => ({ home: (typeof home !== 'number' && ids.get(home)) || idNow(home), name: cmd.relation }));
+    },
+    shown(ops, nodes, ids) {
+        const out = [];
+        const left = new Set();
+        const id = (ref) => (typeof ref !== 'number' && ids.get(ref)) || idNow(ref);
+        for (const made of ops) {
+            if (made.state !== 1)
+                continue;
+            const { cmd } = made;
+            const links = [id(made.home)].concat(cmd.kind === 'a' || cmd.kind === 'x' ? cmd.refs.map(id) : []);
+            if (!links.some((one) => left.has(one)) && shows(nodes, cmd, id(made.home), id))
+                out.push(made);
+            else
+                for (const one of links)
+                    left.add(one);
+        }
+        return out;
+    },
     parked: parkedSentinel,
     parkedAt,
     parkedWait(at) {
@@ -3194,6 +3229,46 @@ const hooks = {
         parked.forEach((op) => op.park.alone || (op.park = { ...op.park, most: op.park.most * 2 }));
     },
 };
+/** the nodes of the hub are as this command leaves them */
+function shows(nodes, cmd, home, id) {
+    const node = nodes.get(home);
+    const rel = node === null || node === void 0 ? void 0 : node.relations.find(({ name }) => name === cmd.relation);
+    // (and a relation in a context: not known)
+    if ((node === null || node === void 0 ? void 0 : node.partial) && ['i', 'e'].indexOf(cmd.kind) < 0 && !(cmd.kind === 'a' && rel !== undefined && !cmd.ref))
+        return false;
+    const refs = (cmd.refs || []).map(id);
+    const linked = (child) => {
+        var _a, _b, _c;
+        return (_c = (((_a = nodes.get(child)) === null || _a === void 0 ? void 0 : _a.partial) ? undefined : (_b = nodes.get(child)) === null || _b === void 0 ? void 0 : _b.parents.some((link) => link.id === home && link.relation === cmd.relation))) !== null && _c !== void 0 ? _c : (node === undefined || (rel !== undefined && rel.children === undefined) ? undefined : rel !== undefined && rel.children.indexOf(child) >= 0);
+    };
+    if (cmd.kind === 'a' && refs.length > 0)
+        return refs.every((child) => linked(child) === true);
+    if (cmd.kind === 'x')
+        return refs.every((child) => linked(child) === false);
+    if (node === undefined)
+        return false;
+    const all = (list, there) => refs.every((one) => list.indexOf(one) >= 0 === there);
+    switch (cmd.kind) {
+        case 'i':
+            return node.info === id(cmd.ref);
+        case 'e':
+            return node.element === id(cmd.ref || 0) && (node.element > 0 || !node.partial);
+        case 'a':
+        case 'm':
+            return rel !== undefined && (!cmd.ref || rel.contexts.indexOf(id(cmd.ref)) >= 0);
+        case 'r':
+            return rel === undefined;
+        case 'c':
+        case 'd':
+            return all(node.contexts, cmd.kind === 'c');
+        case 'C':
+            return rel !== undefined && all(rel.contexts, true);
+        case 'D':
+            return rel === undefined || all(rel.contexts, false);
+        default:
+            return node.parents.length === 0 && node.relations.length === 0;
+    }
+}
 /** the hub of before made a change and never answered it: it is in the nodes the hub that took over sends */
 function madeBefore(made) {
     if (made.state !== 1)

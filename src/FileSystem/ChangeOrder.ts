@@ -179,6 +179,13 @@ export class ChangeOrder {
     return back;
   }
 
+  /** the value kept aside for the model id, undefined when none is */
+  asideValue(id: number): unknown {
+    const calls = this.held.get(id)?.recorder.calls;
+    const last = calls && calls[calls.length - 1];
+    return last !== undefined && last[0] === 'set' ? last[1][0] : undefined;
+  }
+
   /** a push waits for this model */
   keepsAside(model: Model): boolean {
     return model._server_id != null && this.held.has(model._server_id);
@@ -244,12 +251,12 @@ export class ChangeOrder {
     this.release(taken, apply);
   }
 
-  /** the values kept aside for these models are applied, those the hub wrote after their last change */
-  release(taken: Model[], apply: (model: Model, calls: Call[]) => void): void {
+  /** the values kept aside for these models are applied, those the hub wrote after their last change. waits: what changed since does */
+  release(taken: Model[], apply: (model: Model, calls: Call[]) => void, waits = false): void {
     if (this.held.size === 0) return;
     for (const model of taken) {
       // changed again since: the next request answers it
-      if (this.queued(model)) continue;
+      if (!waits && this.queued(model)) continue;
       const id = model._server_id;
       if (id == null) continue;
       const held = this.held.get(id);

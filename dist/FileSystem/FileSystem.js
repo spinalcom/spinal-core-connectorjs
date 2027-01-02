@@ -1151,10 +1151,14 @@ class FileSystem {
                         }
                     },
                     values: (id) => {
+                        var _a, _b;
                         const m = FileSystem._models.get(id);
                         if ((kept !== undefined && kept.has(m)) || (setSince === null || setSince === void 0 ? void 0 : setSince.has(m)))
                             return ChangeOrder_1.DROPPED;
-                        return order === undefined ? m : order.values(id, m);
+                        const to = order === undefined ? m : order.values(id, m);
+                        if (sent !== undefined && m !== undefined && to === m)
+                            (_b = (_a = this._hub).beforeTold) === null || _b === void 0 ? void 0 : _b.call(_a, m);
+                        return to;
                     },
                     listEpoch: () => epoch,
                     listStale: (id) => {
@@ -1227,6 +1231,8 @@ class FileSystem {
         // before the callbacks : the program holds none of their arrays yet
         for (let i = 0; i < fresh.length; i++)
             ModelArrays_1.ModelArrays.compact(fresh[i]);
+        if (sent !== undefined)
+            FileSystem._safely(() => { var _a, _b; return (_b = (_a = this._hub).heldTold) === null || _b === void 0 ? void 0 : _b.call(_a); });
         if (afterEval)
             FileSystem._safely(afterEval);
         if (sent !== undefined && sent.length > 0)

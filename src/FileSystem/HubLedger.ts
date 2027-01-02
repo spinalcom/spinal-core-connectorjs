@@ -23,7 +23,7 @@
  */
 
 import type { Model } from '../Models/Model';
-import { applyBinary, applyJson, type AnswerTarget, type HubAnswer } from './HubAnswer';
+import { applyBinary, applyJson, type AnswerTarget, type HubAnswer, type NodeParent, type NodeRelation } from './HubAnswer';
 
 /**
  * What this program sent to the hub that writes, kept a while with a proof of what that hub did: used once, when
@@ -451,12 +451,30 @@ export interface Read {
   filled: Set<number>;
   /** the loads answered: the id, 0 when the hub did not give the model */
   loads: Map<number, number>;
+  /** the ids of the attributes */
+  attributes: Map<number, { [name: string]: number }>;
+  /** the nodes of a graph, when they are asked as such, and the ids of the static ids asked (J) */
+  nodes: Map<number, ReadNode>;
+  found: number[][];
+  /** the branches the hub has the same (H) */
+  same: Set<number>;
+}
+
+/** a node of a graph, by ids */
+export interface ReadNode {
+  info: number;
+  element: number;
+  contexts: number[];
+  parents: NodeParent[];
+  relations: NodeRelation[];
+  /** these relations are all that is known of it (M), with info and element when not 0 */
+  partial?: boolean;
 }
 
 /** reads a binary or JSON answer aside; undefined for the JavaScript of a hub that answers with it */
 export function readAside(answer: HubAnswer): Read | undefined {
   if (answer === null || typeof answer === 'string') return undefined;
-  const out: Read = { values: new Map(), lists: new Map(), ids: new Map(), filled: new Set(), loads: new Map() };
+  const out: Read = { values: new Map(), lists: new Map(), ids: new Map(), filled: new Set(), loads: new Map(), attributes: new Map(), nodes: new Map(), found: [], same: new Set() };
   const standIns = new Map<number, any>();
   const nothing = (): boolean => true;
   const model = (id: number): any => {
@@ -470,7 +488,12 @@ export function readAside(answer: HubAnswer): Read | undefined {
           if (value) out.filled.add(id);
         },
         set_attr: (attributes: { [name: string]: any }): void => {
-          if (Object.keys(attributes || {}).length > 0) out.filled.add(id);
+          const names = Object.keys(attributes || {});
+          if (names.length === 0) return;
+          out.filled.add(id);
+          const ids: { [name: string]: number } = {};
+          for (const name of names) ids[name] = attributes[name] ? attributes[name].id : 0;
+          out.attributes.set(id, ids);
         },
         set_or_push: (i: number, item: any): void => {
           out.filled.add(id);
@@ -497,6 +520,14 @@ export function readAside(answer: HubAnswer): Read | undefined {
     tmpId: (tmp, id) => void out.ids.set(tmp, id),
     session: (_inst, session) => void (out.session = session),
     poll: () => undefined,
+    node: (id, _version, info, element, contexts, parents, relations) => void out.nodes.set(id, { info, element, contexts, parents, relations }),
+    nodeIds: (_cb, _status, ids) => void out.found.push(...ids),
+    nodeChildren: (cb, status, id, total, _offset, children) => {
+      const node = out.nodes.get(id) || { info: 0, element: 0, contexts: [], parents: [], relations: [], partial: true };
+      if (status === 0 && children.length === total) node.relations.push({ name: String(cb), count: total, contexts: [], children });
+      out.nodes.set(id, node);
+    },
+    same: (_cb, ids) => ids.forEach((id) => out.same.add(id)),
   };
   if (answer.format === 'binary') applyBinary(answer.data, target);
   else applyJson(answer.data, target);

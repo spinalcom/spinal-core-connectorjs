@@ -397,7 +397,7 @@ function withIds(command, idOf) {
 function readAside(answer) {
     if (answer === null || typeof answer === 'string')
         return undefined;
-    const out = { values: new Map(), lists: new Map(), ids: new Map(), filled: new Set(), loads: new Map() };
+    const out = { values: new Map(), lists: new Map(), ids: new Map(), filled: new Set(), loads: new Map(), attributes: new Map(), nodes: new Map(), found: [], same: new Set() };
     const standIns = new Map();
     const nothing = () => true;
     const model = (id) => {
@@ -412,8 +412,14 @@ function readAside(answer) {
                         out.filled.add(id);
                 },
                 set_attr: (attributes) => {
-                    if (Object.keys(attributes || {}).length > 0)
-                        out.filled.add(id);
+                    const names = Object.keys(attributes || {});
+                    if (names.length === 0)
+                        return;
+                    out.filled.add(id);
+                    const ids = {};
+                    for (const name of names)
+                        ids[name] = attributes[name] ? attributes[name].id : 0;
+                    out.attributes.set(id, ids);
                 },
                 set_or_push: (i, item) => {
                     out.filled.add(id);
@@ -441,6 +447,15 @@ function readAside(answer) {
         tmpId: (tmp, id) => void out.ids.set(tmp, id),
         session: (_inst, session) => void (out.session = session),
         poll: () => undefined,
+        node: (id, _version, info, element, contexts, parents, relations) => void out.nodes.set(id, { info, element, contexts, parents, relations }),
+        nodeIds: (_cb, _status, ids) => void out.found.push(...ids),
+        nodeChildren: (cb, status, id, total, _offset, children) => {
+            const node = out.nodes.get(id) || { info: 0, element: 0, contexts: [], parents: [], relations: [], partial: true };
+            if (status === 0 && children.length === total)
+                node.relations.push({ name: String(cb), count: total, contexts: [], children });
+            out.nodes.set(id, node);
+        },
+        same: (_cb, ids) => ids.forEach((id) => out.same.add(id)),
     };
     if (answer.format === 'binary')
         (0, HubAnswer_1.applyBinary)(answer.data, target);
