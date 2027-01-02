@@ -40,6 +40,8 @@ export declare class ChangeOrder {
      * keeps each aside again, for a hub that cannot be asked
      */
     notAnswered(taken: Model[]): Map<Model, () => void>;
+    /** the value kept aside for the model id, undefined when none is */
+    asideValue(id: number): unknown;
     /** a push waits for this model */
     keepsAside(model: Model): boolean;
     /** the answer to a POST: the number of a change of this client */
@@ -57,8 +59,8 @@ export declare class ChangeOrder {
      * is applied (through apply) if the hub wrote it after the change
      */
     requestAnswered(taken: Model[], apply: (model: Model, calls: Call[]) => void): void;
-    /** the values kept aside for these models are applied, those the hub wrote after their last change */
-    release(taken: Model[], apply: (model: Model, calls: Call[]) => void): void;
+    /** the values kept aside for these models are applied, those the hub wrote after their last change. waits: what changed since does */
+    release(taken: Model[], apply: (model: Model, calls: Call[]) => void, waits?: boolean): void;
     /**
      * the number of the last change of model id the hub answered to this client, or of a push of the hub numbered after
      * it (undefined: none known)

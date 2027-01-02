@@ -22,8 +22,15 @@
   the loads are asked again. A session given to the program (no credentials) is kept, its changes are compared with the
   hub. At most 3 times in a row, then the request is dropped as before.
   Limit: a value another program changed since keeps the value of the other one.
-  Limit: without credentials, an item pushed while the models of a connection just closed are loaded back, whose request had
-  run, may stay an empty object in this program (the hub has it right). `test/requestLate.test.js` may fail on it.
+  Limit: without credentials, a `store()` or a load whose request the hub says it of is not made again: its error callback is called.
+- **After a second reading**:
+  - Two requests in a row without an answer, or a hub that restarted in between: an item pushed could be there twice. What each
+    request took is kept until the lists come back.
+  - Without credentials, while what a request left is compared: a push of another program replaced the changes of this one (items,
+    `add()`), here and on the hub; an item whose push came at that moment stayed an empty object.
+  - `request_late` is counted again from zero after a change is dropped, and after a request that proves to have run: the next change
+    was dropped the first time.
+  - A change refused by a 403 through two connections in turn was counted at each turn, and given up though the proxy let nothing pass.
 - Test: `test/gatewayRefuses.test.js`, `test/requestLate.test.js`, and two cases of `test/closeFaults.test.js`.
 
 ## Not released (opt/addfix-beta)

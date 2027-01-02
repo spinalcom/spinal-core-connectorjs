@@ -215,4 +215,112 @@ describe('the hub says that a request came too late', { skip: skip || skipBefore
     root.v.set(3);
     assert.equal((await same()).v, 3);
   });
+
+  it('it ran, after a restart of the hub: the items pushed while it was stopped are there once', async () => {
+    await sleep(600);
+    await hub.stop();
+    root.list.push(4);
+    root.list.push(5);
+    await sleep(300);
+    await hub.start();
+    let number;
+    let refused = 0;
+    proxy.rule = ({ method, text, number: n }) => {
+      if (method !== 'POST' || !n || (number === undefined ? !text.includes('Val') : n !== number)) return undefined;
+      if (number === undefined) return (number = n), 'cut';
+      refused++;
+      return LATE;
+    };
+    assert.ok(await until(() => refused > 0, 20000));
+    assert.deepEqual((await same()).list, [1, 2, 3, 4, 5]);
+  });
+
+  it('it ran, and the next request is late too before the hub sent its lists: an item pushed is there once', async () => {
+    await sleep(600);
+    let release;
+    let step = 0;
+    let number;
+    const sent = new Promise((resolve) => (release = resolve));
+    proxy.rule = ({ method, number: n }) => {
+      if (method === 'GET') return { held: () => (step === 1 ? sent : undefined) };
+      if (!n || n === number) return n && step !== 1 ? LATE : undefined;
+      if (number === undefined) return (number = n), 'cut';
+      // the same changes, in the new session: they run. Then one more, which does not
+      if (step === 0) {
+        step = 1;
+        setTimeout(() => (root.v.set(8), flush()), 30);
+        return undefined;
+      }
+      if (step > 1) return undefined;
+      step = 2;
+      number = n;
+      setTimeout(release, 50);
+      return LATE;
+    };
+    root.v.set(7);
+    root.sum.add(5);
+    root.list.push(4);
+    flush();
+    assert.ok(await until(() => step === 2, 15000));
+    const { sum, v, list } = await same();
+    assert.deepEqual([sum, v, list], [5, 8, [1, 2, 3, 4]]);
+  });
+
+  for (const ran of [true, false]) {
+    it(`${ran ? 'it ran' : 'it never ran'}, no credentials, and another program changes the same models at once: both are there`, async () => {
+      opened.pop().close();
+      const a = await connectGiven('a');
+      await load(a);
+      assert.ok(await rest());
+      await sleep(800);
+      const item = (root.list.push(4), root.list[3]);
+      let other;
+      const program = async () => {
+        await sleep(40);
+        const has = await hub.change(`l 1 ${root.list._server_id} l 2 ${root.sum._server_id} `);
+        const ids = [...has.matchAll(/set_or_push\(\d+,FSo\[(\d+)\]/g)].map((m) => m[1]);
+        const sum = Number(new RegExp(`FSo\\[${root.sum._server_id}\\]\\.set\\(([^)]*)`).exec(has)[1]);
+        await hub.change(`N 1 Val C 1 77 C ${root.list._server_id} ${ids.join(',')},1 C ${root.sum._server_id} ${sum + 100} `);
+      };
+      const seen = late(ran, () => (other ??= program()));
+      root.sum.add(5);
+      flush();
+      assert.ok(await until(() => seen.late > 0, 10000));
+      await other;
+      const { sum, list } = await same();
+      assert.equal(sum, 105);
+      assert.deepEqual(list.slice().sort((x, y) => x - y), [1, 2, 3, 4, 77]);
+      assert.ok(Array.from({ length: 5 }, (_none, i) => root.list[i]).includes(item), 'the item the program pushed is the one in the list');
+    });
+  }
+
+  it('after a change that is dropped, the next one said late once is not', async () => {
+    const said = [];
+    const { error } = console;
+    console.error = (...args) => (said.push(String(args[0])), error(...args));
+    try {
+      let refused = 0;
+      let next = false;
+      proxy.rule = ({ method, text, number }) => {
+        if (method !== 'POST' || !number) return undefined;
+        if (!next) return text.includes('POISON') ? LATE : undefined;
+        if (refused > 0) return undefined;
+        refused++;
+        return LATE;
+      };
+      root.add_attr({ text: `POISON${'y'.repeat(50)}` });
+      flush();
+      assert.ok(await until(() => said.some((line) => line.includes('dropped')), 15000));
+      // (sent once more after the comparison with the hub, dropped at once)
+      await rest();
+      await sleep(500);
+      next = true;
+      root.v.set(9);
+      flush();
+      assert.ok(await until(() => refused > 0, 20000));
+      assert.equal((await same()).v, 9);
+    } finally {
+      console.error = error;
+    }
+  });
 });

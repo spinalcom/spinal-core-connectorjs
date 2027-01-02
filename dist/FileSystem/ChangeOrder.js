@@ -127,6 +127,13 @@ class ChangeOrder {
         }
         return back;
     }
+    /** the value kept aside for the model id, undefined when none is */
+    asideValue(id) {
+        var _a;
+        const calls = (_a = this.held.get(id)) === null || _a === void 0 ? void 0 : _a.recorder.calls;
+        const last = calls && calls[calls.length - 1];
+        return last !== undefined && last[0] === 'set' ? last[1][0] : undefined;
+    }
     /** a push waits for this model */
     keepsAside(model) {
         return model._server_id != null && this.held.has(model._server_id);
@@ -195,13 +202,13 @@ class ChangeOrder {
         this.inFlight = null;
         this.release(taken, apply);
     }
-    /** the values kept aside for these models are applied, those the hub wrote after their last change */
-    release(taken, apply) {
+    /** the values kept aside for these models are applied, those the hub wrote after their last change. waits: what changed since does */
+    release(taken, apply, waits = false) {
         if (this.held.size === 0)
             return;
         for (const model of taken) {
             // changed again since: the next request answers it
-            if (this.queued(model))
+            if (!waits && this.queued(model))
                 continue;
             const id = model._server_id;
             if (id == null)

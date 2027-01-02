@@ -31,7 +31,8 @@ const { sleep } = require('./realHub');
  * hub: a Hub started. proxy.powerBy: what the hub says it is, in place of what it is. proxy.rule({ who, method, size,
  * text, number, headers }) gives what becomes of a request: undefined, it passes;
  * 'reset', the network loses it; 'cut', the hub runs it and its answer is lost; 'half', the start of its answer comes, then
- * nothing; 'hang', nothing comes; { status, headers }, the proxy answers itself; { wait, then }, later
+ * nothing; 'hang', nothing comes; { status, headers }, the proxy answers itself; { wait, then }, later;
+ * { held }, it passes and its answer comes once what held(answer) promises is done
  */
 async function faultProxy(hub) {
   const proxy = { rule: () => undefined, posts: [], open: new Set() };
@@ -55,7 +56,8 @@ async function faultProxy(hub) {
         const out = [];
         answer.on('data', (part) => out.push(part));
         answer.on('error', () => req.socket.destroy());
-        answer.on('end', () => {
+        answer.on('end', async () => {
+          if (does && does.held) await does.held(Buffer.concat(out));
           if (does === 'cut') return req.socket.destroy();
           res.writeHead(answer.statusCode, proxy.powerBy === undefined ? answer.headers : { ...answer.headers, powerby: proxy.powerBy });
           const data = Buffer.concat(out);

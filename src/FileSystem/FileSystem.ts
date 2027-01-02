@@ -1483,7 +1483,9 @@ export class FileSystem {
           values: (id) => {
             const m = FileSystem._models.get(id);
             if ((kept !== undefined && kept.has(m)) || setSince?.has(m)) return DROPPED;
-            return order === undefined ? m : order.values(id, m);
+            const to = order === undefined ? m : order.values(id, m);
+            if (sent !== undefined && m !== undefined && to === m) this._hub.beforeTold?.(m);
+            return to;
           },
         };
         const missing =
@@ -1500,6 +1502,7 @@ export class FileSystem {
     }
     // before the callbacks : the program holds none of their arrays yet
     for (let i = 0; i < fresh.length; i++) ModelArrays.compact(fresh[i]);
+    if (sent !== undefined) FileSystem._safely(() => this._hub.heldTold?.());
     if (afterEval) FileSystem._safely(afterEval);
     if (sent !== undefined && sent.length > 0) FileSystem._safely(() => this._hub.onHubModels?.(sent));
     for (const { cb, _obj } of created) FileSystem._safely(() => cb(_obj));
