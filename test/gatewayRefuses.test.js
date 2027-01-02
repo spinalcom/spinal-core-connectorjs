@@ -221,6 +221,26 @@ describe('a gateway refuses for a while (403)', { skip: skip || skipBefore('4.2.
     }
   });
 
+  for (const first of ['set', 'add']) {
+    it(`to a value changed by ${first}(), the program adds to it meanwhile, then a new session: both are there`, async () => {
+      root.sum[first](40);
+      side.v.set(1);
+      proxy.rule = (one) => (carries(one) ? { status: 403 } : undefined);
+      flush();
+      await minutes(1);
+      root.sum.add(2);
+      side.v.set(2);
+      // the hub no longer knows the session: what waits is compared with what it has
+      const old = String(conn._session_num);
+      proxy.rule = (one) => (one.text.includes(old) || one.url?.includes(old) ? { status: 401 } : undefined);
+      await minutes(1);
+      assert.ok(await until(() => String(conn._session_num) !== old, 20000), 'a new session');
+      await minutes(1);
+      assert.ok(await rest());
+      assert.deepEqual([await read([root.sum, side.v]), root.sum.get(), lost], [[42, 2], 42, []]);
+    });
+  }
+
   it('to everything, again and again, one change passes between two: it is not given up', async () => {
     proxy.rule = (one) => (one.text.includes('POISON') ? { status: 403 } : undefined);
     for (let i = 1; i < 8; i++) {

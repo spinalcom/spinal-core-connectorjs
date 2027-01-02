@@ -4068,7 +4068,8 @@ function uncreate(model: any): void {
 /** a changed model leaves as it is, whatever waits of its changes */
 function writeWhole(model: any): void {
   if (kindOf(model) === 'items') model._merge_ops = null;
-  else if (typeof model._added === 'number') model._added = null;
+  // (an add() made before it leaves would take the place of it)
+  else if (typeof model.add === 'function') model._added = null;
   FileSystem._objects_to_send.set(model.model_id, model);
 }
 
