@@ -138,6 +138,8 @@ export declare class HubConnection {
     /** what the request without an answer wrote in the lists and the models left out of it (leaveOutLists) */
     private leftOut;
     private leftOutOf;
+    /** the lists it changed on their version, and the models it created */
+    private leftDeltas?;
     /** see applyHere */
     private restoring;
     /** the largest id this program knew when its session was dropped: see madeSince */
@@ -659,6 +661,11 @@ export declare class HubConnection {
      * added: what was added to a value since, and never left
      */
     private settle;
+    /**
+     * What the hub lacks of the numbers is added to them (settleAdds). Not when the program has several connections to this hub:
+     * each of them compares the models with the hub after a restart, and each one would add it. The whole value is put back then
+     */
+    private countsAdds;
     /** what the hub answered since (ms) in the dropped session may be lost */
     private maybeLostSince;
     /**

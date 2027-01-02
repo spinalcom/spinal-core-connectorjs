@@ -1122,7 +1122,8 @@ class HubConnection {
             if (op !== undefined && (op.ops !== undefined ? !(model._merge_ops === null || hasPlaces(model._merge_ops || [])) : model._added !== null)) {
                 if (op.ops === undefined) {
                     model._added = (model._added || 0) + op.added;
-                    (_g = (_f = this.tracked.get(model)) === null || _f === void 0 ? void 0 : _f.adds) === null || _g === void 0 ? void 0 : _g.drop(attempt.number);
+                    for (const hub of [this, ...this.sameHubConnections()])
+                        (_g = (_f = hub.tracked.get(model)) === null || _f === void 0 ? void 0 : _f.adds) === null || _g === void 0 ? void 0 : _g.drop(attempt.number);
                 }
                 else
                     sendOpsAgain(model, op.ops);
@@ -1517,6 +1518,7 @@ class HubConnection {
             ops: (resent && resent.ops) || (changes && changes.ops),
             reached: resent !== null ? resent.reached : undefined,
             addsOut: resent !== null ? resent.addsOut : undefined,
+            deltas: resent !== null ? resent.deltas : undefined,
             rejected: resent !== null ? resent.rejected : undefined,
             left,
         };
@@ -1643,7 +1645,8 @@ class HubConnection {
             if (added === undefined)
                 continue;
             const waiting = model._added;
-            for (const hub of FileSystem_1.FileSystem._open_hubs()) {
+            // (this one may be closed: what it noted goes to another one later, takeOver)
+            for (const hub of new Set([...FileSystem_1.FileSystem._open_hubs(), this])) {
                 const adds = (_b = (_a = hub.tracked) === null || _a === void 0 ? void 0 : _a.get(model)) === null || _b === void 0 ? void 0 : _b.adds;
                 if (adds === undefined || hub.held.has(model))
                     continue;
@@ -2054,7 +2057,7 @@ class HubConnection {
         var _a;
         const tracked = this.tracked.get(model);
         if (tracked !== undefined) {
-            if (added === undefined)
+            if (added === undefined || !this.countsAdds())
                 tracked.adds = undefined;
             else {
                 if (tracked.adds === undefined)
@@ -2062,6 +2065,7 @@ class HubConnection {
                 tracked.adds.leave(added, HubConnection.batches + 1, Date.now());
             }
             const written = fingerprintOf(model);
+            tracked.changed = written !== (tracked.known === undefined ? tracked.baseFingerprint : tracked.known[tracked.known.length - 1]);
             addKnown(tracked, written);
             tracked.written = written;
             tracked.writtenAt = Date.now();
@@ -2489,8 +2493,9 @@ class HubConnection {
         if (attempt === null || attempt.writer === undefined)
             return;
         this.fs._data_to_send = this.fs._data_to_send.slice(attempt.batch.length);
+        const deltas = attempt.writer.changedLists.length > 0 ? new Set(attempt.writer.changedLists) : undefined;
         const text = this.textOf(attempt.writer);
-        this.keepUnanswered({ ...attempt, batch: text + attempt.batch, written: text.length, asWritten: attempt.writer, writer: undefined, sent: undefined });
+        this.keepUnanswered({ ...attempt, batch: text + attempt.batch, written: text.length, asWritten: attempt.writer, writer: undefined, sent: undefined, deltas });
     }
     /** the batch waits in front of what is queued */
     keepUnanswered(attempt) {
@@ -3405,6 +3410,7 @@ class HubConnection {
         const attempt = this.unanswered;
         this.leftOut = attempt === null || attempt === void 0 ? void 0 : attempt.leftOut;
         this.leftOutOf = attempt === null ? 0 : attempt.number;
+        this.leftDeltas = (attempt === null || attempt === void 0 ? void 0 : attempt.deltas) && { lists: attempt.deltas, created: new Set(attempt.registered) };
         // (the batch is the start of what is queued)
         if (attempt === null || attempt.written === 0 || !this.fs._data_to_send.startsWith(attempt.batch))
             return;
@@ -3416,7 +3422,7 @@ class HubConnection {
         for (const id of ((_b = attempt.asWritten) === null || _b === void 0 ? void 0 : _b.addedValues()) || []) {
             const model = FileSystem_1.FileSystem._models.get(id);
             // (set since: that value leaves after it)
-            if (model !== undefined && (this.compared.has(model) || model._added === null))
+            if (model !== undefined && this.countsAdds() && (this.compared.has(model) || model._added === null))
                 ((_c = attempt.addsOut) !== null && _c !== void 0 ? _c : (attempt.addsOut = new Set())).add(id);
         }
         (_d = attempt.addsOut) === null || _d === void 0 ? void 0 : _d.forEach((id) => wait.add(id));
@@ -3480,7 +3486,7 @@ class HubConnection {
      * added: what was added to a value since, and never left
      */
     settle(model, mine, added = 0) {
-        var _a, _b, _c;
+        var _a, _b, _c, _d;
         const theirs = snapshot(model);
         const asMade = this.changesAsMade(model, theirs, mine);
         // what waits is in mine
@@ -3495,20 +3501,25 @@ class HubConnection {
         const known = tracked === undefined || isOwn(tracked, seen, seenFingerprint);
         if (asked !== undefined && (seen !== theirs || (tracked !== undefined && lastWritten(tracked, theirFingerprint))))
             this.fates.set(this.leftOutOf, true);
+        if (((_b = this.leftDeltas) === null || _b === void 0 ? void 0 : _b.lists.has(model)) && tracked !== undefined) {
+            const ran = { state: mine, created: this.leftDeltas.created };
+            if (lastWritten(tracked, theirFingerprint) || withOwn(theirs, ran, tracked, mine, (made) => this.madeSince(made), (value) => this.tracked.get(value)) !== theirs)
+                this.fates.set(this.leftOutOf, true);
+        }
         if ((tracked === null || tracked === void 0 ? void 0 : tracked.adds) !== undefined && this.settleAdds(model, tracked, theirFingerprint, known, added))
             return;
         // (nothing else to send: the models of here still go in the place of the ones it created)
         const ranState = seen === theirs ? undefined : seenFingerprint === fingerprint(mine) ? mine : seen;
         const settled = asMade !== undefined
             ? undefined
-            : ((_b = this.settledState(tracked, mine, seen, seenFingerprint, known, asked === null || asked === void 0 ? void 0 : asked.state)) !== null && _b !== void 0 ? _b : ranState);
+            : ((_c = this.settledState(tracked, mine, seen, seenFingerprint, known, asked === null || asked === void 0 ? void 0 : asked.state)) !== null && _c !== void 0 ? _c : ranState);
         // the state of the hub, the base of the next changes
         if (tracked !== undefined) {
             // (changes of another program are in it: a second restart may bring back a state of before them, a known one)
             if (!known)
                 tracked.foreign = tracked.others = true;
             setBase(tracked, theirs.kind === 'items' || theirs.kind === 'attributes' ? theirs : NO_BASE, theirFingerprint);
-            tracked.own = mine.kind === 'items' && theirs.kind === 'items' ? (_c = tracked.own) === null || _c === void 0 ? void 0 : _c.compared(mine.items, theirs.items, HubConnection.batches) : undefined;
+            tracked.own = mine.kind === 'items' && theirs.kind === 'items' ? (_d = tracked.own) === null || _d === void 0 ? void 0 : _d.compared(mine.items, theirs.items, HubConnection.batches) : undefined;
         }
         if (asMade !== undefined)
             return asMade();
@@ -3531,6 +3542,13 @@ class HubConnection {
             restoreState(model, settled);
         });
     }
+    /**
+     * What the hub lacks of the numbers is added to them (settleAdds). Not when the program has several connections to this hub:
+     * each of them compares the models with the hub after a restart, and each one would add it. The whole value is put back then
+     */
+    countsAdds() {
+        return this.sameHubConnections().length === 0;
+    }
     /** what the hub answered since (ms) in the dropped session may be lost */
     maybeLostSince() {
         return (this.droppedSessionAnsweredAt || Date.now()) - LOST_AT_MOST;
@@ -3542,7 +3560,10 @@ class HubConnection {
      * false: the hub lost a value written whole, it is for settledState
      */
     settleAdds(model, tracked, theirs, known, added) {
-        if (typeof theirs !== 'number' || typeof model.get() !== 'number')
+        // (the whole value goes back: nothing of what was noted is to be made again)
+        if (!this.countsAdds())
+            tracked.adds = undefined;
+        if (tracked.adds === undefined || typeof theirs !== 'number' || typeof model.get() !== 'number')
             return false;
         const lacks = tracked.adds.lacks(theirs, this.maybeLostSince(), known, (batch) => this.fates.get(batch) === false);
         if (lacks === undefined)
@@ -4387,7 +4408,7 @@ function isOwn(tracked, state, stateFingerprint) {
 function lastWritten(tracked, state) {
     const { known, written } = tracked;
     const others = tracked.base.kind === 'value' ? tracked.others : tracked.foreign;
-    return written !== undefined && state === written && others !== true && known !== undefined && known.length > 1 && known[known.length - 1] === written;
+    return written !== undefined && state === written && others !== true && tracked.changed === true && known !== undefined && known[known.length - 1] === written;
 }
 function isKnown(tracked, state) {
     return tracked.known === undefined ? state === tracked.baseFingerprint : tracked.known.indexOf(state) >= 0;

@@ -34,7 +34,7 @@ const { spawn } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spinalCore, FileSystem, Model } = require('..');
+const { spinalCore, FileSystem, Model, Lst } = require('..');
 const { OwnAdds } = require('../dist/FileSystem/OwnAdds');
 const { Hub, skipBefore, sleep, until, freePort } = require('./realHub');
 
@@ -215,12 +215,179 @@ describe('add(): what was noted of a value, and a hub that is killed', () => {
     const { missing } = adds.lacks(5, 9000 - 3000, true, () => false);
     assert.equal(missing, 7);
   });
+  it('a small addition beside a large one', () => {
+    const adds = new OwnAdds(1e9);
+    adds.leave(1, 1, 1000);
+    adds.answered(1, 1e9 + 1, 1010);
+    adds.leave(1e-4, 2, 1100);
+    assert.deepEqual(missing(adds, 1e9 + 1), [1e-4, 0]);
+    assert.deepEqual(missing(adds, 1e9 + 1 + 1e-4), [0, 0]);
+  });
   it('another program did make it smaller: the next answer tells', () => {
     const adds = twelve();
     adds.moved(5, true);
     adds.leave(2, 3, 1200);
     adds.answered(3, 7, 1210);
     assert.ok(!adds.alone());
+  });
+});
+
+// Others add to the same number, before and once the hub is back: that number does not tell whether the hub ran the request
+// without an answer. What else that request changed does, or not: then it did not run
+describe('add(): what tells that the hub ran the request without an answer', { skip, timeout: 120000 }, () => {
+  const KINDS = {
+    'a value set': { made: () => 0, change: (v, n) => v.set(n), ran: true },
+    'an item pushed': { made: () => new Lst([0]), change: (list, n) => list.push(new Model({ n })), ran: true },
+    'an item taken out': { made: () => new Lst([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]), change: (list) => list.pop(), ran: true },
+    'an attribute': { made: () => new Model({ a: 0 }), change: (model, n) => model.add_attr(`b${n}`, n), ran: true },
+    'a flag put up, then down: the hub has the same value, it ran or not': { made: () => 0, before: (v) => v.set(1 - v.get()), change: (v) => (v.set(1 - v.get()), v.set(1 - v.get())), ran: false },
+  };
+  let dir, hub, conn, root, cut;
+  const idle = () => until(() => !FileSystem.hasPendingChanges() && conn.getConnectionStatus().state === 'connected' && conn._data_to_send.length === 0, 30000);
+  const names = Object.keys(KINDS);
+  let n = 0;
+  before(async () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'spinal-told-'));
+    hub = new Hub(dir, await freePort(), await freePort());
+    await hub.start();
+    conn = spinalCore.connect(`http://168:${hub.password}@127.0.0.1:${hub.port}/`);
+    const lost = () => Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' });
+    conn._axiosInst.interceptors.request.use((config) => (cut === 'lost' ? Promise.reject(lost()) : config));
+    conn._axiosInst.interceptors.response.use((response) => (cut === 'ran' ? Promise.reject(lost()) : response));
+    root = new Model({ sum: 0 });
+    names.forEach((name, i) => root.add_attr(`k${i}`, KINDS[name].made()));
+    await new Promise((resolve, reject) => spinalCore.store(conn, root, '/told', resolve, reject));
+    assert.ok(await idle());
+    await sleep(1500);
+  });
+  after(async () => {
+    if (conn) conn.close();
+    if (hub) await hub.stop();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  names.forEach((name, i) => {
+    for (const mode of KINDS[name].ran ? ['ran', 'lost'] : ['lost']) {
+      it(`${name}: ${mode === 'ran' ? 'it ran' : 'it never came'}`, async () => {
+        const { change, before: first = change } = KINDS[name];
+        const one = root[`k${i}`];
+        for (let k = 0; k < 2; k++) {
+          root.sum.add(1);
+          first(one, ++n);
+          flush();
+          assert.ok(await idle());
+          const told = root.sum.get() + 10;
+          await hub.change(`I ${root.sum._server_id} 10 `);
+          assert.ok(await until(() => root.sum.get() === told, 10000));
+        }
+        const wanted = root.sum.get() + 25;
+        cut = mode;
+        root.sum.add(5);
+        change(one, ++n);
+        flush();
+        await sleep(300);
+        const { sessionsOpened } = conn.getConnectionStatus();
+        await hub.stop();
+        await hub.start();
+        await hub.change(`I ${root.sum._server_id} 20 `);
+        cut = undefined;
+        assert.ok(await until(() => conn.getConnectionStatus().sessionsOpened > sessionsOpened, 20000));
+        assert.ok(await idle());
+        await sleep(500);
+        assert.ok(await idle());
+        assert.deepEqual([await valueOn(hub, root.sum._server_id), root.sum.get()], [wanted, wanted]);
+      });
+    }
+  });
+});
+
+describe('add() in a program with two connections to the hub, that restarts', { skip, timeout: 240000 }, () => {
+  let dir, hub, root;
+  let conns = [];
+  let cut;
+  const names = ['a', 'b', 'c'];
+  const connect = () => {
+    const conn = spinalCore.connect(`http://168:${hub.password}@127.0.0.1:${hub.port}/`);
+    const lost = () => Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' });
+    const refused = () => Object.assign(new Error('bad gateway'), { response: { status: 502, headers: {}, data: '' } });
+    const fails = (when) => cut !== undefined && cut.when === when && (cut.only === undefined || cut.only === conn);
+    conn._axiosInst.interceptors.request.use((config) => (fails('before') && config.method === 'post' ? Promise.reject(refused()) : config));
+    conn._axiosInst.interceptors.response.use((response) => (fails('after') ? Promise.reject(lost()) : response));
+    conns.push(conn);
+    return conn;
+  };
+  const load = (conn) => new Promise((resolve, reject) => spinalCore.load(conn, '/two', resolve, reject));
+  const idle = () => until(() => !FileSystem.hasPendingChanges() && conns.every((conn) => conn.getConnectionStatus().state === 'connected' && conn._data_to_send.length === 0), 30000);
+  let made = 0;
+  const more = () => {
+    made++;
+    for (const name of names) root[name].add(1);
+    root.told.set(made);
+    flush();
+  };
+  const right = async (what) => {
+    await sleep(300);
+    assert.ok(await idle());
+    await sleep(700);
+    assert.ok(await idle());
+    for (const name of names) assert.deepEqual([await valueOn(hub, root[name]._server_id), root[name].get()], [made, made], `${name}, ${what}`);
+    // (nothing they noted waits for an answer that never comes: made again at the next restart)
+    for (const conn of conns) for (const [, { adds }] of conn._hub.tracked) assert.ok(adds === undefined || !adds.waits(), what);
+  };
+  before(async () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'spinal-add2-'));
+    hub = new Hub(dir, await freePort(), await freePort());
+    await hub.start();
+    root = new Model({ a: 0, b: 0, c: 0, told: 0 });
+    await new Promise((resolve, reject) => spinalCore.store(connect(), root, '/two', resolve, reject));
+    await load(connect());
+    assert.ok(await idle());
+    await sleep(1500);
+  });
+  after(async () => {
+    for (const conn of conns) conn.close();
+    await hub.stop();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  for (const when of ['before', 'after']) {
+    for (const only of [undefined, 0, 1]) {
+      it(`what it added is there once: ${only === undefined ? 'both' : only === 0 ? 'the first' : 'the second'} without an answer, the hub ${when === 'before' ? 'did not get it' : 'ran it'}`, async () => {
+        for (let round = 0; round < 3; round++) {
+          for (let i = 0; i < 3; i++) {
+            more();
+            await sleep(60);
+          }
+          cut = { when, only: only === undefined ? undefined : conns[only] };
+          more();
+          await sleep(round * 150);
+          more();
+          await sleep(100);
+          await hub.stop();
+          more();
+          await hub.start();
+          more();
+          // (the one the hub answers compares with it before the other one does)
+          await sleep(round * 400);
+          cut = undefined;
+          more();
+          await right(`round ${round}`);
+        }
+      });
+    }
+  }
+  it('one closes with a request without an answer, another one is opened', async () => {
+    for (let round = 0; round < 4; round++) {
+      cut = { when: round % 2 ? 'after' : 'before' };
+      more();
+      await sleep(150);
+      for (const conn of conns) conn.close();
+      conns = [];
+      cut = undefined;
+      const conn = connect();
+      more();
+      await load(conn);
+      await right(`round ${round}`);
+    }
   });
 });
 

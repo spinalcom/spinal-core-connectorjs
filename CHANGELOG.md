@@ -11,6 +11,7 @@
   other program changed it, or another change of the same request (a value set, a list, an attribute). When a new session is
   opened, up to 20 of these values are read first, in a session of its own (two requests more, only then).
   `set()` is as before: the last word.
+  A program with several connections to the same hub: as before, its whole value is put back.
   Limits: a request with nothing but `add()`s to numbers the other programs add to as well, run by the hub, its answer lost, and
   the hub restarted before the program came back: these are added twice (at a clean stop too, when the hub stops between the two:
   10 of about 137,000 in 240 stops). The same request never run, and another program adds
