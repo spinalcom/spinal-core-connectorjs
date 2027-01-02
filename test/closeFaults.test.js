@@ -238,7 +238,8 @@ describe('a connection leaves, the network fails', { skip, timeout: 600000 }, ()
         const { sum } = await same();
         assert.equal(sum, 1);
         assert.equal(root.big.get(), 'x', 'the program has the state of the hub back');
-        assert.equal(refused - first, 9, 'nine tries after the first one alone');
+        // (a try counts when the hub took another change since the one before: the next one may leave before root.v does)
+        assert.ok([9, 10].includes(refused - first), `${refused - first} tries after the first one alone, nine count`);
         assert.equal(lost.length, 1, lost.join('\n'));
         assert.equal(said.filter((text) => /tried again every/.test(text)).length, 1);
         // (changed again: sent as any other)

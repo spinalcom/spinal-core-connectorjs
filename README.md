@@ -182,9 +182,10 @@ change : an attribute, a list item or a pointer lost, or the new value).
 - A request a proxy refuses as too large (HTTP 413) is sent again alone until
   the proxy takes it : raise its limit (`client_max_body_size` for nginx) or
   lower `max_batch_size`.
-- A change a proxy forbids (HTTP 403) leaves alone, every 30 s. After 10 tries
-  (about 5 min) it is given up, with one line `LOST` in the log, and the
-  program takes the value of the hub back.
+- A change a proxy forbids (HTTP 403) leaves alone, every 30 s. Refused 10 times
+  while the hub takes the other changes (5 min or more), it is given up, with
+  one line `LOST` in the log, and the program takes the value of the hub back.
+  When nothing else passes it is kept, and sent once the proxy lets it.
 - A request answered later than `send_timeout` : the next attempts wait twice
   as long, the hub ran it again on each attempt.
 - `add_attr` throws for a name with a space, a comma, a colon, a quote or a

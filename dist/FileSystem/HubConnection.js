@@ -78,17 +78,24 @@ const NEVER_RAN = 0x7fffffff;
  * the changed models connections left, or a request was refused for, until the hub has them. They leave in requests of their own, so many at most in
  * one, not before a date (HubConnection.leftTurn), and are given up after APART_TRIES without an answer: about 30 s of
  * errors, or 3 requests without a byte for 2 s (they count for 3: the others wait meanwhile). by: the connection
- * they were changed through: still open, they are tried again as long as it takes, every KEPT_WAIT then; refused by a 403
- * (refusals: so many times, alone), REFUSED_TRIES times
+ * they were changed through: still open, they are tried again as long as it takes, every KEPT_WAIT then. Refused alone by a
+ * 403 (refusals), until REFUSED_TRIES
  */
 const apart = new Map();
 const APART_TRIES = 8;
 const APART_WAIT = 5000;
 const KEPT_WAIT = 30000;
-/** a change refused alone by a 403 that many times, about 5 min, is given up: what forbids it is no passing fault */
+/** a change refused alone by a 403 that many times, 5 min at least, is given up: what forbids it is no passing fault */
 const REFUSED_TRIES = 10;
+/**
+ * requests with changes refused by a 403 in a row, none taken, and as many as cutting one in two down to one change takes:
+ * one is tried for all from then on, every KEPT_WAIT
+ */
+const ALL_REFUSED = 3;
 /** new sessions in a row because the hub said request_late, before what it says it of is dropped */
 const LATE_TRIES = 3;
+/** ... in a row: less than that long (ms) after the one before */
+const LATE_WITHIN = 60000;
 let severalHubsSaid = false;
 // http errors in a row before the hub is asked whether it still knows the session
 const MAX_HTTP_ERRORS = 3;
@@ -152,6 +159,11 @@ class HubConnection {
         this.refusedAtOnce = 0;
         /** sessions left in a row because the hub said request_late of a request still waited for (onLate) */
         this.lateSessions = 0;
+        this.lateAt = 0;
+        /** the requests with changes the hub took through this connection */
+        this.changesTaken = 0;
+        /** those a proxy refused in a row (403), none taken meanwhile; fresh: the ones that carried changes just made */
+        this.refusedInRow = { all: 0, fresh: 0, most: ALL_REFUSED };
         /** the wait after the last refusal of the credentials (0: none since the last session opened) */
         this.loginDelay = 0;
         // no data is sent before this date
@@ -394,6 +406,7 @@ class HubConnection {
                 controller.abort();
         });
         this.setState('closed');
+        HubConnection.freshAt = 0;
         // (what was refused of it is tried once more now, then given up)
         apart.forEach((entry) => entry.by === this && (entry.at = 0));
         this.leave();
@@ -507,7 +520,7 @@ class HubConnection {
      * will not when it arrives late. Nothing of the program is in the question: no proxy has a reason to refuse it
      */
     async ask(left) {
-        var _a;
+        var _a, _b;
         const { attempt } = left;
         const startedAt = Date.now();
         const numbered = attempt.request !== undefined;
@@ -519,7 +532,9 @@ class HubConnection {
             return this.decided(left, 'lost');
         while (this.sending === attempt && lefts.has(left) && Date.now() < (numbered ? startedAt + ASK_AFTER : limit))
             await pause(10);
-        for (let wait = 50, i = 0; numbered && Date.now() < limit; wait *= 2, i++) {
+        // (a proxy answered it: the hub never had it, only whether it knows the session is asked)
+        const never = numbered && ((_a = attempt.refused) === null || _a === void 0 ? void 0 : _a.kind) === 'refused' && attempt.reached !== true;
+        for (let wait = 50, i = 0; numbered && !never && Date.now() < limit; wait *= 2, i++) {
             if (!lefts.has(left))
                 return;
             const next = this.nextFor(left, true);
@@ -532,7 +547,7 @@ class HubConnection {
             try {
                 // (by the way of this one first, whose requests are followed here, then of the one that goes on: a proxy may stop
                 // one of them. The other one first: with a hub that answers in text, changes were lost at ordinary network faults)
-                const by = i % 2 === 0 ? this : (_a = (this.healthy() ? undefined : this.successor())) !== null && _a !== void 0 ? _a : next;
+                const by = i % 2 === 0 ? this : (_b = (this.healthy() ? undefined : this.successor())) !== null && _b !== void 0 ? _b : next;
                 const answer = await by.request('post', '', `s ${attempt.request.session} l ${NEVER_RAN} 0 E `, 0, undefined, attempt.request.number, 0, true, question);
                 this.toldOf(left, answer);
                 // (it answers this one again: no wait for the next answer of its long poll, up to 30 s)
@@ -558,9 +573,11 @@ class HubConnection {
         if (next === undefined)
             return this.waitLeft(left);
         const session = next.fs._session_num;
-        const known = await next.sessionKnown(session, CHECK_LIMIT);
+        const known = (attempt.fresh && next === this) || (await next.sessionKnown(session, CHECK_LIMIT));
         if (!lefts.has(left))
             return;
+        if (known === true && never)
+            return this.decided(left, 'lost');
         if (known === true)
             return this.decided(left, 'unknown');
         this.waitLeft(left);
@@ -591,6 +608,7 @@ class HubConnection {
             return this.decided(left, isOld(attempt) ? 'unknown' : 'lost');
         lefts.delete(left);
         (_a = attempt.controller) === null || _a === void 0 ? void 0 : _a.abort();
+        left.by.changeTaken(attempt);
         this.answeredAt = Date.now();
         this.applyResponse(answer, attempt.protectFrom);
         this.addsAnswered(attempt);
@@ -617,10 +635,12 @@ class HubConnection {
      * it did put it in what holds it). restarted: that connection compares all it did lately with the hub (reopenSession)
      */
     giveBack(left, next, fate, restarted = false) {
-        var _a;
+        var _a, _b;
         const { attempt } = left;
         lefts.delete(left);
         (_a = attempt.controller) === null || _a === void 0 ? void 0 : _a.abort();
+        if (((_b = attempt.refused) === null || _b === void 0 ? void 0 : _b.kind) === 'refused' && !restarted)
+            this.changeRefused(attempt.fresh === true, attempt.taken.length);
         // (what the program asked with it, for a connection that is still open: a closed one asks nothing anymore)
         if (!this.closed)
             this.fs._data_to_send = attempt.batch.slice(attempt.written) + this.fs._data_to_send;
@@ -706,19 +726,25 @@ class HubConnection {
     }
     /** the changes of a request that was left, to be compared with the state of the hub, or written again */
     takeChanges(left, fate, restarted) {
-        var _a, _b, _c, _d, _e, _f, _g, _h, _j, _k;
+        var _a, _b, _c, _d, _e, _f, _g, _h, _j, _k, _l, _m, _o, _p;
         const { attempt } = left;
         const compares = FileSystem_1.FileSystem.replay_window > 0 && this.oneHub();
         const tries = attempt.left === undefined ? 0 : attempt.left + (left.waited ? 0 : ((_a = attempt.refused) === null || _a === void 0 ? void 0 : _a.error.idle) ? 3 : 1);
         let taken = attempt.taken.filter(isOnHub);
         // refused as it is (too large, a proxy that filters): half of it at a time, down to the model that is refused
-        const refused = attempt.left !== undefined && attempt.refused !== undefined && attempt.refused.kind !== 'unreachable' && attempt.refused.kind !== 'http';
+        // (a 403 that took the session too, as far as is known: nothing says that it is these changes)
+        const forbidden = ((_b = attempt.refused) === null || _b === void 0 ? void 0 : _b.kind) === 'refused' && !restarted;
+        const refused = attempt.left !== undefined && attempt.refused !== undefined && (forbidden || ['unreachable', 'http', 'refused'].indexOf(attempt.refused.kind) < 0);
         let most = refused ? Math.floor(taken.length / 2) : Infinity;
+        // (alone: without the commands of the program)
+        if (refused && attempt.fresh)
+            most = Math.max(Math.min(1, taken.length), most);
         const enough = refused ? most === 0 : tries >= APART_TRIES;
         const open = (model) => { var _a; return !(((_a = apart.get(model)) === null || _a === void 0 ? void 0 : _a.by) || left.by).closed; };
-        const forbidden = enough && refused && attempt.refused.kind === 'refused';
-        const refusals = (model) => { var _a; return (((_a = apart.get(model)) === null || _a === void 0 ? void 0 : _a.refusals) || 0) + (forbidden ? 1 : 0); };
-        const kept = new Set(taken.filter((model) => open(model) && refusals(model) < REFUSED_TRIES));
+        const refusals = new Map();
+        for (const model of taken)
+            refusals.set(model, enough && forbidden ? left.by.refusedAlone((_c = apart.get(model)) === null || _c === void 0 ? void 0 : _c.refusals) : (_d = apart.get(model)) === null || _d === void 0 ? void 0 : _d.refusals);
+        const kept = new Set(taken.filter((model) => { var _a, _b; return open(model) && !(((_b = (_a = refusals.get(model)) === null || _a === void 0 ? void 0 : _a.count) !== null && _b !== void 0 ? _b : 0) >= REFUSED_TRIES); }));
         if (enough) {
             const lost = taken.filter((model) => !kept.has(model));
             const own = lost.filter(open);
@@ -732,12 +758,12 @@ class HubConnection {
             taken = taken.filter((model) => kept.has(model));
             most = 1;
             if (!taken.every((model) => { var _a; return (_a = apart.get(model)) === null || _a === void 0 ? void 0 : _a.said; }))
-                console.error(`[hub] the hub does not take the changes of ${taken.length} models (${attempt.refused === undefined ? 'no answer' : describe(attempt.refused.error)}), tried again every ${seconds(KEPT_WAIT)}${forbidden ? `, ${REFUSED_TRIES} times at most` : ''}`);
+                console.error(`[hub] the hub does not take the changes of ${taken.length} models (${attempt.refused === undefined ? 'no answer' : describe(attempt.refused.error)}), tried again every ${seconds(KEPT_WAIT)}${forbidden ? `. Given up after ${REFUSED_TRIES} times if the others pass` : ''}`);
         }
-        const wait = enough ? KEPT_WAIT : refused || tries === 0 ? 0 : Math.min(APART_WAIT, 500 * 2 ** tries);
+        const wait = enough || (forbidden && left.by.allRefused()) ? KEPT_WAIT : refused || tries === 0 ? 0 : Math.min(APART_WAIT, 500 * 2 ** tries);
         const at = Date.now() + wait;
         if (wait > 0)
-            (_c = (_b = setTimeout(() => FileSystem_1.FileSystem._send_data_to_hub_debounced(), wait)).unref) === null || _c === void 0 ? void 0 : _c.call(_b);
+            (_f = (_e = setTimeout(() => FileSystem_1.FileSystem._send_data_to_hub_debounced(), wait)).unref) === null || _f === void 0 ? void 0 : _f.call(_e);
         // (what add() added, the pushes and the removes are made again: the hub did not run them)
         const ops = new Map();
         if (fate === 'lost')
@@ -748,32 +774,37 @@ class HubConnection {
         const only = new Set();
         const old = [];
         const noOps = [];
+        // (it did not run, the session goes on and no push waits for these: nobody changed them since, the hub is not asked
+        // what it has, in one more session at each try)
+        const hubs = [this, ...this.sameHubConnections()];
+        const same = (model) => forbidden && fate === 'lost' && left.by === this && !hubs.some((hub) => hub.order.keepsAside(model));
         for (const model of taken) {
             if (left.by !== this || attempt.left !== undefined)
-                apart.set(model, { tries: refused ? attempt.left : tries, at, most, by: ((_d = apart.get(model)) === null || _d === void 0 ? void 0 : _d.by) || left.by, said: enough || ((_e = apart.get(model)) === null || _e === void 0 ? void 0 : _e.said), refusals: refusals(model) });
+                apart.set(model, { tries: refused ? attempt.left : tries, at, most, by: ((_g = apart.get(model)) === null || _g === void 0 ? void 0 : _g.by) || left.by, said: enough || ((_h = apart.get(model)) === null || _h === void 0 ? void 0 : _h.said), refusals: refusals.get(model) });
             const op = this.held.has(model) ? undefined : ops.get(model);
             if (op !== undefined && (op.ops !== undefined ? model._merge_ops !== null : model._added !== null)) {
                 if (op.ops === undefined) {
                     model._added = (model._added || 0) + op.added;
                     for (const hub of [this, ...this.sameHubConnections()])
-                        (_g = (_f = hub.tracked.get(model)) === null || _f === void 0 ? void 0 : _f.adds) === null || _g === void 0 ? void 0 : _g.drop(attempt.number);
+                        (_k = (_j = hub.tracked.get(model)) === null || _j === void 0 ? void 0 : _j.adds) === null || _k === void 0 ? void 0 : _k.drop(attempt.number);
                 }
                 else
                     sendOpsAgain(model, op.ops);
-                (_j = (_h = this.tracked.get(model)) === null || _h === void 0 ? void 0 : _h.own) === null || _j === void 0 ? void 0 : _j.lost(attempt.number);
+                (_m = (_l = this.tracked.get(model)) === null || _l === void 0 ? void 0 : _l.own) === null || _m === void 0 ? void 0 : _m.lost(attempt.number);
                 FileSystem_1.FileSystem._objects_to_send.set(model.model_id, model);
                 continue;
             }
             noOps.push(model);
             const tracked = compares ? this.tracked.get(model) : undefined;
-            if (tracked === undefined) {
-                if (compares || Date.now() - attempt.at <= RUNNING_LIMIT)
+            if (tracked === undefined || same(model)) {
+                (_o = tracked === null || tracked === void 0 ? void 0 : tracked.own) === null || _o === void 0 ? void 0 : _o.lost(attempt.number);
+                if (compares || forbidden || Date.now() - attempt.at <= RUNNING_LIMIT)
                     writeWhole(model);
                 else
                     old.push(model);
                 continue;
             }
-            (_k = tracked.own) === null || _k === void 0 ? void 0 : _k.lost(attempt.number);
+            (_p = tracked.own) === null || _p === void 0 ? void 0 : _p.lost(attempt.number);
             this.recentChanges.set(model, Date.now());
             only.add(model);
         }
@@ -813,10 +844,12 @@ class HubConnection {
      * The models of the next request: only those connections left (has), when it is their turn, so many at most; or all the others
      */
     static leftTurn() {
-        if (apart.size === 0)
-            return undefined;
         const now = Date.now();
-        const turn = { now: false, most: Infinity, tries: 0, has: (model) => apart.has(model) };
+        // (nothing that changes passes: what is just made waits too)
+        const shut = HubConnection.freshAt > now;
+        if (apart.size === 0 && !shut)
+            return undefined;
+        const turn = { now: false, most: Infinity, tries: 0, has: (model) => shut || apart.has(model) };
         apart.forEach(({ at, most, tries }, model) => {
             if (at > now || !FileSystem_1.FileSystem._objects_to_send.has(model.model_id) || FileSystem_1.FileSystem._waits_for_hub(model))
                 return;
@@ -825,6 +858,49 @@ class HubConnection {
             turn.tries = Math.max(turn.tries, tries);
         });
         return turn;
+    }
+    /** a change left alone and was refused (403): counted when another one was taken since the time before, see Refusals */
+    refusedAlone(before) {
+        var _a;
+        const again = before !== undefined && before.by === this && before.taken === this.changesTaken;
+        return { count: ((_a = before === null || before === void 0 ? void 0 : before.count) !== null && _a !== void 0 ? _a : 0) + (again ? 0 : 1), by: this, taken: this.changesTaken };
+    }
+    /** the proxy refuses every change, as far as is known */
+    allRefused() {
+        return this.refusedInRow.all >= this.refusedInRow.most;
+    }
+    /** a request with changes was refused by a 403, the hub knows the session: when none passes, they are tried slowly, one for all */
+    changeRefused(fresh, changes) {
+        var _a, _b;
+        this.refusedInRow.all++;
+        this.refusedInRow.most = Math.max(this.refusedInRow.most, ALL_REFUSED + Math.ceil(Math.log2(changes + 1)));
+        if (fresh)
+            this.refusedInRow.fresh++;
+        if (!this.allRefused() || !this.oneHub())
+            return;
+        apart.forEach((entry) => (entry.at = Math.max(entry.at, Date.now() + KEPT_WAIT)));
+        if (!fresh)
+            return;
+        const wait = Math.min(KEPT_WAIT, 250 * 2 ** Math.min(20, this.refusedInRow.fresh));
+        HubConnection.freshAt = Date.now() + wait;
+        (_b = (_a = setTimeout(() => FileSystem_1.FileSystem._send_data_to_hub_debounced(), wait + 1)).unref) === null || _b === void 0 ? void 0 : _b.call(_a);
+    }
+    /** the hub took a request with changes */
+    changeTaken(attempt) {
+        this.changesTaken++;
+        // (cut small while none passed: larger again)
+        if (attempt.left !== undefined)
+            apart.forEach((entry) => entry.refusals === undefined && (entry.most *= 2));
+        this.changesPass();
+    }
+    /** changes pass again, or may: those refused while all of them were are tried now */
+    changesPass() {
+        if (this.allRefused()) {
+            HubConnection.freshAt = 0;
+            apart.forEach((entry) => entry.by.sameHub(this) && (entry.at = 0));
+            FileSystem_1.FileSystem._send_data_to_hub_debounced();
+        }
+        this.refusedInRow = { all: 0, fresh: 0, most: ALL_REFUSED };
     }
     /** what a closed connection knew of the models in memory: their states before the last changes, what waits for the hub */
     takeOver(left) {
@@ -1140,6 +1216,7 @@ class HubConnection {
             this.changesInFlight--;
             this.sending = null;
             this.lateSessions = 0;
+            this.changeTaken(attempt);
             if (this.closed) {
                 const one = this.leftHere().find((other) => other.attempt === attempt);
                 return one === undefined ? undefined : this.toldOf(one, responseText);
@@ -1541,8 +1618,11 @@ class HubConnection {
         for (const [model, tracked] of this.tracked) {
             if (tracked.at >= keepFrom)
                 continue;
-            // still changed lately : kept, with its base
-            if (this.recentChanges.has(model) || this.held.has(model)) {
+            // still changed lately : kept, with its base. Or a proxy refuses its change, or all of them (one try every KEPT_WAIT,
+            // longer than the window): forgotten, its next change started from a state the hub never had, and the one the hub
+            // has was taken for a change of another program, put over the one of here
+            const refused = apart.has(model) || (this.refusedInRow.all > 0 && FileSystem_1.FileSystem._objects_to_send.has(model.model_id));
+            if (this.recentChanges.has(model) || this.held.has(model) || refused) {
                 tracked.at = now;
                 if (tracked.own !== undefined && tracked.own.size() > MAX_OWN)
                     foldOwn(tracked, (own) => own.at < keepFrom);
@@ -1825,6 +1905,8 @@ class HubConnection {
         if (kind === 'malformed' && ((_a = error.response.headers) === null || _a === void 0 ? void 0 : _a.powerby) === undefined && !opening && !this.unnumbered() && this.successor() !== undefined)
             kind = 'http';
         const late = !opening && isRequestLate(error);
+        if (late && steadyNow() - this.lateAt > LATE_WITHIN)
+            this.lateSessions = 0;
         const reads = late && Math.max(this.lateSessions, attempt.late || 0) < LATE_TRIES;
         if (reads)
             kind = 'http';
@@ -1918,6 +2000,8 @@ class HubConnection {
             attempt.rejected = (attempt.rejected || 0) + 1;
         // the request is refused, not the session (the hub answers 401, once): what it changes leaves in requests of its
         // own from now on, whoever sends it. A new session for each try, and this connection wrote nothing else for ever
+        if (kind === 'rejected' && error.response.status === 403 && attempt.request !== undefined)
+            return void this.onForbidden(attempt, session, error);
         if (!this.unnumbered() && carriesChanges(attempt) && (kind === 'too_large' || attempt.rejected > 1 || (kind === 'rejected' && error.response.status === 403))) {
             for (const model of attempt.taken)
                 if (!apart.has(model))
@@ -1983,6 +2067,7 @@ class HubConnection {
         const reopens = this.userid != null && this.userid !== '';
         if (!reopens && !carriesChanges(attempt))
             return false;
+        this.lateAt = steadyNow();
         this.lateSessions++;
         attempt.late = (attempt.late || 0) + 1;
         console.warn(`[hub] a request came too late to the hub (request_late), it may have run it or not. ${reopens ? 'Opening a new session' : 'Its changes are compared with the hub'}, the program keeps running.`);
@@ -1997,6 +2082,45 @@ class HubConnection {
         this.decided(left, 'unknown');
         this.onHubAnswered();
         return true;
+    }
+    /**
+     * A numbered request answered 403 (the hub says 401 of a session, a proxy says this one): the hub is asked whether it knows
+     * the session. Not known, or a 403 again: nothing tells that it is this request, a new session is opened as soon as one
+     * can be, and it goes again as it was. Known: what it changes leaves in requests of its own from now on, in the same
+     * session, cut in two down to the change that is refused; a request that changes nothing is tried again, slower and slower
+     */
+    async onForbidden(attempt, session, error) {
+        // (not sent again meanwhile)
+        attempt.notBefore = steadyNow() + 2 * ASK_LIMIT;
+        this.keepUnanswered(attempt);
+        const known = await this.sessionKnown(session, ASK_LIMIT);
+        attempt.notBefore = undefined;
+        if (this.closed || this.unanswered !== attempt || session !== this.fs._session_num)
+            return;
+        if (known === false)
+            return this.onSessionRejected(session, error);
+        if (known === undefined || !carriesChanges(attempt)) {
+            if (known === undefined)
+                this.onUnreachable(error);
+            else {
+                this.noteFailure(error, 'a proxy refuses a request');
+                attempt.notBefore = steadyNow() + Math.min(KEPT_WAIT, 250 * 2 ** Math.min(20, attempt.rejected));
+            }
+            this.retryAt = 0;
+            return void (known === undefined ? this.backOff() : FileSystem_1.FileSystem._send_data_to_hub_debounced());
+        }
+        this.retryAt = 0;
+        this.fs._data_to_send = this.fs._data_to_send.slice(attempt.batch.length);
+        this.unanswered = null;
+        for (const model of attempt.taken)
+            if (isOnHub(model) && !apart.has(model))
+                apart.set(model, { tries: 0, at: 0, most: Infinity, by: this });
+        attempt.left = 0;
+        attempt.fresh = true;
+        attempt.refused = { kind: 'refused', error };
+        const left = { by: this, attempt, asking: false };
+        lefts.add(left);
+        void this.ask(left);
     }
     /** the batch waits in front of what is queued */
     keepUnanswered(attempt) {
@@ -2108,6 +2232,7 @@ class HubConnection {
                     // (the ones of a resync this restart cut short: they protect a change from the answers of the session that is
                     // lost. Kept, a change that hub had answered and lost was not compared with the state of the new one: settle)
                     this.localChanges.clear();
+                    this.changesPass();
                     this.takeLeftHere();
                     this.unansweredInText();
                     this.askAgain();
@@ -2555,7 +2680,8 @@ class HubConnection {
             // (whole: with what was changed before it was held)
             if (held.waits && held.state.kind === 'items')
                 model._merge_ops = null;
-            else if (held.waits && model._added !== undefined)
+            // (an add() made before it leaves took the place of it)
+            else if (typeof model.add === 'function')
                 model._added = null;
             (_b = (_a = this.tracked.get(model)) === null || _a === void 0 ? void 0 : _a.own) === null || _b === void 0 ? void 0 : _b.lost();
             FileSystem_1.FileSystem._objects_to_send.set(model.model_id, model);
@@ -3022,6 +3148,8 @@ class HubConnection {
     }
 }
 exports.HubConnection = HubConnection;
+/** nothing that changes passes: the changes just made are not tried before this date, those refused are (leftTurn) */
+HubConnection.freshAt = 0;
 /**
  * the requests carrying changes that left, whichever connection of the program sent them: what tells the changes of a
  * list the hub has from the ones it lost

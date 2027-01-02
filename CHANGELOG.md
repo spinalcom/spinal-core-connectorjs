@@ -7,16 +7,22 @@
   way. Refused again, it was taken for a change of the connection still open, and tried every 30 s, each time with one more
   session on the hub. It is given up as the others, with one line `LOST`, and the program takes the state of the hub back.
   A change given up is no longer sent again by the answer of a load that was on its way.
-- **The connection that stays open gives up too**: a change refused alone by a 403 ten times, 30 s apart (about 5 min), is given
-  up, with one line `LOST`. Before: tried as long as the program ran. A proxy that refuses for less than that loses nothing.
-  Refused as too large (413), or without an answer: kept as before.
+- **The connection that stays open gives up too, when the hub takes its other changes**: a change refused alone by a 403 ten
+  times, 30 s apart (5 min or more), another change taken between two of them, is given up with one line `LOST`. Before: tried as
+  long as the program ran. A proxy that refuses everything, or every change, loses nothing however long it does: nothing tells
+  then that it is this change, it waits. Refused as too large (413), or without an answer: kept as before.
+- **A proxy that refuses what changes something (403) and lets the rest pass**: no new session at each try any more (20 s of it
+  was about 1,700 requests and 400 sessions). After a few refusals in a row one request is tried for all, every 30 s.
+- **A value refused for longer than `replay_window`, set again, then a new session**: the old value of the hub was taken for a
+  change of another program and replaced the one of here, without a word. What did not leave yet is no longer forgotten.
+- **An `add()` made while the one before waits for the state of the hub, that cannot be read**: the one before was lost.
 - **500 with `X-Spinal-Error: request_late`** (hubs to come: a numbered request that comes after a later one of its session is not
   run). Received for a request still waited for, that request was dropped with a line in the log; a pushed item was lost or left
   a hole in the list (beta). Now a new session reads everything again: what ran is not made twice, what did not run is made,
   the loads are asked again. A session given to the program (no credentials) is kept, its changes are compared with the
   hub. At most 3 times in a row, then the request is dropped as before.
   Limit: a value another program changed since keeps the value of the other one.
-- Test: `test/requestLate.test.js`, and two cases of `test/closeFaults.test.js`.
+- Test: `test/gatewayRefuses.test.js`, `test/requestLate.test.js`, and two cases of `test/closeFaults.test.js`.
 
 ## Not released (opt/addfix-beta)
 
