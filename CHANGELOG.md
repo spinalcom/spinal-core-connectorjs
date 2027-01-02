@@ -24,7 +24,9 @@
   a hole in the list (beta). Now a new session reads everything again: what ran is not made twice, what did not run is made,
   the loads are asked again. A session given to the program (no credentials) is kept, its changes are compared with the
   hub. At most 3 times in a row, then the request is dropped as before.
-  Limit: a value another program changed since keeps the value of the other one. Limit, as after any lost answer and a new
+  Limit: a value another program changed since keeps the value of the other one.
+  Limit: without credentials, an item pushed while the models of a connection just closed are loaded back, whose request had
+  run, may stay an empty object in this program (the hub has it right). `test/requestLate.test.js` may fail on it. Limit, as after any lost answer and a new
   session: a **new** node whose `addChildren` had run is made again, the hub refuses it (`refused`, status 1), and the node object
   of the program is no longer the one in the graph: what is changed in it is seen by nobody. Load the children again.
 - **An item pushed, its request run but its answer lost, then a new session: twice in the list** with the hubs from 4.6.15 on
